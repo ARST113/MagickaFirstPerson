@@ -178,6 +178,13 @@ namespace MagickaFirstPerson
                 if (t == null && RuntimeHooks.FpsLayout && unchecked((uint)(Environment.TickCount - firstFrame)) < 8000u)
                     t = tip;
                 Magicka.GameLogic.Entities.Avatar avatar = help ? null : RuntimeHooks.HudAvatar;
+                // A restart can put the first frame directly under a boss HP
+                // bar. Keep the optional eight-second reminder out of combat.
+                if (t == tip && avatar != null && avatar.PlayState != null)
+                {
+                    Magicka.GameLogic.Entities.Bosses.BossFight boss = avatar.PlayState.BossFight;
+                    if (boss != null && boss.IsRunning && !boss.Dead) t = null;
+                }
                 int wheel = help ? 0 : RuntimeHooks.SpellWheelView;
                 if (wheel != 0) t = null;
                 if (t == null && avatar == null && wheel == 0) return;

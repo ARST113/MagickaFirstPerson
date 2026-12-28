@@ -113,6 +113,30 @@ internal static class PatchMagicka
         Console.WriteLine("KeyboardMouseController.GetMousePick: FPS ray fallback hook=1");
     }
 
+    private static void InstallDoorReach(AssemblyDefinition game, AssemblyDefinition mod)
+    {
+        var m = GetMethod(game,"Magicka.GameLogic.Entities.Avatar","FindInteractable",1);
+        EnsureUnmodified(m);
+        m.Body.SimplifyMacros();
+        var get = m.Body.Instructions.Single(i =>
+            AimCall(i,"Magicka.Levels.Triggers.Interactable","get_Locator"));
+        var read = m.Body.Instructions.Single(i =>
+            AimCall(i,"Microsoft.Xna.Framework.Matrix","get_Translation"));
+        if (m.Parameters[0].ParameterType.MetadataType != MetadataType.Boolean ||
+            get.Previous.OpCode != OpCodes.Ldloc ||
+            ((VariableDefinition)get.Previous.Operand).VariableType.FullName != "Magicka.Levels.Triggers.Interactable" ||
+            read.Previous.Previous.Previous.Previous != get ||
+            !AimField(read.Previous,OpCodes.Ldflda,"Transform") || read.Next.OpCode != OpCodes.Stloc)
+            throw new InvalidOperationException("Unexpected Avatar.FindInteractable locator");
+        var il = m.Body.GetILProcessor();
+        var at = read.Next;
+        il.InsertBefore(at,il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(at,il.Create(OpCodes.Ldarg_1));
+        il.InsertBefore(at,il.Create(OpCodes.Ldloc,(VariableDefinition)get.Previous.Operand));
+        il.InsertBefore(at,il.Create(OpCodes.Call,m.Module.ImportReference(GetHook(mod,"DoorReachPoint",4))));
+        m.Body.OptimizeMacros();
+    }
+
     private static MethodDefinition TriggerPicker(MethodDefinition input)
     {
         return input.DeclaringType.Methods.Single(m => m.Name == "FindInteractable" &&
@@ -1587,6 +1611,7 @@ internal static class PatchMagicka
                     before, after);
                 InstallNativeMouseRouting(GetMethod(original,
                     "Magicka.GameLogic.Controls.KeyboardMouseController", "Update", 2), mod);
+                InstallDoorReach(original,mod);
                 // Keep the game counter untouched. Filter the one value read
                 // by the condition, with access to the actual scene and mode.
                 var testCounter = GetMethod(original, "Magicka.Levels.Triggers.Conditions.Counter", "InternalMet", 1);
@@ -1768,6 +1793,7 @@ internal static class PatchMagicka
                     "Magicka.GameLogic.Entities.Character", "UpdateRenderData", 3);
                 var pickable = GetMethod(verified,
                     "Magicka.GameLogic.Entities.Items.Pickable", "Update", 2);
+                VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","FindInteractable",1,"DoorReachPoint",1);
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","Update",2,"HideThirdPersonBody",1);
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","Update",2,"HideLocalWorldHud",1);
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","InternalDamage",5,"DamageTaken",1);

@@ -599,6 +599,30 @@ namespace MagickaFirstPerson
             return sButtons.RouteUse(movePressed, canUse);
         }
 
+        // sw_s4: poi_locked1 lies .767 m behind the solid diagonal door
+        // face. Project the local reach sample only. The ray, locator, two
+        // native radius checks, interaction priority and actions are unchanged.
+        public static Vector3 DoorReachPoint(Vector3 point, Avatar source, bool facing,
+            Magicka.Levels.Triggers.Interactable target)
+        {
+            if (facing || !sButtonRoute || !sRemapped || !sCaptureMouse || !RenderActive ||
+                source == null || !Object.ReferenceEquals(source, sAvatar) ||
+                target == null || target.ID != -1929426305 || target.InteractType != InteractType.Examine)
+                return point;
+            PlayState state = source.PlayState;
+            if (source.Dead || state == null || !state.Initialized || state.IsPaused || state.IsInCutscene ||
+                state.Level == null || state.Level.Busy || state.Level.CurrentScene == null ||
+                !String.Equals(state.Level.CurrentScene.Name, "sw_s4", StringComparison.OrdinalIgnoreCase) ||
+                Vector3.DistanceSquared(point, new Vector3(55.9402f, .7521f, 3.0022f)) > .000001f ||
+                !SpireView.Local()) return point;
+
+            // Stock collision mesh 6, triangles 2368-2369. Exterior side only.
+            Vector3 plane = new Vector3(55.92835f, 0f, 4.13141f);
+            Vector3 outward = new Vector3(-.74125f, 0f, .67123f);
+            if (Vector3.Dot(source.Position - plane, outward) <= 0f) return point;
+            return point + outward * Vector3.Dot(plane - point, outward);
+        }
+
         // A trigger sphere can enclose the eye even after a 180 degree turn.
         // Filter candidates before the picker ranks them, not the HUD strings.
         private static bool sRearTrigger;
