@@ -1143,6 +1143,53 @@ internal static class PatchMagicka
         m.Body.OptimizeMacros();
     }
 
+    private const string ScriptFlash = "Magicka.Levels.Triggers.Actions.Flash";
+    private const string ScreenFlash = "Magicka.Graphics.Flash";
+    private static void InstallWeatherFlash(AssemblyDefinition game, AssemblyDefinition mod)
+    {
+        var script = GetMethod(game,ScriptFlash,"Execute",0);
+        var start = GetMethod(game,ScreenFlash,"Execute",2);
+        var tick = GetMethod(game,ScreenFlash,"Update",2);
+        EnsureUnmodified(script);
+        EnsureUnmodified(start);
+        EnsureUnmodified(tick);
+        var get = script.Body.Instructions.Single(i => AimCall(i,ScreenFlash,"get_Instance"));
+        var run = script.Body.Instructions.Single(i => AimCall(i,ScreenFlash,"Execute"));
+        var write = tick.Body.Instructions.Single(i => i.OpCode == OpCodes.Stelem_R4);
+        if (!AimField(run.Previous,OpCodes.Ldfld,"mDuration") || run.Next.OpCode != OpCodes.Ret ||
+            get != script.Body.Instructions[0] || run.OpCode != OpCodes.Callvirt ||
+            !start.Body.Instructions.Any(i => AimField(i,OpCodes.Stfld,"mTTL")) ||
+            !tick.Body.Instructions.Any(i => AimField(i,OpCodes.Ldfld,"mIntensities")) ||
+            write.Previous.OpCode != OpCodes.Mul || write.Previous.Previous.OpCode != OpCodes.Ldc_R4 ||
+            (float)write.Previous.Previous.Operand != .75f)
+            throw new InvalidOperationException("Unexpected screen flash layout");
+
+        // All callers, including Thunderbolt, invalidate the old weather tag.
+        var source = game.MainModule.ImportReference(GetHook(mod,"WeatherSource",2));
+        var il = start.Body.GetILProcessor();
+        var at = start.Body.Instructions[0];
+        il.InsertBefore(at,il.Create(OpCodes.Ldnull));
+        il.InsertBefore(at,il.Create(OpCodes.Ldc_I4_0));
+        il.InsertBefore(at,il.Create(OpCodes.Call,source));
+
+        // Check for a pre-existing pulse before starting a scripted one.
+        il = script.Body.GetILProcessor();
+        var idle = new VariableDefinition(game.MainModule.TypeSystem.Boolean);
+        script.Body.Variables.Add(idle);
+        at = get.Next;
+        il.InsertBefore(at,il.Create(OpCodes.Dup));
+        il.InsertBefore(at,il.Create(OpCodes.Callvirt,GetMethod(game,ScreenFlash,"get_IsDead",0)));
+        il.InsertBefore(at,il.Create(OpCodes.Stloc,idle));
+        at = run.Next;
+        il.InsertBefore(at,il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(at,il.Create(OpCodes.Ldloc,idle));
+        il.InsertBefore(at,il.Create(OpCodes.Call,source));
+
+        il = tick.Body.GetILProcessor();
+        il.InsertBefore(write,il.Create(OpCodes.Call,
+            game.MainModule.ImportReference(GetHook(mod,"WeatherBrightness",1))));
+    }
+
     private const string ThunderType = "Magicka.GameLogic.Entities.Abilities.SpecialAbilities.Thunderbolt";
     private static void InstallThunderPulse(AssemblyDefinition game, AssemblyDefinition mod)
     {
@@ -1748,6 +1795,7 @@ internal static class PatchMagicka
                 InstallBoltVisual(original,mod);
         InstallBeamVisual(original,mod);
                 InstallNearArcane(original,mod);
+                InstallWeatherFlash(original,mod);
                 InstallThunderPulse(original,mod);
                 InstallBlizzardSky(original,mod);
                 InstallThunderCast(original,mod);
@@ -1814,6 +1862,9 @@ internal static class PatchMagicka
                     .Count(i => AimCall(i,"MagickaFirstPerson.RuntimeHooks","NearArcaneVisual")) != 1)
                     throw new InvalidOperationException("Missing primary arcane impact guard");
                 VerifyAim(verified,AimRailType,"CastUpdate",3,"AimBeam",1);
+                VerifyAim(verified,ScriptFlash,"Execute",0,"WeatherSource",1);
+                VerifyAim(verified,ScreenFlash,"Execute",2,"WeatherSource",1);
+                VerifyAim(verified,ScreenFlash,"Update",2,"WeatherBrightness",1);
                 VerifyAim(verified,ThunderType,"Execute",3,"ThunderPulse",1);
                 VerifyAim(verified,BlizzardDrawType,"Draw",7,"DrawBlizzardFog",1);
                 VerifyAim(verified,CastEffectType,"InternalExecute",2,"ThunderCastVisual",1);

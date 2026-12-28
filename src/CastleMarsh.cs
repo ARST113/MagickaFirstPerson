@@ -63,7 +63,7 @@ namespace MagickaFirstPerson
                 Matrix inset = Matrix.CreateScale(.99932f,1f,.99932f);
                 inset.M41 = .1555f * (1f - inset.M11);
                 inset.M43 = -22.3f * (1f - inset.M33);
-                Pieces.Add(new Surface(wall,new int[]{323,87,413,86,500,6},
+                Pieces.Add(new Surface(wall,new int[]{312,2,323,87,413,86,500,6},
                     axis * inset * world,bayBounds).OpaqueLayer(true));
                 Matrix reflect = Matrix.Identity;
                 reflect.M11 = -1;
@@ -187,6 +187,55 @@ namespace MagickaFirstPerson
             band.Deck(17.35f,-31.54f,35.7f,-19.72f,13.3f,2,2);
             band.Deck(-5.84f,-1.76f,5.6f,13.78f,13.3f,2,3);
             return band.Pieces.ToArray();
+        }
+
+        private Surface[] CastlePassage(GameScene scene)
+        {
+            // The one moving leaf swings past the original arch at Z=-91.438.
+            // Start the wider inner vault just inside the rim. Its profile
+            // clears the top of the leaf and follows the original marble ramp.
+            BoundingBox bounds = new BoundingBox(new Vector3(20,-1,-103),new Vector3(27,10,-91));
+            MarshBand hall = new MarshBand(scene,0,bounds);
+            BiTreeRootNode posts = (BiTreeRootNode)scene.Model.Trees[71];
+            BiTreeRootNode arch = (BiTreeRootNode)scene.Model.Trees[79];
+            int[] sides = {16,8,30,2,38,2}, crown = {16,12};
+            float light = .92f;
+            for (int i=0; i<6; ++i)
+            {
+                // Reflected pairs keep both ends of the stone UVs continuous.
+                bool flip = (i&1)==0;
+                Matrix fit = Matrix.CreateScale(1.14f,1.08f,(flip ? -1.8f : 1.8f)/1.35197f);
+                fit.M41 = 23.77f * (1f-fit.M11);
+                fit.M42 = 2.4f * (1f-fit.M22);
+                fit.M43 = -91.42f - 1.8f*i + fit.M33*(flip ? 91.43835f : 90.08638f);
+                hall.Pieces.Add(new Surface(posts,sides,fit,bounds).OpaqueLayer(false).ArchLight(null,light));
+                hall.Pieces.Add(new Surface(arch,crown,fit,bounds).OpaqueLayer(true).ArchLight(null,light));
+                light *= .89f;
+            }
+            // The tower has a flat masonry panel. Mirror it across the far
+            // landing, 8.66 m beyond trigger_hard and ahead of the floor edge.
+            hall.Source(42,6,MarshPaint.First,new Vector3(34.49063f,10.57367f,-93.91451f),
+                new Vector3(2.75883f,-.25292f,0),new Vector3(.70234f,7.66113f,0));
+            int first = hall.Pieces.Count;
+            hall.Wall(21.22f,-102.19f,26.06f,-102.19f,2f,9.12f,2,1);
+            for (int i=first; i<hall.Pieces.Count; ++i) hall.Pieces[i].ArchLight(null,light);
+            Surface[] result = hall.Pieces.ToArray();
+
+            // Use the existing per-channel tint adapter. Unsupported readback
+            // keeps the original floor and still draws the passage.
+            TunnelPart floor = new TunnelPart();
+            try
+            {
+                if (floor.PrepareTint(scene,114,15))
+                {
+                    alcoveOwner = scene;
+                    mineTint = new TunnelPart[]{floor};
+                }
+            }
+            catch (System.InvalidOperationException) { }
+            catch (System.NotSupportedException) { }
+            finally { if (mineTint == null) floor.Release(); }
+            return result;
         }
 
         private static Surface[] CastleStairs(GameScene scene)

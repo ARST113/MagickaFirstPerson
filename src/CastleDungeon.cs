@@ -64,6 +64,8 @@ namespace MagickaFirstPerson
         private const string SwampAbbeyDigest = "A4BA6360F3B843DD71B8441CD17304B793B5D4502BE188A5A497E6473743C044";
         private const string SwampHuts = "Content/Levels/Swamp/sw_s4.xnb";
         private const string SwampHutsDigest = "6419E844D6E58EB963E00953453D1E49CE381DB17465EE728FA4E78596B4B147";
+        private const string SwampVillage = "Content/Levels/Swamp/sw_s5.xnb";
+        private const string SwampVillageDigest = "F524403D600C0CF01FDD11BD245F12D79F98C8CF7D94920305FF6E2A4736EDB6";
         private const string SwampGallery = "Content/Levels/Swamp/sw_s6.xnb";
         private const string SwampGalleryDigest = "DDE24826005A2D6B45C15161FC5339194262E7890E9E5BEEC1DB254514B54E7E";
         private const string SwampThrone = "Content/Levels/Swamp/sw_s7BF.xnb";
@@ -191,6 +193,7 @@ namespace MagickaFirstPerson
             new SceneLayout("sw_s2S",true,SwampCrypt,SwampCryptDigest),
             new SceneLayout("sw_s3",true,SwampAbbey,SwampAbbeyDigest),
             new SceneLayout("sw_s4",false,SwampHuts,SwampHutsDigest),
+            new SceneLayout("sw_s5",false,SwampVillage,SwampVillageDigest),
             new SceneLayout("sw_s6",true,SwampGallery,SwampGalleryDigest),
             new SceneLayout("sw_s7BF",true,SwampThrone,SwampThroneDigest),
             new SceneLayout("ru_s1",false,RuneGate,RuneGateDigest),
@@ -1590,6 +1593,33 @@ namespace MagickaFirstPerson
         // buffer. The original cliff's UV island covers just a few texels
         // and its black vertex tint conceals the closed end from above.
         private VertexBuffer alcoveVertices;
+        private VertexBuffer stairWall;
+
+        private void PrepareStairWall(GameScene scene)
+        {
+            BiTreeRootNode wall = (BiTreeRootNode)scene.Model.Trees[1];
+            VertexBuffer source = wall.VertexBuffer;
+            if (wall.VertexStride != 60 || source.SizeInBytes != 1010*60 ||
+                source.BufferUsage != BufferUsage.None) return;
+            VertexBuffer copy = null;
+            try
+            {
+                float[] vertices = new float[source.SizeInBytes/4];
+                source.GetData<float>(vertices);
+                if (StairWall.Retile(vertices) != 172) return;
+                copy = new VertexBuffer(source.GraphicsDevice,source.SizeInBytes,BufferUsage.None);
+                copy.SetData<float>(vertices);
+                // Only the two upper stair renderables share this private copy.
+                // Leave the original buffer available for other material spans.
+                stairWall = copy;
+                copy = null;
+                surfaces[0].ArchLight(stairWall,1f);
+                surfaces[1].ArchLight(stairWall,1f);
+            }
+            catch (InvalidOperationException) { }
+            catch (NotSupportedException) { }
+            finally { if (copy != null) copy.Dispose(); }
+        }
 
         private static void TileAlcove(float[] vertices)
         {
@@ -1780,6 +1810,13 @@ namespace MagickaFirstPerson
                         // mi_s2, behind the timber gate. Keep a deep gradient.
                         if (x<46 || x>64 || y<.7f || y>12 || z> -141 || z< -168) continue;
                         floor = .64f + .014f*(z+141);
+                    }
+                    else if (tree == 114)
+                    {
+                        // sw_s5. The marble path, ramp and landing have their
+                        // own mesh. Preserve its bright threshold and let the
+                        // floor darken over the full length of the passage.
+                        floor = .85f + .036f * (z + 90.796f);
                     }
                     else if (tree == 2 || tree == 5)
                     {
@@ -2170,9 +2207,15 @@ namespace MagickaFirstPerson
                 };
                 return;
             }
+            if (model == SwampVillage)
+            {
+                surfaces = CastlePassage(scene);
+                return;
+            }
             if (model == SwampGallery)
             {
                 surfaces = CastleStairs(scene);
+                PrepareStairWall(scene);
                 return;
             }
             if (model == SwampThrone)
@@ -2518,6 +2561,7 @@ namespace MagickaFirstPerson
             if (alcoveRim != null) { alcoveRim.Dispose(); alcoveRim = null; }
             if (alcoveOpening != null) { alcoveOpening.Dispose(); alcoveOpening = null; }
             if (alcoveVertices != null) { alcoveVertices.Dispose(); alcoveVertices = null; }
+            if (stairWall != null) { stairWall.Dispose(); stairWall = null; }
         }
 
         private sealed class Surface : IRenderableObject

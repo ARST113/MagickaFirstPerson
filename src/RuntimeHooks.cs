@@ -2199,6 +2199,46 @@ namespace MagickaFirstPerson
             catch (Exception error) { LogError(error); }
         }
 
+        // The shared full-screen flash can be restarted by spells and by other scripts.
+        // Clear ownership on every restart. Tag only an isolated castle lightning cue.
+        private static WeakReference sWeatherRoom;
+        public static void WeatherSource(Magicka.Levels.Triggers.Actions.Flash action, bool idle)
+        {
+            sWeatherRoom = null;
+            if (action == null || !idle) return;
+            try
+            {
+                const int lightning = -1308833696; // Helper.GetHashCodeCustom("lightning")
+                if (action.Duration != .25f || action.Trigger == null ||
+                    action.Trigger.ID != lightning) return;
+                Magicka.Levels.GameScene room = action.GameScene;
+                if (room != null && room.Indoors &&
+                    (String.Equals(room.Name, "sw_s6", StringComparison.OrdinalIgnoreCase) ||
+                     String.Equals(room.Name, "sw_s7BF", StringComparison.OrdinalIgnoreCase)))
+                    sWeatherRoom = new WeakReference(room);
+            }
+            catch (Exception error) { LogError(error); }
+        }
+
+        // Scale the one additive sample for this data channel, never the timer.
+        public static float WeatherBrightness(float stock)
+        {
+            if (sWeatherRoom == null || !RenderActive || !sRemapped ||
+                sSavedCamera == null || sAvatar == null || !(stock > 0f)) return stock;
+            try
+            {
+                PlayState state = GameStateManager.Instance.CurrentState as PlayState;
+                if (state != null && state.Initialized && !state.IsPaused && !sAvatar.Dead &&
+                    Object.ReferenceEquals(state, sAvatar.PlayState) &&
+                    Object.ReferenceEquals(state.Camera, sSavedCamera) &&
+                    state.Level != null && !state.Level.Busy && state.Level.CurrentScene != null &&
+                    Object.ReferenceEquals(state.Level.CurrentScene, sWeatherRoom.Target) &&
+                    SpireView.Local()) return stock * .10f;
+            }
+            catch (Exception error) { LogError(error); }
+            return stock;
+        }
+
         // Full-screen Flash.Execute follows later. Keep its original timing.
         public static void ThunderPulse(Magicka.Graphics.Flash flash, bool idle,
             ISpellCaster caster, Magicka.Network.NetworkState mode)

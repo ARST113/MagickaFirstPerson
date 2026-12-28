@@ -65,6 +65,7 @@ try {
         (Join-Path $root 'src\CastleDungeon.cs'),
         (Join-Path $root 'src\CastleHallWalls.cs'),
         (Join-Path $root 'src\CastleMarsh.cs'),
+        (Join-Path $root 'src\StairWall.cs'),
         (Join-Path $root 'src\CastleRuins.cs'),
         (Join-Path $root 'src\LocomotionOwnership.cs'),
         (Join-Path $root 'src\VertexLayout.cs'),
