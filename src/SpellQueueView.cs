@@ -39,7 +39,7 @@ namespace MagickaFirstPerson
 
         // A transient read interrupted by a cast/merge must not manufacture a
         // new slot. The next frame will sample the resolved list again.
-        private static int Snapshot(Magicka.StaticList<Spell> slots)
+        internal static int Snapshot(Magicka.StaticList<Spell> slots)
         {
             if (slots == null) return 0;
             int n = slots.Count, packed = 0;

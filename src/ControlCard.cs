@@ -105,6 +105,12 @@ namespace MagickaFirstPerson
                         g.DrawString("X / X1", key, gold, 23, 558);
                         g.DrawString("Держите, укажите стихию мышью и отпустите.", label, ivory, 115, 558);
                         g.DrawString("Для серии нажимайте ЛКМ. ПКМ закрывает круг.", label, ivory, 115, 586);
+                        g.DrawLine(border, 26, 617, width-26, 617);
+                        g.DrawString("T Y H J", key, gold, 23, 627);
+                        g.DrawString("Избранное       B   повторить последний набор", label, ivory, 115, 627);
+                        g.DrawString("N", key, gold, 23, 657);
+                        g.DrawString("Выбор мышью. С набранными стихиями N + буква", label, ivory, 115, 657);
+                        g.DrawString("сохранит их. Круг также открывает Shift + X1.", label, ivory, 115, 685);
                     }
                 }
                 image.Save(data, System.Drawing.Imaging.ImageFormat.Png);
@@ -125,15 +131,22 @@ namespace MagickaFirstPerson
         private static Texture2D RecipeCard(GraphicsDevice device, out Color tint)
         {
             tint = Color.White;
+            string note = RuntimeHooks.FavoriteNotice;
+            if (note!=null) return CaptionBar(device,note);
             RuntimeHooks.WheelRecipe hint = RuntimeHooks.Recipe;
             if (hint == null || hint.Ready || !RuntimeHooks.FpsLayout || !RuntimeHooks.HudEnabled) return null;
             uint age = unchecked((uint)(Environment.TickCount - hint.Started));
             if (age < 70u || age >= 3600u) return null;
             if (age > 3250u) tint.A = (byte)((3600u-age)*255u/350u);
-            if (recipeCard != null && !recipeCard.IsDisposed && recipeText == hint.Text)
+            return CaptionBar(device,hint.Text);
+        }
+
+        private static Texture2D CaptionBar(GraphicsDevice device, string text)
+        {
+            if (recipeCard != null && !recipeCard.IsDisposed && recipeText == text)
                 return recipeCard;
             if (recipeCard != null) recipeCard.Dispose();
-            recipeText = hint.Text;
+            recipeText = text;
             using (Gdi.Bitmap blank = new Gdi.Bitmap(1,1))
             using (Gdi.Graphics g = Gdi.Graphics.FromImage(blank))
             using (Gdi.Font font = new Gdi.Font("Segoe UI", 18, Gdi.FontStyle.Bold, Gdi.GraphicsUnit.Pixel))
@@ -161,14 +174,15 @@ namespace MagickaFirstPerson
                     if (escape != null) escape.Dispose();
                     if (magick != null) magick.Dispose();
                     SpellDialView.Dispose();
+                    FavoriteView.Dispose();
                     SpellQueueView.Dispose();
                     owner = device;
                     sprites = new SpriteBatch(device);
-                    card = Make(device, 662, RuntimeHooks.DialProfile ? 630 : 524, null);
+                    card = Make(device, 662, RuntimeHooks.DialProfile ? 722 : 524, null);
                     escape = Make(device, 380, 36, "Часто нажимайте G, чтобы вырваться");
                     magick = Make(device, 44, 30, "G");
                     prompt = Make(device, 44, 30, "V");
-                    tip = RuntimeHooks.DialProfile ? Make(device, 428, 34, "X   Круг стихий        F1   Управление")
+                    tip = RuntimeHooks.DialProfile ? Make(device, 654, 34, "T Y H J   Наборы       N   Избранное       B   Повтор       X   Стихии       F1   Помощь")
                         : Make(device, 194, 34, "F1    Управление");
                     firstFrame = Environment.TickCount;
                 }
@@ -187,16 +201,17 @@ namespace MagickaFirstPerson
                     if (boss != null && boss.IsRunning && !boss.Dead) t = null;
                 }
                 int wheel = help ? 0 : RuntimeHooks.SpellWheelView;
-                if (wheel != 0) t = null;
+                int favorites = help ? 0 : RuntimeHooks.FavoriteMenu;
+                if (wheel != 0 || favorites != 0) t = null;
                 if (t == null && avatar == null && wheel == 0) return;
                 Texture2D row = null;
                 Color tint = Color.White;
-                if (avatar != null && wheel == 0 && !RuntimeHooks.EscapePrompt)
+                if (avatar != null && wheel == 0 && favorites == 0 && !RuntimeHooks.EscapePrompt)
                 {
                     try { row = RecipeCard(device, out tint); }
                     catch (Exception) { recipeCard = null; }
                 }
-                float scale = Math.Min(w / 1120f, h / 660f);
+                float scale = Math.Min(w / 1120f, h / (help && RuntimeHooks.DialProfile ? 752f : 660f));
                 sprites.Begin(SpriteBlendMode.AlphaBlend, SpriteSortMode.Immediate, SaveStateMode.SaveState);
                 try
                 {
@@ -215,7 +230,10 @@ namespace MagickaFirstPerson
                             sprites.Draw(row,new Rectangle(left,top,rw,rh),tint);
                         }
                     }
-                    if (wheel != 0)
+                    if (favorites != 0)
+                        FavoriteView.Draw(device, sprites, QueueAtlasField == null ? null :
+                            QueueAtlasField.GetValue(null) as Texture2D, favorites, RuntimeHooks.FavoriteList);
+                    else if (wheel != 0)
                         SpellDialView.Draw(device, sprites, QueueAtlasField == null ? null :
                             QueueAtlasField.GetValue(null) as Texture2D, wheel);
                     if (t != null)

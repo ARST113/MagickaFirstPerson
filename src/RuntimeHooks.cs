@@ -210,7 +210,7 @@ namespace MagickaFirstPerson
         }
     }
 
-    public static class RuntimeHooks
+    public static partial class RuntimeHooks
     {
         private static bool sEnabled = true;
         private static bool sTogglePressed;
@@ -576,6 +576,7 @@ namespace MagickaFirstPerson
             if (DialProfile)
             {
                 if (!sInputAllowedAtStart || !Game.Instance.Focused) return false;
+                if (sBuilding && action==10 && !sGripped) return false;
                 // G still works on the release tick of a cancelled dial.
                 if (sDialTick && !(action == 10 && (sGripped || sChantingMagick))) return false;
                 PlayState state = GameStateManager.Instance.CurrentState as PlayState;
@@ -963,7 +964,14 @@ namespace MagickaFirstPerson
                            .Replace("I", keys.IndexOf('4') >= 0 ? "41" : "14");
             }
 
-            private static bool TutorialAllows(Elements required)
+            internal static bool MayPrepare(Avatar avatar, Elements required)
+            {
+                return Shape != null && !(bool)Shape.GetValue(avatar,null) &&
+                    TutorialAllows(required,false);
+            }
+
+            private static bool TutorialAllows(Elements required) { return TutorialAllows(required,true); }
+            private static bool TutorialAllows(Elements required, bool needMagick)
             {
                 if (tutorial == null)
                 {
@@ -978,7 +986,7 @@ namespace MagickaFirstPerson
                 object manager = tutorial.GetValue(null);
                 if (manager == null) return false;
                 bool[] casts = enabledCasts.GetValue(manager) as bool[];
-                if (casts == null || casts.Length <= (int)CastType.Magick || !casts[(int)CastType.Magick] ||
+                if ((needMagick && (casts == null || casts.Length <= (int)CastType.Magick || !casts[(int)CastType.Magick])) ||
                     ((Elements)enabledElements.GetValue(manager) & required) != required) return false;
                 // Check availability, not the short cooldown between repeated keys.
                 Magicka.CoreFramework.CoreGame.ElementManager elements =
@@ -1024,6 +1032,7 @@ namespace MagickaFirstPerson
             sRecipeTurn = false;
             sButtons.Reset();
             sDial.Reset();
+            ResetFavorites();
             sDialTick = false;
             sButtonRoute = false;
             sAimCursor = 0;
@@ -1057,11 +1066,18 @@ namespace MagickaFirstPerson
                     (keys.IsKeyDown(Keys.D3) ? 4 : 0) | (keys.IsKeyDown(Keys.D4) ? 8 : 0) |
                     (keys.IsKeyDown(Keys.Q) ? 16 : 0) | (keys.IsKeyDown(Keys.E) ? 32 : 0) |
                     (keys.IsKeyDown(Keys.R) ? 64 : 0) | (keys.IsKeyDown(Keys.F) ? 128 : 0);
-                sDialTick = sDial.Poll(physical, shift,
-                    keys.IsKeyDown(Keys.X) || mouse.XButton1 == ButtonState.Pressed,
-                    left, right, self || use || area || sButtons.Casting || sButtons.Attacking ||
-                    sControlHelp || keys.IsKeyDown(Keys.Escape) ||
-                    keys.IsKeyDown(Keys.Tab) || sGripped || sChantingMagick, dx, dy);
+                bool trigger = keys.IsKeyDown(Keys.X) || mouse.XButton1 == ButtonState.Pressed;
+                bool blocked = sControlHelp || keys.IsKeyDown(Keys.Escape) ||
+                    keys.IsKeyDown(Keys.Tab) || sGripped;
+                bool busy = self || use || area || sButtons.Casting || sButtons.Attacking;
+                bool favorite = PollFavorites(keys, trigger, shift, blocked || sDial.View!=0,
+                    busy || left || right || physical!=0, avatar.SpellQueue.Count!=0, dx,dy);
+                sDialTick = sDial.Poll(physical, shift, trigger && !favorite,
+                    left, right, busy || blocked || sChantingMagick || favorite, dx, dy) || favorite;
+                PrepareFavorite(avatar, blocked || use || keys.IsKeyDown(Keys.LeftControl) ||
+                    sDial.Pressed!=0 || (sDialTick && sFavorites.Request<0),
+                    busy || left || right || keys.IsKeyDown(Keys.G));
+                if (sBuilding) sButtons.Reset();
                 if (sDialTick)
                 {
                     dx = dy = 0;
@@ -3923,6 +3939,7 @@ namespace MagickaFirstPerson
                 sReadyName = 0;
                 sRecipeTurn = false;
                 sButtonRoute = false;
+                sBuilding = false;
                 sDialTick = false;
                 object controller = source;
                 PlayState current = GameStateManager.Instance.CurrentState as PlayState;
@@ -4134,6 +4151,7 @@ namespace MagickaFirstPerson
                 KeyboardState keys = Game.Instance.KeyboardState;
                 if (sButtonRoute)
                 {
+                    if (DialProfile) ConfirmFavorite(avatar,deltaSeconds);
                     // Native Move consumed V when the reticle was on an active
                     // target. A miss can still use the nearby rack or lever.
                     if (sButtons.UseFallback && !avatar.Chanting && !avatar.IsFocused)

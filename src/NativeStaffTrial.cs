@@ -353,7 +353,9 @@ namespace FirstPersonMod.Research.Hands
                 glow.Projection = projection;
                 glow.Texture = texture;
                 glow.DiffuseColor = color / Math.Max(1f, peak);
-                glow.Alpha = .62f * visibility * Math.Min(time,1f) * (.75f + .25f * (float)Math.Sin(time*2f));
+                // Unlit first-person steel is already close to white. Keep
+                // the emissive strip below full bloom on the bevel.
+                glow.Alpha = .21f * visibility * Math.Min(time,1f) * (.8f + .2f * (float)Math.Sin(time*2f));
                 // Last draw in the private colour pass. The enclosing finally
                 // restores blend, depth bias, texture, declaration and streams.
                 device.VertexDeclaration = glowLayout;
