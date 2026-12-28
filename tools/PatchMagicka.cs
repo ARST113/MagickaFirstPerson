@@ -772,6 +772,31 @@ internal static class PatchMagicka
         Console.WriteLine("SpraySpell." + m.Name + " particle anchor=1");
     }
 
+    private const string CastEffectType = "Magicka.GameLogic.Entities.AnimationActions.PlayEffect";
+    private static void InstallThunderCast(AssemblyDefinition game, AssemblyDefinition mod)
+    {
+        var m = GetMethod(game,CastEffectType,"InternalExecute",2);
+        EnsureUnmodified(m);
+        m.Body.SimplifyMacros();
+        var start = m.Body.Instructions.Single(i => AimCall(i,"Magicka.Graphics.EffectManager","StartEffect"));
+        var token = start.Previous.Operand as VariableDefinition;
+        var hash = start.Previous.Previous.Previous.Previous;
+        if (m.Parameters[0].ParameterType.FullName != "Magicka.GameLogic.Entities.Character" ||
+            token == null || start.Previous.OpCode != OpCodes.Ldloca ||
+            token.VariableType.FullName != "Magicka.Graphics.VisualEffectReference" ||
+            !AimField(hash,OpCodes.Ldfld,"mEffectHash") || start.Next.OpCode != OpCodes.Pop)
+            throw new InvalidOperationException("Unexpected animation effect layout");
+        var at = start.Next.Next;
+        var il = m.Body.GetILProcessor();
+        il.InsertBefore(at,il.Create(OpCodes.Ldarg,m.Parameters[0]));
+        il.InsertBefore(at,il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(at,il.Create(OpCodes.Ldfld,(FieldReference)hash.Operand));
+        il.InsertBefore(at,il.Create(OpCodes.Ldloc,token));
+        AimMode(game,il,at);
+        il.InsertBefore(at,il.Create(OpCodes.Call,m.Module.ImportReference(GetHook(mod,"ThunderCastVisual",4))));
+        m.Body.OptimizeMacros();
+    }
+
     private const string ThunderType = "Magicka.GameLogic.Entities.Abilities.SpecialAbilities.Thunderbolt";
     private static void InstallThunderPulse(AssemblyDefinition game, AssemblyDefinition mod)
     {
@@ -1312,6 +1337,7 @@ internal static class PatchMagicka
         InstallBeamVisual(original,mod);
                 InstallNearArcane(original,mod);
                 InstallThunderPulse(original,mod);
+                InstallThunderCast(original,mod);
                 InstallBeamAim(original,mod);
                 InstallSprayAim(original,mod);
                 InstallMissileAim(original,mod);
@@ -1360,6 +1386,7 @@ internal static class PatchMagicka
                     throw new InvalidOperationException("Missing primary arcane impact guard");
                 VerifyAim(verified,AimRailType,"CastUpdate",3,"AimBeam",1);
                 VerifyAim(verified,ThunderType,"Execute",3,"ThunderPulse",1);
+                VerifyAim(verified,CastEffectType,"InternalExecute",2,"ThunderCastVisual",1);
                 VerifyAim(verified,SprayType,"Execute",2,"AimSpray",1);
                 VerifyAim(verified,SprayType,"Execute",2,"AimSprayArc",2);
                 VerifyAim(verified,SprayType,"CastUpdate",3,"AimSpray",1);
