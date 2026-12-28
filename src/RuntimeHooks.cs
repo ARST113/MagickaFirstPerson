@@ -271,6 +271,37 @@ namespace MagickaFirstPerson
                 Math.Abs(angle) > Math.Atan(Math.Tan(fov * .5f) * aspect);
         }
 
+        // Character.SegmentIntersect returns a point on the victim's capsule,
+        // not an incoming direction. Scope the actual final segment to this
+        // Helper.Damage call, including its five separate InternalDamage calls.
+        public struct RailContact
+        {
+            internal Entity Target, Source;
+            internal Vector3 Point, Start, Direction;
+        }
+        [ThreadStatic] private static RailContact sRailContact;
+
+        public static RailContact BeginRailContact(Entity target, Entity source,
+            Vector3 point, Vector3 start, Vector3 direction)
+        {
+            RailContact previous = sRailContact;
+            sRailContact = new RailContact();
+            if (sDamageDirection && sCombatHud && target != null && Object.ReferenceEquals(target,sAvatar))
+            {
+                sRailContact.Target = target;
+                sRailContact.Source = source;
+                sRailContact.Point = point;
+                sRailContact.Start = start;
+                sRailContact.Direction = direction;
+            }
+            return previous;
+        }
+
+        public static void EndRailContact(RailContact previous)
+        {
+            sRailContact = previous;
+        }
+
         public static void DamageTaken(Avatar victim, Entity source, Vector3 origin,
             float before, DamageResult result, Magicka.Network.NetworkState mode)
         {
@@ -287,9 +318,25 @@ namespace MagickaFirstPerson
                     !RenderActive || !sRemapped || !sDrawActive || !sHaveYaw || camera == null ||
                     state == null || !state.Initialized || state.IsPaused || state.IsInCutscene ||
                     victim.Dead || !(victim.HitPoints > 0f) ||
-                    !(source is Magicka.GameLogic.Entities.Character) || Object.ReferenceEquals(source,victim) ||
-                    origin == Vector3.Zero) return;
-                Vector3 offset = origin - victim.Position;
+                    !(source is Magicka.GameLogic.Entities.Character) || Object.ReferenceEquals(source,victim)) return;
+                Vector3 offset;
+                if (Object.ReferenceEquals(sRailContact.Target,victim) &&
+                    Object.ReferenceEquals(sRailContact.Source,source) &&
+                    sRailContact.Point.X.Equals(origin.X) && sRailContact.Point.Y.Equals(origin.Y) &&
+                    sRailContact.Point.Z.Equals(origin.Z))
+                {
+                    // The segment can start at a reflection, portal or junction.
+                    // Test visibility there, but use reverse travel for bearing.
+                    origin = sRailContact.Start;
+                    offset = -sRailContact.Direction;
+                    if (!(origin.LengthSquared() < float.PositiveInfinity) ||
+                        !(offset.LengthSquared() < float.PositiveInfinity)) return;
+                }
+                else
+                {
+                    if (origin == Vector3.Zero) return;
+                    offset = origin - victim.Position;
+                }
                 float flat = offset.X*offset.X + offset.Z*offset.Z;
                 if (!(flat > .01f) || float.IsInfinity(flat) ||
                     float.IsNaN(origin.Y) || float.IsInfinity(origin.Y)) return;

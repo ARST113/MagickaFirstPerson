@@ -907,6 +907,55 @@ internal static class PatchMagicka
         m.Body.OptimizeMacros();
     }
 
+    // Bracket only the native contact call. Keep its original five arguments,
+    // pop, order, and all hit/physics code. A nested call restores its parent.
+    private static void InstallRailContact(MethodDefinition m, AssemblyDefinition mod)
+    {
+        var code = m.Body.Instructions;
+        var hit = code.Single(i => AimCall(i,"Magicka.Helper","Damage"));
+        var entry = code[code.IndexOf(hit)-7];
+        var attacker = code[code.IndexOf(hit)-4];
+        var contact = hit.Previous;
+        var after = hit.Next.Next;
+        const string entity = "Magicka.GameLogic.Entities.Entity";
+        if (hit.Next.OpCode != OpCodes.Pop || entry.OpCode != OpCodes.Ldloc ||
+            ((VariableDefinition)entry.Operand).VariableType.FullName != entity ||
+            entry.Next.OpCode != OpCodes.Isinst ||
+            ((TypeReference)entry.Next.Operand).FullName != "Magicka.GameLogic.Entities.IDamageable" ||
+            entry.Next.Next.OpCode != OpCodes.Ldloc ||
+            ((VariableDefinition)entry.Next.Next.Operand).VariableType.FullName != "Magicka.GameLogic.DamageCollection5" ||
+            attacker.OpCode != OpCodes.Ldloc ||
+            ((VariableDefinition)attacker.Operand).VariableType.FullName != entity ||
+            !AimField(hit.Previous.Previous,OpCodes.Ldfld,"mTimeStamp") ||
+            contact.OpCode != OpCodes.Ldloc || ((VariableDefinition)contact.Operand).VariableType.FullName != AimVec ||
+            m.Body.HasExceptionHandlers)
+            throw new InvalidOperationException("Unexpected rail damage site");
+        var begin = m.Module.ImportReference(GetHook(mod,"BeginRailContact",5));
+        var end = m.Module.ImportReference(GetHook(mod,"EndRailContact",1));
+        var save = new VariableDefinition(begin.ReturnType);
+        m.Body.Variables.Add(save);
+        var il = m.Body.GetILProcessor();
+        il.InsertBefore(entry,il.Create(OpCodes.Ldloc,(VariableDefinition)entry.Operand));
+        il.InsertBefore(entry,il.Create(OpCodes.Ldloc,(VariableDefinition)attacker.Operand));
+        il.InsertBefore(entry,il.Create(OpCodes.Ldloc,(VariableDefinition)contact.Operand));
+        foreach (string field in new [] { "mPosition", "mDirection" })
+        {
+            il.InsertBefore(entry,il.Create(OpCodes.Ldarg,m.Body.ThisParameter));
+            il.InsertBefore(entry,il.Create(OpCodes.Ldfld,m.DeclaringType.Fields.Single(f =>
+                f.Name == field && f.FieldType.FullName == AimVec)));
+        }
+        il.InsertBefore(entry,il.Create(OpCodes.Call,begin));
+        il.InsertBefore(entry,il.Create(OpCodes.Stloc,save));
+        il.InsertBefore(after,il.Create(OpCodes.Leave,after));
+        var cleanup = il.Create(OpCodes.Ldloc,save);
+        il.InsertBefore(after,cleanup);
+        il.InsertBefore(after,il.Create(OpCodes.Call,end));
+        il.InsertBefore(after,il.Create(OpCodes.Endfinally));
+        m.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Finally) {
+            TryStart=entry, TryEnd=cleanup, HandlerStart=cleanup, HandlerEnd=after
+        });
+    }
+
     private static void InstallBeamVisual(AssemblyDefinition game, AssemblyDefinition mod)
     {
         var m = GetMethod(game,"Magicka.GameLogic.Spells.Railgun","Update",2);
@@ -991,6 +1040,7 @@ internal static class PatchMagicka
             foreach (var v in locals) il.InsertBefore(first,il.Create(OpCodes.Ldloca,v));
             il.InsertBefore(first,il.Create(OpCodes.Call,hook));
         }
+        InstallRailContact(m,mod);
         m.Body.OptimizeMacros();
         Console.WriteLine("Railgun.Update: source light and particle plus both beam renderers");
     }
@@ -1436,6 +1486,8 @@ internal static class PatchMagicka
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","InternalDamage",5,"DamageTaken",1);
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Character/SelfShield","Update",2,"HideLocalWorldHud",1);
                 VerifyAim(verified,"Magicka.GameLogic.UI.IconRenderer","Update",2,"HideLocalWorldHud",1);
+                VerifyAim(verified,"Magicka.GameLogic.Spells.Railgun","Update",2,"BeginRailContact",1);
+                VerifyAim(verified,"Magicka.GameLogic.Spells.Railgun","Update",2,"EndRailContact",1);
                 VerifyAim(verified,AimRailType,"CastForce",3,"AimBeam",1);
                 if (verified.MainModule.GetType("Magicka.GameLogic.Spells.Railgun").Methods
                     .Where(m => m.Name == "Initialize").SelectMany(m => m.Body.Instructions)
