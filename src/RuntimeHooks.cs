@@ -1172,6 +1172,27 @@ namespace MagickaFirstPerson
                 device.Clear(ClearOptions.DepthBuffer, default(Color), 1f, 0);
         }
 
+        // During Time Warp, let the game's existing scene filter process the
+        // hands. Use its actual per-frame saturation, including the fade out.
+        public static bool DrawSlowViewmodel(Scene scene, DataChannel channel)
+        {
+            if (!HandsRenderAllowed || scene == null) return false;
+            try
+            {
+                PlayState state = GameStateManager.Instance.CurrentState as PlayState;
+                if (state == null || state.IsPaused || !(state.TimeMultiplier < 1f) ||
+                    !Object.ReferenceEquals(state.Scene, scene) ||
+                    !Object.ReferenceEquals(state.Camera, scene.Camera) || state.Level == null)
+                    return false;
+                Magicka.Levels.GameScene level = state.Level.CurrentScene;
+                if (level == null || !(RenderManager.Instance.Saturation < level.Saturation))
+                    return false;
+            }
+            catch (Exception error) { LogError(error); return false; }
+            DrawViewmodel(scene, channel);
+            return true;
+        }
+
         public static void DrawViewmodel(Scene scene, DataChannel channel)
         {
             FirstPersonMod.Research.Hands.NativeHandsCandidate.Draw(Game.Instance, scene, channel);
