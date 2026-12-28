@@ -17,6 +17,7 @@ namespace FirstPersonMod.Research.Hands
             internal ModelMeshPart MeshPart;
             internal BasicEffect Effect;
             internal bool LeafCutout;
+            internal bool ChillEdge;
             public void Dispose()
             {
                 BasicEffect effect = Effect;
@@ -131,6 +132,8 @@ namespace FirstPersonMod.Research.Hands
                         part.Mesh = mesh;
                         part.MeshPart = meshPart;
                         part.LeafCutout = NeedsLeafCutout(originalItem.Name, sourceEffect);
+                        part.ChillEdge = IsChillEdge(originalItem.Name, mesh.Name, meshPart,
+                            sourceEffect.DiffuseTexture0);
                         trial.parts.Add(part);
                         part.Effect = new BasicEffect(graphics, null);
                         part.Effect.LightingEnabled = false;
@@ -197,6 +200,11 @@ namespace FirstPersonMod.Research.Hands
                 {
                     foreach (EffectPass pass in effect.CurrentTechnique.Passes)
                     {
+                        if (part.ChillEdge && device.RenderState.ColorWriteChannels != ColorWriteChannels.None)
+                        {
+                            DrawChill(part, pass);
+                            continue;
+                        }
                         pass.Begin();
                         try
                         {
@@ -206,6 +214,39 @@ namespace FirstPersonMod.Research.Hands
                     }
                 }
                 finally { effect.End(); }
+            }
+        }
+
+        // The stock sword_cold_0 has one part. Indices 0..83 cover the
+        // blade and guard, 84..143 the dark handle and pommel.
+        private static bool IsChillEdge(string name, string meshName, ModelMeshPart mesh, Texture2D map)
+        {
+            return String.Equals(name, "weapon_blade_of_chill", StringComparison.OrdinalIgnoreCase) &&
+                meshName == "Cylinder09" && mesh.NumVertices == 43 && mesh.PrimitiveCount == 48 &&
+                mesh.VertexStride == 40 && mesh.StartIndex == 0 &&
+                map != null && map.Width == 32 && map.Height == 64 && map.Format == SurfaceFormat.Dxt1;
+        }
+
+        private void DrawChill(Part part, EffectPass pass)
+        {
+            ModelMeshPart mesh = part.MeshPart;
+            Vector3 color = part.Effect.DiffuseColor;
+            pass.Begin();
+            try
+            {
+                device.DrawIndexedPrimitives(PrimitiveType.TriangleList, mesh.BaseVertex, 0,
+                    mesh.NumVertices, mesh.StartIndex + 84, 20);
+                // The GUI is followed by bloom. Reserve highlight headroom on
+                // the dedicated FPS BasicEffect without touching the map.
+                part.Effect.DiffuseColor = color * new Vector3(.60f, .78f, .86f);
+                part.Effect.CommitChanges();
+                device.DrawIndexedPrimitives(PrimitiveType.TriangleList, mesh.BaseVertex, 0,
+                    mesh.NumVertices, mesh.StartIndex, 28);
+            }
+            finally
+            {
+                part.Effect.DiffuseColor = color;
+                pass.End();
             }
         }
 

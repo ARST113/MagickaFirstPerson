@@ -320,7 +320,12 @@ namespace MagickaFirstPerson
             float top = Math.Max(64f, screen.Y * .075f);
             // CombatHud draws its shield at y=53..85 and one status to 112.
             if (sCombatHud && left < 240f*s + 20f)
-                top = Math.Max(top, 112f*s + 18f);
+            {
+                // Round the HUD boundary to a screen pixel first. CLR2 x86
+                // may otherwise retain extra precision until the next store.
+                double scale = Math.Min(screen.X/1120.0, screen.Y/720.0);
+                top = Math.Max(top, (float)Math.Ceiling(112.0*scale) + 19f);
+            }
             float y = (float)Math.Ceiling(top + half);
             return y + half + 12f <= screen.Y ? y : original;
         }

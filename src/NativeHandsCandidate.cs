@@ -394,6 +394,14 @@ namespace FirstPersonMod.Research.Hands
                 StringComparison.OrdinalIgnoreCase);
         }
 
+        private static SwordStroke BladeMotion(Item weapon, float time, float contact)
+        {
+            if (weapon != null && String.Equals(weapon.Name, "weapon_blade_of_chill",
+                StringComparison.OrdinalIgnoreCase))
+                return SwordStroke.Chill(time, contact, cut, ViewmodelFovRadians);
+            return SwordStroke.Sample(time, contact, cut);
+        }
+
         // Follow the current attack clip. Clicks during dialogue and interaction
         // never enter AttackState and must not trigger a viewmodel swing.
         private static SwordStroke Swing(Avatar avatar, Type stateType, Item weapon)
@@ -405,11 +413,11 @@ namespace FirstPersonMod.Research.Hands
                 controller.AnimationClip == null || controller.CrossFadeEnabled)
             {
                 timedClip = null;
-                return spear ? SwordStroke.Gungnir(0f,.4f) : SwordStroke.Sample(0f,.4f);
+                return spear ? SwordStroke.Gungnir(0f,.4f) : BladeMotion(weapon,0f,.4f);
             }
             float duration = controller.AnimationClip.Duration;
             if (!(duration > .001f))
-                return spear ? SwordStroke.Gungnir(0f,.4f) : SwordStroke.Sample(0f,.4f);
+                return spear ? SwordStroke.Gungnir(0f,.4f) : BladeMotion(weapon,0f,.4f);
             float t = controller.Time / duration;
             if (!Object.ReferenceEquals(timedClip,controller.AnimationClip) || t < lastClipTime - .15f)
             {
@@ -444,7 +452,7 @@ namespace FirstPersonMod.Research.Hands
             if (weapon != null && String.Equals(weapon.Name, "weapon_warhammer",
                 StringComparison.OrdinalIgnoreCase))
                 return SwordStroke.Hammer(t,contactTime);
-            return SwordStroke.Sample(t >= 0f && t <= 1f ? t : 0f,contactTime,cut);
+            return BladeMotion(weapon,t >= 0f && t <= 1f ? t : 0f,contactTime);
         }
 
         private static void UpdateAnimation(Avatar avatar, Item weapon)

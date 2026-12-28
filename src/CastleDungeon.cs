@@ -904,6 +904,19 @@ namespace MagickaFirstPerson
                     (top+sill)*.5f,upperZ+.01f) * place,box,true));
         }
 
+        // A separate culling box for each distant facade. The original
+        // trees supply only triangles and materials, never physics or fire.
+        private static void StreetBackdrop(System.Collections.Generic.List<Surface> pieces,
+            BiTreeRootNode donor, int count, Matrix local, Matrix world, float x, float z, float yaw)
+        {
+            Vector3 center = Vector3.Transform(new Vector3(x,5f,z),world);
+            Vector3 half = new Vector3(11f,8f,11f);
+            Matrix pose = local * Matrix.CreateRotationY(MathHelper.ToRadians(yaw)) *
+                Matrix.CreateTranslation(x,0,z) * world;
+            pieces.Add(new Surface(donor,new int[]{0,count},pose,
+                new BoundingBox(center-half,center+half),true));
+        }
+
         // Both approaches to the burning street terminate within a few metres
         // of a playable locator. Reflect the original paving, road and kerbs
         // as a group. Keep the two exits and their trigger volumes unchanged.
@@ -936,6 +949,23 @@ namespace MagickaFirstPerson
                     Matrix.CreateRotationY(MathHelper.ToRadians(east ? -78 : 85)) *
                     Matrix.CreateTranslation(east ? 143 : -71,0,east ? 8 : -4) * world,box,true));
             }
+
+            // Offset the far row from the two existing houses at each exit.
+            Matrix stone = axis * Matrix.CreateTranslation(-29.245f,-.44f,4.93f);
+            Matrix wood = axis * Matrix.CreateTranslation(30.86f,-.07f,-9.69f);
+            StreetBackdrop(pieces,house,1802,wood,world,-51,-17.5f,32);
+            StreetBackdrop(pieces,gable,1083,stone,world,-85,12,98);
+            StreetBackdrop(pieces,gable,1083,stone,world,-89,-18.7f,94);
+            StreetBackdrop(pieces,house,1802,wood,world,119,23,-145);
+            StreetBackdrop(pieces,gable,1083,stone,world,130,-6.8f,-90);
+            StreetBackdrop(pieces,gable,1083,stone,world,158,21.5f,-104);
+
+            // Beyond the collapsed houses, with the grinder lane left open.
+            StreetBackdrop(pieces,gable,1083,stone,world,-23,41,177);
+            StreetBackdrop(pieces,house,1802,wood,world,20,39,-162);
+            StreetBackdrop(pieces,house,1802,wood,world,59,48.5f,180);
+            StreetBackdrop(pieces,gable,1083,stone,world,14,-33,-17);
+            StreetBackdrop(pieces,house,1802,wood,world,32,-33,-13);
         }
 
         private static Surface[] BlockShell(GameScene scene)

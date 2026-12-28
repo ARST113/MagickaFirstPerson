@@ -215,9 +215,25 @@ namespace FirstPersonMod.Research.Hands
             return Sample(time,contact,SwordCut.Forehand);
         }
 
+        // Keep the palm fixed and tip the long ice blade forward. Only the
+        // starting/return key changes, with the original contact and follow-up.
+        internal static SwordStroke Chill(float time, float contact, SwordCut cut, float fov)
+        {
+            SwordStroke guard = Ready;
+            float tilt = MathHelper.Clamp(MathHelper.ToRadians(6f) +
+                .65f * (MathHelper.ToRadians(72f) - fov), 0f, MathHelper.ToRadians(18f));
+            guard.Blade = Vector3.TransformNormal(guard.Blade, Matrix.CreateRotationX(-tilt));
+            return Sample(time, contact, cut, guard);
+        }
+
         internal static SwordStroke Sample(float time, float contact, SwordCut cut)
         {
-            if (time <= 0f || time >= 1f) return Ready;
+            return Sample(time, contact, cut, Ready);
+        }
+
+        private static SwordStroke Sample(float time, float contact, SwordCut cut, SwordStroke guard)
+        {
+            if (time <= 0f || time >= 1f) return guard;
             contact = MathHelper.Clamp(contact,.15f,.72f);
             float wind = contact - Math.Min(.19f,contact*.62f);
             if (cut == SwordCut.Return) wind = Math.Max(wind, contact*.59f);
@@ -267,15 +283,15 @@ namespace FirstPersonMod.Research.Hands
                 {
                     // Draw across the belt, below the line of sight.
                     SwordStroke belt = new SwordStroke(.53f,-.79f,-.92f, .08f,.1f,-.96f, -0.15f,.17f);
-                    return Curve(Ready,belt,belt,load,Ease(time/wind));
+                    return Curve(guard,belt,belt,load,Ease(time/wind));
                 }
-                return Curve(Ready,Ready,load,load,time/wind);
+                return Curve(guard,guard,load,load,time/wind);
             }
             if (time < contact) return Curve(load,load,lead,hit,(time-wind)/(contact-wind));
             if (time < finish) return Curve(hit,exit,stop,stop,(time-contact)/(finish-contact));
             // Settle without retracing the cutting edge across the sight.
             float t = (time-finish)/(1f-finish);
-            return Curve(stop,stop,recover,Ready,Ease(t));
+            return Curve(stop,stop,recover,guard,Ease(t));
         }
     }
 }
