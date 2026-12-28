@@ -255,6 +255,13 @@ namespace MagickaFirstPerson
         {
             get { return sCombatHud && HudEnabled && sAvatar != null && !sAvatar.Dead ? sAvatar : null; }
         }
+        // A point at the local wizard's feet can project above the reticle
+        // from behind the FPS camera. The replacement combat HUD owns it.
+        public static bool HideLocalWorldHud(object owner)
+        {
+            return sRenderActive && sRemapped && owner != null && Object.ReferenceEquals(owner, HudAvatar);
+        }
+
         private static volatile bool sGripped, sChantingMagick;
         internal static bool EscapePrompt { get { return sGripped; } }
         internal static bool MagickPrompt { get { return sChantingMagick; } }

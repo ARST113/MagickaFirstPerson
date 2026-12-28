@@ -152,16 +152,27 @@ namespace MagickaFirstPerson
         }
 
         // The inn shell checks its source model before entering the draw queue.
-        // Leave every other interior, including Havindr's hall, untouched.
+        // Leave enclosed interiors, including havindr_s5, untouched.
         private static bool IsInn(GameScene scene)
         {
             return scene.Indoors && String.Equals(scene.Name, "havindr_s2", StringComparison.OrdinalIgnoreCase) &&
                 scene.DirectionalLightSettings != null && scene.DirectionalLightSettings.Length == 0;
         }
 
+        private static bool IsPalace(GameScene scene)
+        {
+            if (!scene.Indoors || !String.Equals(scene.Name, "havindr_s7BF", StringComparison.OrdinalIgnoreCase))
+                return false;
+            GameScene.LightSettings[] lights = scene.DirectionalLightSettings;
+            return lights != null && lights.Length == 1 &&
+                Vector3.DistanceSquared(lights[0].AmbientColor, new Vector3(.20f,.20f,.20f)) <= .00001f &&
+                Vector3.DistanceSquared(lights[0].DiffuseColor, new Vector3(.30f,.30f,.30f)) <= .00001f;
+        }
+
         private static bool CanDrawScene(bool fps, GameScene scene, DataChannel channel)
         {
-            bool enclosed = scene.Indoors && !(IsInn(scene) && LevelGeometryOverlay.HasRoom(scene, channel));
+            bool enclosed = scene.Indoors && !((IsInn(scene) || IsPalace(scene)) &&
+                LevelGeometryOverlay.HasRoom(scene, channel));
             return ShouldDraw(fps, enclosed, scene.SkyMap != null);
         }
 
@@ -180,7 +191,7 @@ namespace MagickaFirstPerson
 
         private static TextureCube NightSky(GameScene scene)
         {
-            if (!(scene.Indoors ? IsInn(scene) : NightStreet(scene))) return null;
+            if (!(scene.Indoors ? IsInn(scene) || IsPalace(scene) : NightStreet(scene))) return null;
             try
             {
                 string root = AppDomain.CurrentDomain.BaseDirectory;
@@ -286,6 +297,17 @@ VOut VS(float3 position : POSITION0, float2 uv : TEXCOORD0) {
 float4 PS(VOut input) : COLOR0 {
     float4 farPoint=mul(float4(input.UV.x*2-1,1-input.UV.y*2,1,1),InverseViewProjection);
     float3 direction=normalize(farPoint.xyz/farPoint.w-CameraPosition);
+#ifdef HAVINDR_PALACE
+    // Root 0, east window. Test the inner jamb in the hall's -20 degree
+    // frame without dividing by the ray slope. The lower pit remains dark.
+    float2 wallX = float2(.93969262,-.34202014);
+    float2 wallZ = float2(.34202014,.93969262);
+    float dx = dot(direction.xz,wallX);
+    float span = 21.396 - dot(CameraPosition.xz,wallX);
+    float2 offset = float2(CameraPosition.y-3.35,dot(CameraPosition.xz,wallZ)+53.795);
+    float2 hit = offset*dx + span*float2(direction.y,dot(direction.xz,wallZ));
+    clip(float4(dx-.00001,span,float2(2.82,2.10)*dx-abs(hit)));
+#endif
     // The lower half of SkyCubeClouds_0 is a flat green field. Reuse its
     // clouds above the horizon at the exposure of the deferred colour target.
     float h = direction.y;
@@ -378,6 +400,7 @@ technique Sky { pass P {
                 cliffCoast = ocean == null && normal != null;
                 string source = normal == null ? Shader : "#define HIGHLANDS_COAST 1\n" + Shader;
                 if (night) source = "#define HAVINDR_NIGHT 1\n" + source;
+                if (night && IsPalace(scene)) source = "#define HAVINDR_PALACE 1\n" + source;
                 if (cliffCoast) source = "#define HIGHLANDS_CLIFF 1\n" + source;
                 if (ocean != null && BossCoast(scene)) source = "#define HIGHLANDS_BOSS 1\n" + source;
                 if (secondPanel != null) source = "#define HIGHLANDS_AIRSHIP 1\n" + source;

@@ -353,6 +353,43 @@ internal static class PatchMagicka
         Console.WriteLine("Avatar.Update: local outline suppression=1, targeting unchanged");
     }
 
+    // Branch only around the draw submission. In particular keep spell icon
+    // animation, tome changes, shield decay/removal and other players intact.
+    private static void InstallLocalWorldHud(AssemblyDefinition game, MethodReference hook)
+    {
+        const string bars = "Magicka.GameLogic.UI.Healthbars";
+        const string icons = "Magicka.GameLogic.UI.IconRenderer";
+        const string shield = "Magicka.GameLogic.Entities.Character/SelfShield";
+        foreach (string type in new[] { "Magicka.GameLogic.Entities.Avatar", shield, icons })
+        {
+            var method = GetMethod(game,type,"Update",2);
+            if (type != "Magicka.GameLogic.Entities.Avatar") EnsureUnmodified(method);
+            method.Body.SimplifyMacros();
+            var code = method.Body.Instructions;
+            var il = method.Body.GetILProcessor();
+            var first = code.Single(i => AimCall(i,type == icons ?
+                "Magicka.GameLogic.GameStates.GameStateManager" : bars,"get_Instance"));
+            var call = code.Single(i => type == icons ?
+                AimCall(i,"PolygonHead.Scene","AddRenderableGUIObject") : AimCall(i,bars,"AddHealthBar"));
+            if (first.Offset >= call.Offset || ((MethodReference)call.Operand).ReturnType.FullName != "System.Void")
+                throw new InvalidOperationException("Unexpected world HUD layout: " + type);
+            Instruction owner;
+            if (type == icons)
+            {
+                var store = code.Single(i => AimCall(i,"Magicka.GameLogic.Player","get_Avatar")).Next;
+                if (store.OpCode != OpCodes.Stloc || store.Offset >= first.Offset ||
+                    ((VariableDefinition)store.Operand).VariableType.FullName != "Magicka.GameLogic.Entities.Avatar")
+                    throw new InvalidOperationException("Unexpected IconRenderer owner");
+                owner = il.Create(OpCodes.Ldloc,(VariableDefinition)store.Operand);
+            }
+            else owner = il.Create(type == shield ? OpCodes.Ldarg_1 : OpCodes.Ldarg_0);
+            il.InsertBefore(first,owner);
+            il.InsertBefore(first,il.Create(OpCodes.Call,hook));
+            il.InsertBefore(first,il.Create(OpCodes.Brtrue,call.Next));
+            method.Body.OptimizeMacros();
+        }
+    }
+
     private static void InstallBodyRenderHook(MethodDefinition method, MethodReference hook)
     {
         EnsureUnmodified(method);
@@ -1124,6 +1161,7 @@ internal static class PatchMagicka
                     "Magicka.GameLogic.Entities.Character", "UpdateRenderData", 3), hideBody);
                 InstallAvatarOutlineHook(GetMethod(original,
                     "Magicka.GameLogic.Entities.Avatar", "Update", 2), hideBody);
+                InstallLocalWorldHud(original,original.MainModule.ImportReference(GetHook(mod,"HideLocalWorldHud",1)));
                 InstallItemWorldRenderHook(GetMethod(original,
                     "Magicka.GameLogic.Entities.Items.Pickable", "Update", 2), hideItem);
                 InstallSprayVisual(original,mod,true);
@@ -1167,6 +1205,9 @@ internal static class PatchMagicka
                 var pickable = GetMethod(verified,
                     "Magicka.GameLogic.Entities.Items.Pickable", "Update", 2);
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","Update",2,"HideThirdPersonBody",1);
+                VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","Update",2,"HideLocalWorldHud",1);
+                VerifyAim(verified,"Magicka.GameLogic.Entities.Character/SelfShield","Update",2,"HideLocalWorldHud",1);
+                VerifyAim(verified,"Magicka.GameLogic.UI.IconRenderer","Update",2,"HideLocalWorldHud",1);
                 VerifyAim(verified,AimRailType,"CastForce",3,"AimBeam",1);
                 VerifyAim(verified,AimRailType,"CastUpdate",3,"AimBeam",1);
                 VerifyAim(verified,SprayType,"Execute",2,"AimSpray",1);
