@@ -51,6 +51,25 @@ namespace MagickaFirstPerson
             }
         }
 
+        // A single outward chevron in the unused space beside the status labels.
+        private static void DamageGlyph(Gdi.Graphics g)
+        {
+            Gdi.Point[] shape = {
+                new Gdi.Point(175,117),new Gdi.Point(200,101),
+                new Gdi.Point(225,117),new Gdi.Point(200,111)
+            };
+            using (Gdi.Pen shade = new Gdi.Pen(Gdi.Color.FromArgb(245,36,13,9),3.6f))
+            using (Gdi.Brush fill = new Gdi.SolidBrush(Gdi.Color.FromArgb(236,57,38)))
+            using (Gdi.Pen rim = new Gdi.Pen(Gdi.Color.FromArgb(255,197,122),1.6f))
+            {
+                shade.LineJoin = Gdi2.LineJoin.Round;
+                g.DrawPolygon(shade,shape);
+                g.FillPolygon(fill,shape);
+                g.DrawLine(rim,shape[0],shape[1]);
+                g.DrawLine(rim,shape[1],shape[2]);
+            }
+        }
+
         private static Texture2D MakeSheet(GraphicsDevice device)
         {
             using (Gdi.Bitmap image = new Gdi.Bitmap(512, 640))
@@ -68,6 +87,7 @@ namespace MagickaFirstPerson
                 center.FormatFlags = Gdi.StringFormatFlags.NoWrap;
                 Frame(g, 0, false);
                 Frame(g, 34, true);
+                DamageGlyph(g);
                 for (int i=0; i<2; ++i)
                 {
                     int x = 224+i*14;
@@ -162,6 +182,18 @@ namespace MagickaFirstPerson
                     bool houses=state.Level!=null && state.Level.CurrentScene!=null &&
                         String.Equals(state.Level.CurrentScene.Name,"hl_s5bf",StringComparison.OrdinalIgnoreCase);
                     hpY=Math.Max(hpY,(int)Math.Ceiling((houses ? 100f : 40f)/s));
+                }
+                float angle;
+                byte opacity;
+                if (RuntimeHooks.DamageArrow(out angle,out opacity))
+                {
+                    float radius = device.Viewport.Height*.135f;
+                    Vector2 centre = new Vector2(device.Viewport.Width*.5f + radius*(float)Math.Sin(angle),
+                        device.Viewport.Height*.5f - radius*(float)Math.Cos(angle));
+                    Color tint = Color.White;
+                    tint.A = opacity;
+                    sprites.Draw(sheet,centre,new Rectangle(342,194,116,48),tint,angle,
+                        new Vector2(58,24),Math.Max(.21f,s*.5f),SpriteEffects.None,0f);
                 }
                 Bar(sprites,s,hpY,avatar.HitPoints,avatar.MaxHitPoints,false);
                 int y=hpY+35;

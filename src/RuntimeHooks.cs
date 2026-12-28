@@ -253,6 +253,85 @@ namespace MagickaFirstPerson
 
         internal static int AimCursor { get { return sAimCursor; } }
         private static bool sCombatHud = true;
+        // Immutable hit-time bearing. Keep no entity, origin, distance or target.
+        private static bool sDamageDirection = true;
+        private sealed class DamageCue
+        {
+            internal readonly int Tick;
+            internal readonly float Bearing;
+            internal DamageCue(int tick, float bearing) { Tick = tick; Bearing = bearing; }
+        }
+        private static DamageCue sDamageCue;
+
+        private static bool OutsideView(float angle, float fov, float aspect)
+        {
+            // Horizontal sector only. Looking down at a sword must not turn a
+            // frontal attack into a warning about someone behind the player.
+            return fov > 0f && fov < MathHelper.Pi && aspect > 0f &&
+                Math.Abs(angle) > Math.Atan(Math.Tan(fov * .5f) * aspect);
+        }
+
+        public static void DamageTaken(Avatar victim, Entity source, Vector3 origin,
+            float before, DamageResult result, Magicka.Network.NetworkState mode)
+        {
+            if (!sDamageDirection || !sCombatHud || victim == null ||
+                !Object.ReferenceEquals(victim,sAvatar) ||
+                (result & DamageResult.Damaged) == 0 || !(victim.HitPoints < before)) return;
+            // A confirmed new hit replaces the last one even if it is in view.
+            Interlocked.Exchange(ref sDamageCue,null);
+            try
+            {
+                Camera camera = sSavedCamera;
+                PlayState state = victim.PlayState;
+                if (mode != Magicka.Network.NetworkState.Offline || Game.Instance.PlayerCount != 1 ||
+                    !RenderActive || !sRemapped || !sDrawActive || !sHaveYaw || camera == null ||
+                    state == null || !state.Initialized || state.IsPaused || state.IsInCutscene ||
+                    victim.Dead || !(victim.HitPoints > 0f) ||
+                    !(source is Magicka.GameLogic.Entities.Character) || Object.ReferenceEquals(source,victim) ||
+                    origin == Vector3.Zero) return;
+                Vector3 offset = origin - victim.Position;
+                float flat = offset.X*offset.X + offset.Z*offset.Z;
+                if (!(flat > .01f) || float.IsInfinity(flat) ||
+                    float.IsNaN(origin.Y) || float.IsInfinity(origin.Y)) return;
+                float bearing = (float)Math.Atan2(offset.X,offset.Z);
+                if (!OutsideView(MathHelper.WrapAngle(sYaw-bearing),camera.Fov,camera.AspectRation)) return;
+                // At high pitch, even an impact at the player's feet may be visible.
+                Vector3 eye = origin-camera.Position;
+                float z = Vector3.Dot(eye,camera.Direction);
+                if (z > 0f)
+                {
+                    Vector3 right = Vector3.Normalize(Vector3.Cross(camera.Direction,Vector3.Up));
+                    float half = z*(float)Math.Tan(camera.Fov*.5f);
+                    if (Math.Abs(Vector3.Dot(eye,right)) <= half*camera.AspectRation &&
+                        Math.Abs(Vector3.Dot(eye,Vector3.Cross(right,camera.Direction))) <= half) return;
+                }
+                Interlocked.Exchange(ref sDamageCue,new DamageCue(Environment.TickCount,bearing));
+            }
+            catch (Exception error) { LogError(error); }
+        }
+
+        internal static bool DamageArrow(out float angle, out byte opacity)
+        {
+            angle=0f;
+            opacity=0;
+            DamageCue cue = sDamageCue;
+            if (cue == null) return false;
+            uint age = unchecked((uint)(Environment.TickCount-cue.Tick));
+            Camera camera = sSavedCamera;
+            Avatar actor = sAvatar;
+            PlayState state = actor == null ? null : actor.PlayState;
+            angle = MathHelper.WrapAngle(sYaw-cue.Bearing);
+            if (age >= 950u || camera == null || !RenderActive || !sRemapped || !sDrawActive ||
+                state == null || state.IsPaused || state.IsInCutscene ||
+                !OutsideView(angle,camera.Fov,camera.AspectRation))
+            {
+                Interlocked.CompareExchange(ref sDamageCue,null,cue);
+                return false;
+            }
+            opacity=(byte)Math.Ceiling(MathHelper.SmoothStep(222f,0f,(age-100f)/850f));
+            return true;
+        }
+
         internal static Avatar HudAvatar
         {
             get { return sCombatHud && HudEnabled && sAvatar != null && !sAvatar.Dead ? sAvatar : null; }
@@ -2071,6 +2150,8 @@ namespace MagickaFirstPerson
                         (value == "1" || value.ToLowerInvariant() == "true");
                     else if (key == "show_hands") sShowHands =
                         (value == "1" || value.ToLowerInvariant() == "true");
+                    else if (key == "damage_direction") sDamageDirection =
+                        (value == "1" || value.ToLowerInvariant() == "true");
                     else if (key == "combat_hud") sCombatHud =
                         (value == "1" || value.ToLowerInvariant() == "true");
                     else if (key == "double_sided_geometry") sTwoSidedGeometry =
@@ -2274,6 +2355,7 @@ namespace MagickaFirstPerson
 
         private static void RestoreBindings()
         {
+            Interlocked.Exchange(ref sDamageCue,null);
             if (sAvatar != null && sHaveYaw && sEnabled)
             {
                 PlayState ps = GameStateManager.Instance.CurrentState as PlayState;
@@ -2690,6 +2772,57 @@ namespace MagickaFirstPerson
             return true;
         }
 
+        // bf_s4BF: the two warlorddeathtalk lines use cameraMagnify without
+        // a camera move. Khan can finish within arm's reach or across the hall.
+        private static bool KhanFarewell(PlayState state, ref Vector3 eye, ref Vector3 shot)
+        {
+            Magicka.Levels.GameScene hall = state.Level.CurrentScene;
+            Magicka.Levels.Triggers.Trigger talk, done, skip;
+            if (!hall.Triggers.TryGetValue(851823126, out talk) || !talk.HasTriggered || // Kahn is dead but feels the need to talk
+                !hall.Triggers.TryGetValue(-1340885846, out done) || done.HasTriggered || // Unlock achievement for Khan
+                !hall.Triggers.TryGetValue(220428229, out skip) || skip.HasTriggered) return false; // skip_outro
+            Magicka.GameLogic.Entities.Character khan =
+                Magicka.GameLogic.Entities.Entity.GetByID(-749879664) as Magicka.GameLogic.Entities.Character; // #boss_n06
+            if (khan == null || khan.Dead || !Object.ReferenceEquals(khan.PlayState, state)) return false;
+
+            Vector3 face = khan.Direction;
+            face.Y = 0f;
+            if (!(face.LengthSquared() > .01f)) return false;
+            face.Normalize();
+            Vector3 focus = khan.Position + Vector3.Up * .32f;
+            float distance = .82f + 1.90f / (float)Math.Tan(sFov * .5f);
+            // Cut to a clear frontal view. Try either side in 22.5 degree
+            // steps if a column or the throne blocks the lens or either edge.
+            for (int i = 0; i < 16; ++i)
+            {
+                float angle = (i % 2 == 0 ? -i : i + 1) * (MathHelper.Pi / 16f);
+                Vector3 side = Vector3.Cross(Vector3.Up, face);
+                Vector3 axis = face * (float)Math.Cos(angle) + side * (float)Math.Sin(angle);
+                Vector3 candidate = focus + axis * distance + Vector3.Up * .34f;
+                // The eastern stone facing projects 0.8m inside its collider.
+                if (candidate.X > 16.50f || candidate.X < -17.12f) continue;
+                Vector3 margin = Vector3.Cross(Vector3.Up, axis) * .54f;
+                Vector3 end = candidate + axis * .46f;
+                if (KhanBlocked(hall, focus, end) ||
+                    KhanBlocked(hall, focus + margin, end + margin) ||
+                    KhanBlocked(hall, focus - margin, end - margin)) continue;
+                eye = candidate;
+                shot = Vector3.Normalize(focus - candidate);
+                return true;
+            }
+            return false;
+        }
+
+        private static bool KhanBlocked(Magicka.Levels.GameScene hall, Vector3 start, Vector3 end)
+        {
+            Segment line = new Segment();
+            line.Origin = start;
+            line.Delta = end - start;
+            float fraction;
+            Vector3 point, normal;
+            return hall.SegmentIntersect(out fraction, out point, out normal, line);
+        }
+
         private static void FrameCutscene(PlayState state, Magicka.Graphics.MagickCamera camera,
             ref Vector3 eye, float delta, ref Vector3 shot)
         {
@@ -2712,6 +2845,8 @@ namespace MagickaFirstPerson
                 if (!lockedMove && !(cult && behaviour == "FollowEntity" && camera.TargetEntity != null))
                     return;
             }
+            if (!pan && String.Equals(state.Level.CurrentScene.Name, "bf_s4bf", StringComparison.OrdinalIgnoreCase) &&
+                KhanFarewell(state, ref eye, ref shot)) return;
             Vector3 focus;
             if (pan || !PreferSpeaker(state.Level.CurrentScene.Name, behaviour) || !TrySpeakerFocus(state, out focus))
             {

@@ -390,6 +390,39 @@ internal static class PatchMagicka
 
     // Branch only around the draw submission. In particular keep spell icon
     // animation, tome changes, shield decay/removal and other players intact.
+    private static void InstallDamageCue(AssemblyDefinition game, AssemblyDefinition mod)
+    {
+        const string character = "Magicka.GameLogic.Entities.Character";
+        var m = GetMethod(game,"Magicka.GameLogic.Entities.Avatar","InternalDamage",5);
+        EnsureUnmodified(m);
+        m.Body.SimplifyMacros();
+        var hp = game.MainModule.GetType(character).Fields.Single(f => f.Name == "mHitPoints" &&
+            f.IsFamily && f.FieldType.MetadataType == MetadataType.Single);
+        var apply = m.Body.Instructions.Single(i => AimCall(i,character,"InternalDamage"));
+        var result = apply.Next.Operand as VariableDefinition;
+        if (m.Parameters[0].ParameterType.FullName != "Magicka.GameLogic.Damage" ||
+            m.Parameters[1].ParameterType.FullName != "Magicka.GameLogic.Entities.Entity" ||
+            m.Parameters[3].ParameterType.FullName != AimVec || apply.Next.OpCode != OpCodes.Stloc ||
+            result == null || result.VariableType.FullName != "Magicka.DamageResult")
+            throw new InvalidOperationException("Unexpected local damage site");
+        var before = new VariableDefinition(m.Module.TypeSystem.Single);
+        m.Body.Variables.Add(before);
+        var il = m.Body.GetILProcessor();
+        var entry = m.Body.Instructions.First();
+        il.InsertBefore(entry,il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(entry,il.Create(OpCodes.Ldfld,hp));
+        il.InsertBefore(entry,il.Create(OpCodes.Stloc,before));
+        var at = apply.Next.Next;
+        il.InsertBefore(at,il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(at,il.Create(OpCodes.Ldarg,m.Parameters[1]));
+        il.InsertBefore(at,il.Create(OpCodes.Ldarg,m.Parameters[3]));
+        il.InsertBefore(at,il.Create(OpCodes.Ldloc,before));
+        il.InsertBefore(at,il.Create(OpCodes.Ldloc,result));
+        AimMode(game,il,at);
+        il.InsertBefore(at,il.Create(OpCodes.Call,m.Module.ImportReference(GetHook(mod,"DamageTaken",6))));
+        m.Body.OptimizeMacros();
+    }
+
     private static void InstallLocalWorldHud(AssemblyDefinition game, MethodReference hook)
     {
         const string bars = "Magicka.GameLogic.UI.Healthbars";
@@ -1329,6 +1362,7 @@ internal static class PatchMagicka
                 InstallAvatarOutlineHook(GetMethod(original,
                     "Magicka.GameLogic.Entities.Avatar", "Update", 2), hideBody);
                 InstallLocalWorldHud(original,original.MainModule.ImportReference(GetHook(mod,"HideLocalWorldHud",1)));
+                InstallDamageCue(original,mod);
                 InstallItemWorldRenderHook(GetMethod(original,
                     "Magicka.GameLogic.Entities.Items.Pickable", "Update", 2), hideItem);
                 InstallSprayVisual(original,mod,true);
@@ -1377,6 +1411,7 @@ internal static class PatchMagicka
                     "Magicka.GameLogic.Entities.Items.Pickable", "Update", 2);
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","Update",2,"HideThirdPersonBody",1);
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","Update",2,"HideLocalWorldHud",1);
+                VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","InternalDamage",5,"DamageTaken",1);
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Character/SelfShield","Update",2,"HideLocalWorldHud",1);
                 VerifyAim(verified,"Magicka.GameLogic.UI.IconRenderer","Update",2,"HideLocalWorldHud",1);
                 VerifyAim(verified,AimRailType,"CastForce",3,"AimBeam",1);
