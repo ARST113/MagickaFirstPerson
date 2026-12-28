@@ -744,6 +744,29 @@ internal static class PatchMagicka
         Console.WriteLine("SpraySpell." + m.Name + " particle anchor=1");
     }
 
+    private static void InstallNearArcane(AssemblyDefinition game, AssemblyDefinition mod)
+    {
+        var type = game.MainModule.GetType("Magicka.GameLogic.Spells.Railgun");
+        var m = type.Methods.Single(x => x.Name == "Initialize" && x.Parameters.Count == 6 &&
+            x.Parameters[0].ParameterType.FullName == "Magicka.GameLogic.Entities.ISpellCaster");
+        EnsureUnmodified(m);
+        m.Body.SimplifyMacros();
+        var il = m.Body.GetILProcessor();
+        var hit = m.Body.Instructions.Single(i => AimField(i,OpCodes.Ldflda,"mHitEffect"));
+        var hash = type.Fields.Single(f => f.IsStatic && f.Name == "ARCANEHITEFFECTHASH");
+        if (!AimCall(hit.Next, "Magicka.Graphics.EffectManager", "StartEffect") ||
+            hit.Next.Next.OpCode != OpCodes.Pop)
+            throw new InvalidOperationException("Unexpected railgun impact layout");
+        var at = hit.Next.Next.Next;
+        il.InsertBefore(at,il.Create(OpCodes.Ldarg,m.Parameters[0]));
+        il.InsertBefore(at,il.Create(OpCodes.Ldsfld,hash));
+        il.InsertBefore(at,il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(at,il.Create(OpCodes.Ldfld,(FieldReference)hit.Operand));
+        AimMode(game,il,at);
+        il.InsertBefore(at,il.Create(OpCodes.Call,m.Module.ImportReference(GetHook(mod,"NearArcaneVisual",4))));
+        m.Body.OptimizeMacros();
+    }
+
     private static void InstallBeamVisual(AssemblyDefinition game, AssemblyDefinition mod)
     {
         var m = GetMethod(game,"Magicka.GameLogic.Spells.Railgun","Update",2);
@@ -1227,6 +1250,7 @@ internal static class PatchMagicka
                 InstallSprayVisual(original,mod,false);
                 InstallBoltVisual(original,mod);
         InstallBeamVisual(original,mod);
+                InstallNearArcane(original,mod);
                 InstallBeamAim(original,mod);
                 InstallSprayAim(original,mod);
                 InstallMissileAim(original,mod);
@@ -1268,6 +1292,10 @@ internal static class PatchMagicka
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Character/SelfShield","Update",2,"HideLocalWorldHud",1);
                 VerifyAim(verified,"Magicka.GameLogic.UI.IconRenderer","Update",2,"HideLocalWorldHud",1);
                 VerifyAim(verified,AimRailType,"CastForce",3,"AimBeam",1);
+                if (verified.MainModule.GetType("Magicka.GameLogic.Spells.Railgun").Methods
+                    .Where(m => m.Name == "Initialize").SelectMany(m => m.Body.Instructions)
+                    .Count(i => AimCall(i,"MagickaFirstPerson.RuntimeHooks","NearArcaneVisual")) != 1)
+                    throw new InvalidOperationException("Missing primary arcane impact guard");
                 VerifyAim(verified,AimRailType,"CastUpdate",3,"AimBeam",1);
                 VerifyAim(verified,SprayType,"Execute",2,"AimSpray",1);
                 VerifyAim(verified,SprayType,"Execute",2,"AimSprayArc",2);
