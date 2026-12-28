@@ -1471,6 +1471,38 @@ namespace MagickaFirstPerson
             return target.ArcIntersect(out hit,origin,direction,range,angle,height);
         }
 
+        // Only Thunderbolt.Execute reaches here, immediately after its own
+        // full-screen Flash.Execute and before target selection or damage.
+        // On 1.10.4.2 mIntensity is the actual timer. mTTL only normalizes
+        // the additive pass and is overwritten by every new Flash.Execute.
+        public static void ThunderPulse(Magicka.Graphics.Flash flash, bool idle,
+            ISpellCaster caster, Magicka.Network.NetworkState mode)
+        {
+            if (!idle || flash == null || mode != Magicka.Network.NetworkState.Offline ||
+                !RenderActive || !sDrawActive || !sRemapped || sSavedCamera == null ||
+                sAvatar == null || !Object.ReferenceEquals(caster, sAvatar) || sAvatar.Dead) return;
+            try
+            {
+                PlayState state = GameStateManager.Instance.CurrentState as PlayState;
+                if (state == null || !state.Initialized || state.IsPaused || state.IsInCutscene ||
+                    !Object.ReferenceEquals(state, sAvatar.PlayState)) return;
+                int local = 0;
+                foreach (Player player in Game.Instance.Players)
+                {
+                    if (player == null || !player.Playing) continue;
+                    if (!Object.ReferenceEquals(player.Avatar, sAvatar)) return;
+                    ++local;
+                }
+                if (local != 1) return;
+                FieldInfo divisor = typeof(Magicka.Graphics.Flash).GetField("mTTL",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                if (divisor != null && divisor.FieldType == typeof(float) &&
+                    (float)divisor.GetValue(flash) == .125f)
+                    divisor.SetValue(flash, .375f); // 0.75 -> 0.25 peak, same 125 ms envelope
+            }
+            catch (Exception error) { LogError(error); }
+        }
+
         // A fully charged five-ice volley starts 15 identical additive trails
         // in 0.35 s. Limit their overlap, not the room lighting or bloom.
         public static void IceVolleyVisual(MissileEntity missile, int count,

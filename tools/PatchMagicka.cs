@@ -772,6 +772,38 @@ internal static class PatchMagicka
         Console.WriteLine("SpraySpell." + m.Name + " particle anchor=1");
     }
 
+    private const string ThunderType = "Magicka.GameLogic.Entities.Abilities.SpecialAbilities.Thunderbolt";
+    private static void InstallThunderPulse(AssemblyDefinition game, AssemblyDefinition mod)
+    {
+        const string flash = "Magicka.Graphics.Flash";
+        var m = GetMethod(game,ThunderType,"Execute",3);
+        EnsureUnmodified(m);
+        m.Body.SimplifyMacros();
+        var get = m.Body.Instructions.Single(i => AimCall(i,flash,"get_Instance"));
+        var start = m.Body.Instructions.Single(i => AimCall(i,flash,"Execute"));
+        var at = get.Next;
+        if (m.Parameters[2].ParameterType.FullName != "Magicka.GameLogic.Entities.ISpellCaster" ||
+            at.Next.Next.Next != start || start.Previous.OpCode != OpCodes.Ldc_R4 ||
+            (float)start.Previous.Operand != .125f || start.OpCode != OpCodes.Callvirt)
+            throw new InvalidOperationException("Unexpected Thunderbolt flash site");
+
+        // Keep the receiver through the original call. A pre-existing
+        // scripted flash on the shared singleton must retain stock behavior.
+        var il = m.Body.GetILProcessor();
+        var idle = new VariableDefinition(m.Module.TypeSystem.Boolean);
+        m.Body.Variables.Add(idle);
+        il.InsertBefore(at,il.Create(OpCodes.Dup));
+        il.InsertBefore(at,il.Create(OpCodes.Dup));
+        il.InsertBefore(at,il.Create(OpCodes.Callvirt,GetMethod(game,flash,"get_IsDead",0)));
+        il.InsertBefore(at,il.Create(OpCodes.Stloc,idle));
+        at = start.Next;
+        il.InsertBefore(at,il.Create(OpCodes.Ldloc,idle));
+        il.InsertBefore(at,il.Create(OpCodes.Ldarg,m.Parameters[2]));
+        AimMode(game,il,at);
+        il.InsertBefore(at,il.Create(OpCodes.Call,m.Module.ImportReference(GetHook(mod,"ThunderPulse",4))));
+        m.Body.OptimizeMacros();
+    }
+
     private static void InstallNearArcane(AssemblyDefinition game, AssemblyDefinition mod)
     {
         var type = game.MainModule.GetType("Magicka.GameLogic.Spells.Railgun");
@@ -1279,6 +1311,7 @@ internal static class PatchMagicka
                 InstallBoltVisual(original,mod);
         InstallBeamVisual(original,mod);
                 InstallNearArcane(original,mod);
+                InstallThunderPulse(original,mod);
                 InstallBeamAim(original,mod);
                 InstallSprayAim(original,mod);
                 InstallMissileAim(original,mod);
@@ -1326,6 +1359,7 @@ internal static class PatchMagicka
                     .Count(i => AimCall(i,"MagickaFirstPerson.RuntimeHooks","NearArcaneVisual")) != 1)
                     throw new InvalidOperationException("Missing primary arcane impact guard");
                 VerifyAim(verified,AimRailType,"CastUpdate",3,"AimBeam",1);
+                VerifyAim(verified,ThunderType,"Execute",3,"ThunderPulse",1);
                 VerifyAim(verified,SprayType,"Execute",2,"AimSpray",1);
                 VerifyAim(verified,SprayType,"Execute",2,"AimSprayArc",2);
                 VerifyAim(verified,SprayType,"CastUpdate",3,"AimSpray",1);
