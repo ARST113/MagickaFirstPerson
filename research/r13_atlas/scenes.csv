@@ -1,0 +1,142 @@
+﻿group;chapter;title;level_id;manifest_order;scene_id;script;model;indoor;path_from_xml_start;next_xml;waves;level_file;manifest_line
+main;1;Призрачная угроза;Wizard_Castle;1;wc_s1;Content/Levels/WizardCastle/wc_s1.xml;Content/Levels/WizardCastle/wc_s1.xnb;True;True;wc_s2;;Content/Levels/Wizard_Castle.lvl;12
+main;1;Призрачная угроза;Wizard_Castle;2;wc_s2;Content/Levels/WizardCastle/wc_s2.xml;Content/Levels/WizardCastle/wc_s2.xnb;True;True;wc_s3,wc_s4;;Content/Levels/Wizard_Castle.lvl;13
+main;1;Призрачная угроза;Wizard_Castle;3;wc_s3;Content/Levels/WizardCastle/wc_s3.xml;Content/Levels/WizardCastle/wc_s3.xnb;True;True;wc_s2;;Content/Levels/Wizard_Castle.lvl;14
+main;1;Призрачная угроза;Wizard_Castle;4;wc_s4;Content/Levels/WizardCastle/wc_s4.xml;Content/Levels/WizardCastle/wc_s4.xnb;False;True;wc_s5;;Content/Levels/Wizard_Castle.lvl;15
+main;1;Призрачная угроза;Wizard_Castle;5;wc_s5;Content/Levels/WizardCastle/wc_s5.xml;Content/Levels/WizardCastle/wc_s5.xnb;False;True;;;Content/Levels/Wizard_Castle.lvl;16
+main;2;Атака гоблинов;Mountaindale;1;md_s1;Content/Levels/MountainDale/md_s1.xml;Content/Levels/MountainDale/md_s1.xnb;False;True;md_s2;;Content/Levels/Mountaindale.lvl;12
+main;2;Атака гоблинов;Mountaindale;2;md_s2;Content/Levels/MountainDale/md_s2.xml;Content/Levels/MountainDale/md_s2.xnb;False;True;md_s3;;Content/Levels/Mountaindale.lvl;13
+main;2;Атака гоблинов;Mountaindale;3;md_s3;Content/Levels/MountainDale/md_s3.xml;Content/Levels/MountainDale/md_s3.xnb;False;True;md_s3S,md_s4;;Content/Levels/Mountaindale.lvl;14
+main;2;Атака гоблинов;Mountaindale;4;md_s3S;Content/Levels/MountainDale/md_s3S.xml;Content/Levels/MountainDale/md_s3S.xnb;False;True;md_s3;;Content/Levels/Mountaindale.lvl;15
+main;2;Атака гоблинов;Mountaindale;5;md_s4;Content/Levels/MountainDale/md_s4.xml;Content/Levels/MountainDale/md_s4.xnb;False;True;md_s5;;Content/Levels/Mountaindale.lvl;16
+main;2;Атака гоблинов;Mountaindale;6;md_s5;Content/Levels/MountainDale/md_s5.xml;Content/Levels/MountainDale/md_s5.xnb;False;True;md_s5S,md_s6BF;;Content/Levels/Mountaindale.lvl;17
+main;2;Атака гоблинов;Mountaindale;7;md_s5S;Content/Levels/MountainDale/md_s5S.xml;Content/Levels/MountainDale/md_s5S.xnb;True;True;md_s5;;Content/Levels/Mountaindale.lvl;18
+main;2;Атака гоблинов;Mountaindale;8;md_s6BF;Content/Levels/MountainDale/md_s6BF.xml;Content/Levels/MountainDale/md_s6BF.xnb;False;True;;;Content/Levels/Mountaindale.lvl;19
+main;3;Месть волшебников;Highlands;1;hl_s1;Content/Levels/Highlands/hl_s1.xml;Content/Levels/Highlands/hl_s1.xnb;False;True;hl_s2;;Content/Levels/Highlands.lvl;13
+main;3;Месть волшебников;Highlands;2;hl_s2;Content/Levels/Highlands/hl_s2.xml;Content/Levels/Highlands/hl_s2.xnb;;True;hl_s3;;Content/Levels/Highlands.lvl;15
+main;3;Месть волшебников;Highlands;3;hl_s3;Content/Levels/Highlands/hl_s3.xml;Content/Levels/Highlands/hl_s3.xnb;;True;hl_s4;;Content/Levels/Highlands.lvl;17
+main;3;Месть волшебников;Highlands;4;hl_s4;Content/Levels/Highlands/hl_s4.xml;Content/Levels/Highlands/hl_s4.xnb;;True;hl_s5BF;;Content/Levels/Highlands.lvl;19
+main;3;Месть волшебников;Highlands;5;hl_s5BF;Content/Levels/Highlands/hl_s5BF.xml;Content/Levels/Highlands/hl_s5BF.xnb;;True;;;Content/Levels/Highlands.lvl;21
+main;4;Новая надежда;Havindr;1;havindr_s1;Content/Levels/Havindr/havindr_s1.xml;Content/Levels/Havindr/havindr_s1.xnb;False;True;havindr_s2;;Content/Levels/Havindr.lvl;12
+main;4;Новая надежда;Havindr;2;havindr_s2;Content/Levels/Havindr/havindr_s2.xml;Content/Levels/Havindr/havindr_s2.xnb;True;True;havindr_s3;;Content/Levels/Havindr.lvl;13
+main;4;Новая надежда;Havindr;3;havindr_s3;Content/Levels/Havindr/havindr_s3.xml;Content/Levels/Havindr/havindr_s3.xnb;False;True;havindr_s4;;Content/Levels/Havindr.lvl;14
+main;4;Новая надежда;Havindr;4;havindr_s4;Content/Levels/Havindr/havindr_s4.xml;Content/Levels/Havindr/havindr_s4.xnb;False;True;havindr_s5,havindr_s6;;Content/Levels/Havindr.lvl;15
+main;4;Новая надежда;Havindr;5;havindr_s5;Content/Levels/Havindr/havindr_s5.xml;Content/Levels/Havindr/havindr_s5.xnb;True;True;havindr_s4;;Content/Levels/Havindr.lvl;16
+main;4;Новая надежда;Havindr;6;havindr_s6;Content/Levels/Havindr/havindr_s6.xml;Content/Levels/Havindr/havindr_s6.xnb;False;True;havindr_s7BF;;Content/Levels/Havindr.lvl;17
+main;4;Новая надежда;Havindr;7;havindr_s7BF;Content/Levels/Havindr/havindr_s7BF.xml;Content/Levels/Havindr/havindr_s7BF.xnb;True;True;;;Content/Levels/Havindr.lvl;18
+main;5;Хавиндр наносит ответный удар;Battlefield;1;bf_s1;Content/Levels/BattleField/bf_s1.xml;Content/Levels/BattleField/bf_s1.xnb;False;True;bf_s2;;Content/Levels/Battlefield.lvl;12
+main;5;Хавиндр наносит ответный удар;Battlefield;2;bf_s2;Content/Levels/BattleField/bf_s2.xml;Content/Levels/BattleField/bf_s2.xnb;False;True;bf_s3;;Content/Levels/Battlefield.lvl;13
+main;5;Хавиндр наносит ответный удар;Battlefield;3;bf_s3;Content/Levels/BattleField/bf_s3.xml;Content/Levels/BattleField/bf_s3.xnb;False;True;bf_s4BF;;Content/Levels/Battlefield.lvl;14
+main;5;Хавиндр наносит ответный удар;Battlefield;4;bf_s4BF;Content/Levels/BattleField/bf_s4BF.xml;Content/Levels/BattleField/bf_s4BF.xnb;True;True;;;Content/Levels/Battlefield.lvl;15
+main;6;Возвращение волшебника;EndofWorld;1;ew_s1;Content/Levels/EndofWorld/ew_s1.xml;Content/Levels/EndofWorld/ew_s1.xnb;;True;ew_s2;;Content/Levels/EndofWorld.lvl;12
+main;6;Возвращение волшебника;EndofWorld;2;ew_s2;Content/Levels/EndofWorld/ew_s2.xml;Content/Levels/EndofWorld/ew_s2.xnb;;True;ew_s3;;Content/Levels/EndofWorld.lvl;13
+main;6;Возвращение волшебника;EndofWorld;3;ew_s3;Content/Levels/EndofWorld/ew_s3.xml;Content/Levels/EndofWorld/ew_s3.xnb;;True;ew_s4;;Content/Levels/EndofWorld.lvl;14
+main;6;Возвращение волшебника;EndofWorld;4;ew_s4;Content/Levels/EndofWorld/ew_s4.xml;Content/Levels/EndofWorld/ew_s4.xnb;;True;ew_s5;;Content/Levels/EndofWorld.lvl;15
+main;6;Возвращение волшебника;EndofWorld;5;ew_s5;Content/Levels/EndofWorld/ew_s5.xml;Content/Levels/EndofWorld/ew_s3.xnb;;True;;;Content/Levels/EndofWorld.lvl;16
+main;7;Возвращение в замок Альдхейм;Wizard_Castle2;1;wc2_s1;Content/Levels/WizardCastle/wc2_s1.xml;Content/Levels/WizardCastle/wc_s4.xnb;False;True;wc2_s2;;Content/Levels/Wizard_Castle2.lvl;12
+main;7;Возвращение в замок Альдхейм;Wizard_Castle2;2;wc2_s2;Content/Levels/WizardCastle/wc2_s2.xml;Content/Levels/WizardCastle/wc_s5.xnb;False;True;;;Content/Levels/Wizard_Castle2.lvl;13
+main;8;Саперы;Mines;1;mi_s1;Content/Levels/Mines/mi_s1.xml;Content/Levels/Mines/mi_s1.xnb;False;True;mi_s2;;Content/Levels/Mines.lvl;12
+main;8;Саперы;Mines;2;mi_s2;Content/Levels/Mines/mi_s2.xml;Content/Levels/Mines/mi_s2.xnb;True;True;mi_s3;;Content/Levels/Mines.lvl;13
+main;8;Саперы;Mines;3;mi_s3;Content/Levels/Mines/mi_s3.xml;Content/Levels/Mines/mi_s3.xnb;True;True;mi_s4;;Content/Levels/Mines.lvl;14
+main;8;Саперы;Mines;4;mi_s4;Content/Levels/Mines/mi_s4.xml;Content/Levels/Mines/mi_s4.xnb;True;True;mi_s5bf;;Content/Levels/Mines.lvl;15
+main;8;Саперы;Mines;5;mi_s4H;Content/Levels/Mines/mi_s4H.xml;Content/Levels/Mines/mi_s4H.xnb;;False;mi_s5HBF;;Content/Levels/Mines.lvl;16
+main;8;Саперы;Mines;6;mi_s5BF;Content/Levels/Mines/mi_s5BF.xml;Content/Levels/Mines/mi_s5BF.xnb;True;True;;;Content/Levels/Mines.lvl;17
+main;9;Симфония сумерек;Swamp;1;sw_s1;Content/Levels/Swamp/sw_s1.xml;Content/Levels/Swamp/sw_s1.xnb;False;True;sw_s2;;Content/Levels/Swamp.lvl;12
+main;9;Симфония сумерек;Swamp;2;sw_s2;Content/Levels/Swamp/sw_s2.xml;Content/Levels/Swamp/sw_s2.xnb;False;True;sw_s2S,sw_s3,sw_s4;;Content/Levels/Swamp.lvl;13
+main;9;Симфония сумерек;Swamp;3;sw_s2S;Content/Levels/Swamp/sw_s2S.xml;Content/Levels/Swamp/sw_s2S.xnb;True;True;sw_s2;;Content/Levels/Swamp.lvl;14
+main;9;Симфония сумерек;Swamp;4;sw_s3;Content/Levels/Swamp/sw_s3.xml;Content/Levels/Swamp/sw_s3.xnb;True;True;sw_s2;;Content/Levels/Swamp.lvl;15
+main;9;Симфония сумерек;Swamp;5;sw_s4;Content/Levels/Swamp/sw_s4.xml;Content/Levels/Swamp/sw_s4.xnb;False;True;sw_s5;;Content/Levels/Swamp.lvl;16
+main;9;Симфония сумерек;Swamp;6;sw_s5;Content/Levels/Swamp/sw_s5.xml;Content/Levels/Swamp/sw_s5.xnb;False;True;sw_s6;;Content/Levels/Swamp.lvl;17
+main;9;Симфония сумерек;Swamp;7;sw_s6;Content/Levels/Swamp/sw_s6.xml;Content/Levels/Swamp/sw_s6.xnb;True;True;sw_s7BF;;Content/Levels/Swamp.lvl;18
+main;9;Симфония сумерек;Swamp;8;sw_s7BF;Content/Levels/Swamp/sw_s7BF.xml;Content/Levels/Swamp/sw_s7BF.xnb;True;True;;;Content/Levels/Swamp.lvl;19
+main;10;Мрачное танго;Niflheim;1;nh_s1;Content/Levels/Niflheim/nh_s1.xml;Content/Levels/Niflheim/nh_s1.xnb;False;True;nh_s2;;Content/Levels/Niflheim.lvl;12
+main;10;Мрачное танго;Niflheim;2;nh_s2;Content/Levels/Niflheim/nh_s2.xml;Content/Levels/Niflheim/nh_s2.xnb;False;True;nh_s3BF;;Content/Levels/Niflheim.lvl;14
+main;10;Мрачное танго;Niflheim;3;nh_s3BF;Content/Levels/Niflheim/nh_s3BF.xml;Content/Levels/Niflheim/nh_s3BF.xnb;False;True;;;Content/Levels/Niflheim.lvl;16
+main;11;Расхитители руин;Ruins;1;ru_s1;Content/Levels/Ruins/ru_s1.xml;Content/Levels/Ruins/ru_s1.xnb;;True;ru_s2;;Content/Levels/Ruins.lvl;12
+main;11;Расхитители руин;Ruins;2;ru_s2;Content/Levels/Ruins/ru_s2.xml;Content/Levels/Ruins/ru_s2.xnb;True;True;ru_s3,ru_s4;;Content/Levels/Ruins.lvl;14
+main;11;Расхитители руин;Ruins;3;ru_s3;Content/Levels/Ruins/ru_s3.xml;Content/Levels/Ruins/ru_s3.xnb;True;True;ru_s3s,ru_s2;;Content/Levels/Ruins.lvl;16
+main;11;Расхитители руин;Ruins;4;ru_s3s;Content/Levels/Ruins/ru_s3s.xml;Content/Levels/Ruins/ru_s3s.xnb;True;True;ru_s3;;Content/Levels/Ruins.lvl;18
+main;11;Расхитители руин;Ruins;5;ru_s4;Content/Levels/Ruins/ru_s4.xml;Content/Levels/Ruins/ru_s4.xnb;True;True;ru_s5,ru_s4s;;Content/Levels/Ruins.lvl;20
+main;11;Расхитители руин;Ruins;6;ru_s4s;Content/Levels/Ruins/ru_s4s.xml;Content/Levels/Ruins/ru_s4s.xnb;True;True;ru_s4;;Content/Levels/Ruins.lvl;22
+main;11;Расхитители руин;Ruins;7;ru_s5;Content/Levels/Ruins/ru_s5.xml;Content/Levels/Ruins/ru_s5.xnb;True;True;ru_s6BF;;Content/Levels/Ruins.lvl;24
+main;11;Расхитители руин;Ruins;8;ru_s6BF;Content/Levels/Ruins/ru_s6BF.xml;Content/Levels/Ruins/ru_s6BF.xnb;True;True;;;Content/Levels/Ruins.lvl;26
+main;12;В горах безумия;EndofWorld2;1;ew2_s1;Content/Levels/EndofWorld/ew2_s1.xml;Content/Levels/EndofWorld/ew_s3.xnb;;True;ew2_s2;;Content/Levels/EndofWorld2.lvl;12
+main;12;В горах безумия;EndofWorld2;2;ew2_s2;Content/Levels/EndofWorld/ew2_s2.xml;Content/Levels/EndofWorld/ew2_s2.xnb;;True;;;Content/Levels/EndofWorld2.lvl;13
+mythos;1;A Shadow Over Aldrheim;Tsar_WizardCastle;1;twc_s1;Content/Levels/Tsar/Tsar_WizardCastle/twc_s1.xml;Content/Levels/Tsar/Tsar_WizardCastle/twc_s1.xnb;False;True;twc_s2;;Content/Levels/Tsar/Tsar_WizardCastle.lvl;18
+mythos;1;A Shadow Over Aldrheim;Tsar_WizardCastle;2;twc_s2;Content/Levels/Tsar/Tsar_WizardCastle/twc_s2.xml;Content/Levels/Tsar/Tsar_WizardCastle/twc_s2.xnb;False;True;twc_s3BF;;Content/Levels/Tsar/Tsar_WizardCastle.lvl;19
+mythos;1;A Shadow Over Aldrheim;Tsar_WizardCastle;3;twc_s3BF;Content/Levels/Tsar/Tsar_WizardCastle/twc_s3BF.xml;Content/Levels/Tsar/Tsar_WizardCastle/twc_s3BF.xnb;False;True;;;Content/Levels/Tsar/Tsar_WizardCastle.lvl;20
+mythos;2;The Fornskogur Horror;Tsar_Mountaindale;1;tmd_s1;Content/Levels/Tsar/Tsar_Mountaindale/tmd_s1.xml;Content/Levels/Tsar/Tsar_Mountaindale/tmd_s1.xnb;False;True;tmd_s2;;Content/Levels/Tsar/Tsar_Mountaindale.lvl;18
+mythos;2;The Fornskogur Horror;Tsar_Mountaindale;2;tmd_s2;Content/Levels/Tsar/Tsar_Mountaindale/tmd_s2.xml;Content/Levels/Tsar/Tsar_Mountaindale/tmd_s2.xnb;False;True;tmd_s3;;Content/Levels/Tsar/Tsar_Mountaindale.lvl;19
+mythos;2;The Fornskogur Horror;Tsar_Mountaindale;3;tmd_s3;Content/Levels/Tsar/Tsar_Mountaindale/tmd_s3.xml;Content/Levels/Tsar/Tsar_Mountaindale/tmd_s3.xnb;False;True;tmd_s3S,tmd_s4;;Content/Levels/Tsar/Tsar_Mountaindale.lvl;20
+mythos;2;The Fornskogur Horror;Tsar_Mountaindale;4;tmd_s3S;Content/Levels/Tsar/Tsar_Mountaindale/tmd_s3S.xml;Content/Levels/Tsar/Tsar_Mountaindale/tmd_s3S.xnb;False;True;tmd_s3;;Content/Levels/Tsar/Tsar_Mountaindale.lvl;21
+mythos;2;The Fornskogur Horror;Tsar_Mountaindale;5;tmd_s4;Content/Levels/Tsar/Tsar_Mountaindale/tmd_s4.xml;Content/Levels/Tsar/Tsar_Mountaindale/tmd_s4.xnb;False;True;tmd_s5BF;;Content/Levels/Tsar/Tsar_Mountaindale.lvl;22
+mythos;2;The Fornskogur Horror;Tsar_Mountaindale;6;tmd_s5BF;Content/Levels/Tsar/Tsar_Mountaindale/tmd_s5BF.xml;Content/Levels/Tsar/Tsar_Mountaindale/tmd_s5BF.xnb;False;True;;;Content/Levels/Tsar/Tsar_Mountaindale.lvl;23
+mythos;3;The Nightmare Corpse-city of R'lyeh;Tsar_Rlyeh;1;tr_s1;Content/Levels/Tsar/Tsar_Rlyeh/tr_s1.xml;Content/Levels/Tsar/Tsar_Rlyeh/tr_s1.xnb;False;True;tr_s2;;Content/Levels/Tsar/Tsar_Rlyeh.lvl;18
+mythos;3;The Nightmare Corpse-city of R'lyeh;Tsar_Rlyeh;2;tr_s2;Content/Levels/Tsar/Tsar_Rlyeh/tr_s2.xml;Content/Levels/Tsar/Tsar_Rlyeh/tr_s2.xnb;False;True;tr_s4,tr_s5,tr_s6,tr_s7,tr_s8,tr_s9BF;;Content/Levels/Tsar/Tsar_Rlyeh.lvl;20
+mythos;3;The Nightmare Corpse-city of R'lyeh;Tsar_Rlyeh;3;tr_s3;Content/Levels/Tsar/Tsar_Rlyeh/tr_s3.xml;Content/Levels/Tsar/Tsar_Rlyeh/tr_s3.xnb;False;False;tr_s4,tr_s2;;Content/Levels/Tsar/Tsar_Rlyeh.lvl;22
+mythos;3;The Nightmare Corpse-city of R'lyeh;Tsar_Rlyeh;4;tr_s4;Content/Levels/Tsar/Tsar_Rlyeh/tr_s4.xml;Content/Levels/Tsar/Tsar_Rlyeh/tr_s4.xnb;False;True;tr_s2;;Content/Levels/Tsar/Tsar_Rlyeh.lvl;24
+mythos;3;The Nightmare Corpse-city of R'lyeh;Tsar_Rlyeh;5;tr_s5;Content/Levels/Tsar/Tsar_Rlyeh/tr_s5.xml;Content/Levels/Tsar/Tsar_Rlyeh/tr_s5.xnb;False;True;tr_s2;;Content/Levels/Tsar/Tsar_Rlyeh.lvl;26
+mythos;3;The Nightmare Corpse-city of R'lyeh;Tsar_Rlyeh;6;tr_s6;Content/Levels/Tsar/Tsar_Rlyeh/tr_s6.xml;Content/Levels/Tsar/Tsar_Rlyeh/tr_s6.xnb;True;True;tr_s2,tr_s7;;Content/Levels/Tsar/Tsar_Rlyeh.lvl;28
+mythos;3;The Nightmare Corpse-city of R'lyeh;Tsar_Rlyeh;7;tr_s7;Content/Levels/Tsar/Tsar_Rlyeh/tr_s7.xml;Content/Levels/Tsar/Tsar_Rlyeh/tr_s7.xnb;False;True;tr_s6,tr_s2;;Content/Levels/Tsar/Tsar_Rlyeh.lvl;30
+mythos;3;The Nightmare Corpse-city of R'lyeh;Tsar_Rlyeh;8;tr_s8;Content/Levels/Tsar/Tsar_Rlyeh/tr_s8.xml;Content/Levels/Tsar/Tsar_Rlyeh/tr_s8.xnb;True;True;tr_s2;;Content/Levels/Tsar/Tsar_Rlyeh.lvl;32
+mythos;3;The Nightmare Corpse-city of R'lyeh;Tsar_Rlyeh;9;tr_s9BF;Content/Levels/Tsar/Tsar_Rlyeh/tr_s9BF.xml;Content/Levels/Tsar/Tsar_Rlyeh/tr_s9BF.xnb;True;True;tr_s2;;Content/Levels/Tsar/Tsar_Rlyeh.lvl;34
+dungeons;1;Dungeons & Daemons;ch_dungeons_ch1;1;chs_dungeons_ch1_s1;Content/Levels/Challenges/chs_dungeons_ch1_s1.xml;Content/Levels/Challenges/ch_dungeons_ch1_s1.xnb;True;True;chs_dungeons_ch1_s2;;Content/Levels/Challenges/ch_dungeons_ch1.lvl;17
+dungeons;1;Dungeons & Daemons;ch_dungeons_ch1;2;chs_dungeons_ch1_s2;Content/Levels/Challenges/chs_dungeons_ch1_s2.xml;Content/Levels/Challenges/ch_dungeons_ch1_s2.xnb;True;True;chs_dungeons_ch1_s3;;Content/Levels/Challenges/ch_dungeons_ch1.lvl;18
+dungeons;1;Dungeons & Daemons;ch_dungeons_ch1;3;chs_dungeons_ch1_s3;Content/Levels/Challenges/chs_dungeons_ch1_s3.xml;Content/Levels/Challenges/ch_dungeons_ch1_s3.xnb;True;True;chs_dungeons_ch1_s4;;Content/Levels/Challenges/ch_dungeons_ch1.lvl;19
+dungeons;1;Dungeons & Daemons;ch_dungeons_ch1;4;chs_dungeons_ch1_s4;Content/Levels/Challenges/chs_dungeons_ch1_s4.xml;Content/Levels/Challenges/ch_dungeons_ch1_s4.xnb;True;True;chs_dungeons_ch1_s5;;Content/Levels/Challenges/ch_dungeons_ch1.lvl;20
+dungeons;1;Dungeons & Daemons;ch_dungeons_ch1;5;chs_dungeons_ch1_s5;Content/Levels/Challenges/chs_dungeons_ch1_s5.xml;Content/Levels/Challenges/ch_dungeons_ch1_s5.xnb;True;True;chs_dungeons_ch1_s6;;Content/Levels/Challenges/ch_dungeons_ch1.lvl;21
+dungeons;1;Dungeons & Daemons;ch_dungeons_ch1;6;chs_dungeons_ch1_s6;Content/Levels/Challenges/chs_dungeons_ch1_s6.xml;Content/Levels/Challenges/ch_dungeons_ch1_s6.xnb;True;True;chs_dungeons_ch1_s7;;Content/Levels/Challenges/ch_dungeons_ch1.lvl;22
+dungeons;1;Dungeons & Daemons;ch_dungeons_ch1;7;chs_dungeons_ch1_s7;Content/Levels/Challenges/chs_dungeons_ch1_s7.xml;Content/Levels/Challenges/ch_dungeons_ch1_s7.xnb;True;True;chs_dungeons_ch1_s9;;Content/Levels/Challenges/ch_dungeons_ch1.lvl;23
+dungeons;1;Dungeons & Daemons;ch_dungeons_ch1;8;chs_dungeons_ch1_s9;Content/Levels/Challenges/chs_dungeons_ch1_s9.xml;Content/Levels/Challenges/ch_dungeons_ch1_s9.xnb;True;True;chs_dungeons_ch1_s9_c1;;Content/Levels/Challenges/ch_dungeons_ch1.lvl;24
+dungeons;1;Dungeons & Daemons;ch_dungeons_ch1;9;chs_dungeons_ch1_s9_c1;Content/Levels/Challenges/chs_dungeons_ch1_s9_c1.xml;Content/Levels/Challenges/ch_dungeons_ch1_s9_c1.xnb;True;True;;;Content/Levels/Challenges/ch_dungeons_ch1.lvl;25
+dungeons;2;Dungeons & Gargoyles;ch_dungeons_ch2;1;chs_dungeons_ch2_s1;Content/Levels/Challenges/chs_dungeons_ch2_s1.xml;Content/Levels/Challenges/ch_dungeons_ch2_s1.xnb;True;True;chs_dungeons_ch2_s2;;Content/Levels/Challenges/ch_dungeons_ch2.lvl;17
+dungeons;2;Dungeons & Gargoyles;ch_dungeons_ch2;2;chs_dungeons_ch2_s2;Content/Levels/Challenges/chs_dungeons_ch2_s2.xml;Content/Levels/Challenges/ch_dungeons_ch2_s2.xnb;True;True;chs_dungeons_ch2_s3;;Content/Levels/Challenges/ch_dungeons_ch2.lvl;19
+dungeons;2;Dungeons & Gargoyles;ch_dungeons_ch2;3;chs_dungeons_ch2_s3;Content/Levels/Challenges/chs_dungeons_ch2_s3.xml;Content/Levels/Challenges/ch_dungeons_ch2_s3.xnb;True;True;chs_dungeons_ch2_s5;;Content/Levels/Challenges/ch_dungeons_ch2.lvl;21
+dungeons;2;Dungeons & Gargoyles;ch_dungeons_ch2;4;chs_dungeons_ch2_s5;Content/Levels/Challenges/chs_dungeons_ch2_s5.xml;Content/Levels/Challenges/ch_dungeons_ch2_s5.xnb;True;True;chs_dungeons_ch2_s6;;Content/Levels/Challenges/ch_dungeons_ch2.lvl;23
+dungeons;2;Dungeons & Gargoyles;ch_dungeons_ch2;5;chs_dungeons_ch2_s6;Content/Levels/Challenges/chs_dungeons_ch2_s6.xml;Content/Levels/Challenges/ch_dungeons_ch2_s6.xnb;False;True;chs_dungeons_ch2_s7;;Content/Levels/Challenges/ch_dungeons_ch2.lvl;25
+dungeons;2;Dungeons & Gargoyles;ch_dungeons_ch2;6;chs_dungeons_ch2_s7;Content/Levels/Challenges/chs_dungeons_ch2_s7.xml;Content/Levels/Challenges/ch_dungeons_ch2_s7.xnb;True;True;chs_dungeons_ch2_s8;;Content/Levels/Challenges/ch_dungeons_ch2.lvl;27
+dungeons;2;Dungeons & Gargoyles;ch_dungeons_ch2;7;chs_dungeons_ch2_s8;Content/Levels/Challenges/chs_dungeons_ch2_s8.xml;Content/Levels/Challenges/ch_dungeons_ch2_s8.xnb;True;True;chs_dungeons_ch2_s9;;Content/Levels/Challenges/ch_dungeons_ch2.lvl;29
+dungeons;2;Dungeons & Gargoyles;ch_dungeons_ch2;8;chs_dungeons_ch2_s9;Content/Levels/Challenges/chs_dungeons_ch2_s9.xml;Content/Levels/Challenges/ch_dungeons_ch2_s9.xnb;True;True;chs_dungeons_ch2_s10;;Content/Levels/Challenges/ch_dungeons_ch2.lvl;31
+dungeons;2;Dungeons & Gargoyles;ch_dungeons_ch2;9;chs_dungeons_ch2_s10;Content/Levels/Challenges/chs_dungeons_ch2_s10.xml;Content/Levels/Challenges/ch_dungeons_ch2_s10.xnb;True;True;;;Content/Levels/Challenges/ch_dungeons_ch2.lvl;33
+osotc;;The Other Side of the Coin;ch_osotc;1;chs_osotc_s4_c1;Content/Levels/Challenges/chs_osotc_s4_c1.xml;Content/Levels/Challenges/ch_osotc_s4.xnb;False;True;chs_osotc_s1;;Content/Levels/Challenges/ch_osotc.lvl;19
+osotc;;The Other Side of the Coin;ch_osotc;2;chs_osotc_s1;Content/Levels/Challenges/chs_osotc_s1.xml;Content/Levels/Challenges/ch_osotc_s1.xnb;False;True;chs_osotc_s4_c2;;Content/Levels/Challenges/ch_osotc.lvl;20
+osotc;;The Other Side of the Coin;ch_osotc;3;chs_osotc_s4_c2;Content/Levels/Challenges/chs_osotc_s4_c2.xml;Content/Levels/Challenges/ch_osotc_s4.xnb;False;True;chs_osotc_s2;;Content/Levels/Challenges/ch_osotc.lvl;21
+osotc;;The Other Side of the Coin;ch_osotc;4;chs_osotc_s2;Content/Levels/Challenges/chs_osotc_s2.xml;Content/Levels/Challenges/ch_osotc_s2.xnb;False;True;chs_osotc_s4_c3;;Content/Levels/Challenges/ch_osotc.lvl;22
+osotc;;The Other Side of the Coin;ch_osotc;5;chs_osotc_s4_c3;Content/Levels/Challenges/chs_osotc_s4_c3.xml;Content/Levels/Challenges/ch_osotc_s4.xnb;False;True;chs_osotc_s3;;Content/Levels/Challenges/ch_osotc.lvl;23
+osotc;;The Other Side of the Coin;ch_osotc;6;chs_osotc_s3;Content/Levels/Challenges/chs_osotc_s3.xml;Content/Levels/Challenges/ch_osotc_s3.xnb;False;True;chs_osotc_s4;;Content/Levels/Challenges/ch_osotc.lvl;24
+osotc;;The Other Side of the Coin;ch_osotc;7;chs_osotc_s4;Content/Levels/Challenges/chs_osotc_s4.xml;Content/Levels/Challenges/ch_osotc_s4.xnb;False;True;chs_osotc_s4_c4;;Content/Levels/Challenges/ch_osotc.lvl;25
+osotc;;The Other Side of the Coin;ch_osotc;8;chs_osotc_s4_c4;Content/Levels/Challenges/chs_osotc_s4_c4.xml;Content/Levels/Challenges/ch_osotc_s4.xnb;False;True;chs_osotc_s4_c5;;Content/Levels/Challenges/ch_osotc.lvl;26
+osotc;;The Other Side of the Coin;ch_osotc;9;chs_osotc_s4_c5;Content/Levels/Challenges/chs_osotc_s4_c5.xml;Content/Levels/Challenges/ch_osotc_s4_credits.xnb;False;True;;;Content/Levels/Challenges/ch_osotc.lvl;27
+osotc;;The Other Side of the Coin;ch_osotc;10;chs_osotc_s4_credits;Content/Levels/Challenges/chs_osotc_s4_credits.xml;Content/Levels/Challenges/ch_osotc_s4_credits.xnb;False;False;;;Content/Levels/Challenges/ch_osotc.lvl;28
+vietnam;;Vietnam Rescue Mission;ch_vietnam;1;chs_vietnam_s1;Content/Levels/Challenges/chs_vietnam_s1.xml;Content/Levels/Challenges/ch_vietnam_s1.xnb;;True;chs_vietnam_s2;;Content/Levels/Challenges/ch_vietnam.lvl;12
+vietnam;;Vietnam Rescue Mission;ch_vietnam;2;chs_vietnam_s2;Content/Levels/Challenges/chs_vietnam_s2.xml;Content/Levels/Challenges/ch_vietnam_s2.xnb;;True;chs_vietnam_s3;;Content/Levels/Challenges/ch_vietnam.lvl;13
+vietnam;;Vietnam Rescue Mission;ch_vietnam;3;chs_vietnam_s3;Content/Levels/Challenges/chs_vietnam_s3.xml;Content/Levels/Challenges/ch_vietnam_s3.xnb;;True;;;Content/Levels/Challenges/ch_vietnam.lvl;14
+survival;;Арена Хавиндра;ch_arena;1;chs_havindr_arena;Content/Levels/Challenges/chs_havindr_arena.xml;Content/Levels/Challenges/ch_havindr_arena.xnb;;True;;20;Content/Levels/Challenges/ch_arena.lvl;12
+survival;;World's End;ch_end_of_world;1;chs_end_of_world;Content/Levels/Challenges/chs_end_of_world.xml;Content/Levels/Challenges/ch_end_of_world.xnb;False;True;;20;Content/Levels/Challenges/ch_end_of_world.lvl;12
+survival;;Vietnam Survival;ch_fields;1;chs_fields;Content/Levels/Challenges/chs_fields.xml;Content/Levels/Challenges/ch_fields.xnb;;True;;20;Content/Levels/Challenges/ch_fields.lvl;12
+survival;;Независимая мастерская Йольнира;ch_frosty_holiday;1;chs_frosty_holiday;Content/Levels/Challenges/chs_frosty_holiday.xml;Content/Levels/Challenges/ch_frosty_holiday.xnb;False;True;;20;Content/Levels/Challenges/ch_frosty_holiday.lvl;12
+survival;;Поляна;ch_glade;1;chs_glade;Content/Levels/Challenges/chs_glade.xml;Content/Levels/Challenges/ch_glade.xnb;;True;;20;Content/Levels/Challenges/ch_glade.lvl;12
+survival;;Grimnir's Laboratory;ch_grimlab_build;1;chs_grimlab_build;Content/Levels/Challenges/chs_grimlab_build.xml;Content/Levels/Challenges/ch_grimlab_build.xnb;True;True;;16;Content/Levels/Challenges/ch_grimlab_build.lvl;10
+survival;;Пещера;ch_mines;1;chs_mines;Content/Levels/Challenges/chs_mines.xml;Content/Levels/Challenges/ch_mines.xnb;True;True;;20;Content/Levels/Challenges/ch_mines.lvl;12
+survival;;Mirror Crystal Cavern Hideout;ch_mirror_crystal_cavern;1;chs_mirror_crystal_cavern;Content/Levels/Challenges/chs_mirror_crystal_cavern.xml;Content/Levels/Challenges/ch_mirror_crystal_cavern.xnb;True;True;;15;Content/Levels/Challenges/ch_mirror_crystal_cavern.lvl;12
+survival;;The Invasion of Elwenhús;ch_necro;1;chs_necro;Content/Levels/Challenges/chs_necro.xml;Content/Levels/Challenges/ch_necro.xnb;;True;;20;Content/Levels/Challenges/ch_necro.lvl;19
+survival;;Outsmouth;ch_outsmouth;1;chs_outsmouth;Content/Levels/Challenges/chs_outsmouth.xml;Content/Levels/Challenges/ch_outsmouth.xnb;;True;;12;Content/Levels/Challenges/ch_outsmouth.lvl;12
+survival;;Shrine;ch_shrine;1;chs_shrine;Content/Levels/Challenges/chs_shrine.xml;Content/Levels/Challenges/ch_shrine.xnb;;True;;20;Content/Levels/Challenges/ch_shrine.lvl;12
+survival;;Топи;ch_swamp;1;chs_swamp;Content/Levels/Challenges/chs_swamp.xml;Content/Levels/Challenges/ch_swamp.xnb;;True;;20;Content/Levels/Challenges/ch_swamp.lvl;12
+survival;;Volcano Hideout;ch_volcano_hideout;1;chs_volcano_hideout;Content/Levels/Challenges/chs_volcano_hideout.xml;Content/Levels/Challenges/ch_volcano_hideout.xnb;True;True;;20;Content/Levels/Challenges/ch_volcano_hideout.lvl;12
+survival;;Vulcanus Arena;ch_vulcanus;1;chs_vulcanus;Content/Levels/Challenges/chs_vulcanus.xml;Content/Levels/Challenges/../Versus/vs_vulcanus_arena.xnb;;True;;20;Content/Levels/Challenges/ch_vulcanus.lvl;12
+survival;;Bout of Madness;ch_woot_bout_of_madness;1;chs_woot_bout_of_madness;Content/Levels/Challenges/chs_woot_bout_of_madness.xml;Content/Levels/Challenges/ch_woot_bout_of_madness.xnb;;True;;20;Content/Levels/Challenges/ch_woot_bout_of_madness.lvl;12
+survival;;Elemental Roulette;ch_woot_elemental_roulette;1;chs_woot_elemental_roulette;Content/Levels/Challenges/chs_woot_elemental_roulette.xml;Content/Levels/Challenges/ch_woot_elemental_roulette.xnb;;True;;20;Content/Levels/Challenges/ch_woot_elemental_roulette.lvl;12
+survival;;Eye Sockey Rink;ch_woot_eye_sockey_rink;1;chs_woot_eye_sockey_rink;Content/Levels/Challenges/chs_woot_eye_sockey_rink.xml;Content/Levels/Challenges/ch_woot_eye_sockey_rink.xnb;;True;;20;Content/Levels/Challenges/ch_woot_eye_sockey_rink.lvl;12
+versus;;Lonely Island Cruise;vs_boat;1;vs_boat;Content/Levels/Versus/vs_boat.xml;Content/Levels/Versus/vs_boat.xnb;;True;;;Content/Levels/Versus/vs_boat.lvl;12
+versus;;Замерзшее озеро;vs_frozen_lake;1;vs_frozen_lake;Content/Levels/Versus/vs_frozen_lake.xml;Content/Levels/Versus/vs_frozen_lake.xnb;;True;;;Content/Levels/Versus/vs_frozen_lake.lvl;12
+versus;;Арена Хавиндра;vs_havindrarena;1;vs_havindrarena;Content/Levels/Versus/vs_havindrarena.xml;Content/Levels/Versus/../Challenges/ch_havindr_arena.xnb;;True;;;Content/Levels/Versus/vs_havindrarena.lvl;12
+versus;;Glüüm's Temple;vs_monster_belly;1;vs_monster_belly;Content/Levels/Versus/vs_monster_belly.xml;Content/Levels/Versus/vs_monster_belly.xnb;True;True;;;Content/Levels/Versus/vs_monster_belly.lvl;12
+versus;;Tower of Niflheim;vs_niflheim;1;vs_niflheim;Content/Levels/Versus/vs_niflheim.xml;Content/Levels/Versus/vs_niflheim.xnb;;True;;;Content/Levels/Versus/vs_niflheim.lvl;12
+versus;;Плац;vs_traininggrounds;1;vs_traininggrounds;Content/Levels/Versus/vs_traininggrounds.xml;Content/Levels/Versus/vs_traininggrounds.xnb;;True;;;Content/Levels/Versus/vs_traininggrounds.lvl;12
+versus;;Vulcanus Arena;vs_vulcanus_arena;1;vs_vulcanus_arena;Content/Levels/Versus/vs_vulcanus_arena.xml;Content/Levels/Versus/vs_vulcanus_arena.xnb;;True;;;Content/Levels/Versus/vs_vulcanus_arena.lvl;12
+versus;;Сторожевая башня;vs_watchtower;1;vs_watchtower;Content/Levels/Versus/vs_watchtower.xml;Content/Levels/Versus/vs_watchtower.xnb;;True;;;Content/Levels/Versus/vs_watchtower.lvl;12
+versus;;Diamond Ring;vs_woot_diamond_ring;1;vs_woot_diamond_ring;Content/Levels/Versus/vs_woot_diamond_ring.xml;Content/Levels/Versus/vs_woot_diamond_ring.xnb;;True;;;Content/Levels/Versus/vs_woot_diamond_ring.lvl;12
+versus;;Elemental Roulette;vs_woot_elemental_roulette;1;vs_woot_elemental_roulette;Content/Levels/Versus/vs_woot_elemental_roulette.xml;Content/Levels/Versus/vs_woot_elemental_roulette.xnb;;True;;;Content/Levels/Versus/vs_woot_elemental_roulette.lvl;12
+versus;;Pool of Undeniable Moisture;vs_woot_halls_of_moisture;1;vs_woot_halls_of_moisture;Content/Levels/Versus/vs_woot_halls_of_moisture.xml;Content/Levels/Versus/vs_woot_halls_of_moisture.xnb;;True;;;Content/Levels/Versus/vs_woot_halls_of_moisture.lvl;12
+versus;;Prize Podium;vs_woot_prize_podium;1;vs_woot_prize_podium;Content/Levels/Versus/vs_woot_prize_podium.xml;Content/Levels/Versus/vs_woot_prize_podium.xnb;;True;;;Content/Levels/Versus/vs_woot_prize_podium.lvl;12

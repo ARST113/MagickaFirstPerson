@@ -1,0 +1,192 @@
+--- a/FirstPersonMod/src/RuntimeHooks.cs
++++ b/FirstPersonMod/src/RuntimeHooks.cs
+@@ -1471,36 +1471,121 @@
+             return target.ArcIntersect(out hit,origin,direction,range,angle,height);
+         }
+ 
+-        // Only Thunderbolt.Execute reaches here, immediately after its own
+-        // full-screen Flash.Execute and before target selection or damage.
+-        // On 1.10.4.2 mIntensity is the actual timer. mTTL only normalizes
+-        // the additive pass and is overwritten by every new Flash.Execute.
++        // cast_magick_direct starts magick_generic_2 on the hips half a
++        // second before the strike. Two late white emitters cross the eye.
++        // Leave the runes, other animations, target hit and lights alone.
++        private static string sThunderCast;
++        private static bool sThunderLogged;
++        private static ParticleEmitterCollection sThunderOriginal, sThunderLimited;
++
++        private static bool LocalThunder(ISpellCaster caster, Magicka.Network.NetworkState mode)
++        {
++            if (mode != Magicka.Network.NetworkState.Offline || !RenderActive ||
++                !sDrawActive || !sRemapped || sSavedCamera == null || sAvatar == null ||
++                !Object.ReferenceEquals(caster, sAvatar) || sAvatar.Dead) return false;
++            PlayState state = GameStateManager.Instance.CurrentState as PlayState;
++            if (state == null || !state.Initialized || state.IsPaused || state.IsInCutscene ||
++                !Object.ReferenceEquals(state, sAvatar.PlayState)) return false;
++            int local = 0;
++            foreach (Player player in Game.Instance.Players)
++            {
++                if (player == null || !player.Playing) continue;
++                if (!Object.ReferenceEquals(player.Avatar, sAvatar)) return false;
++                ++local;
++            }
++            return local == 1;
++        }
++
++        private static ParticleEmitterCollection ThunderEmitters(ParticleEmitterCollection source)
++        {
++            if (source == null || source.Count != 14) return null;
++            if (Object.ReferenceEquals(source, sThunderOriginal)) return sThunderLimited;
++            const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
++            Type type = typeof(ContinuousEmitter);
++            ParticleEmitterCollection result = new ParticleEmitterCollection();
++            result.AddRange(source);
++            for (int i = 12; i <= 13; ++i)
++            {
++                ContinuousEmitter emitter = source[i] as ContinuousEmitter;
++                if (emitter == null || (bool)type.GetField("mAlphaBlended", hidden).GetValue(emitter) ||
++                    (bool)type.GetField("mHSV", hidden).GetValue(emitter) ||
++                    (byte)type.GetField("mParticle", hidden).GetValue(emitter) != i + 66) return null;
++                object clone = typeof(object).GetMethod("MemberwiseClone", hidden).Invoke(emitter, null);
++                foreach (string key in new string[] { "mColorAMin", "mColorAMax" })
++                {
++                    FieldInfo alpha = type.GetField(key, hidden);
++                    KeyedValue[] keys = alpha.GetValue(emitter) as KeyedValue[];
++                    if (keys == null || keys.Length != 1 || keys[0].Value != 1f) return null;
++                    keys = (KeyedValue[])keys.Clone();
++                    keys[0].Value = i == 12 ? .12f : .03f;
++                    alpha.SetValue(clone, keys);
++                }
++                result[i] = (ContinuousEmitter)clone;
++            }
++            // Keep the limited emitters' own random offsets advancing across casts.
++            sThunderOriginal = source;
++            return sThunderLimited = result;
++        }
++
++        public static void ThunderCastVisual(ISpellCaster caster, int hash,
++            Magicka.Graphics.VisualEffectReference id, Magicka.Network.NetworkState mode)
++        {
++            if (sAvatar == null || !Object.ReferenceEquals(caster, sAvatar)) return;
++            try
++            {
++                if (!(sAvatar.Magick is Magicka.GameLogic.Entities.Abilities.SpecialAbilities.Thunderbolt)) return;
++                sThunderCast = "context";
++                if (id.ID < 0 || id.Hash == 0 || !LocalThunder(caster, mode)) return;
++                sThunderCast = "template";
++                Magicka.Graphics.EffectManager manager = Magicka.Graphics.EffectManager.Instance;
++                const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
++                VisualEffect[] pool = (VisualEffect[])manager.GetType().GetField("mEffects", hidden).GetValue(manager);
++                VisualEffect source;
++                if (pool == null || id.ID >= pool.Length || !manager.IsActive(ref id) ||
++                    !manager.TryGetEffect(hash, out source) || source.Duration != .6f ||
++                    !Object.ReferenceEquals(source.Emitters, pool[id.ID].Emitters)) return;
++                ParticleEmitterCollection emitters = ThunderEmitters(source.Emitters);
++                if (emitters == null) return;
++                object copy = pool[id.ID];
++                typeof(VisualEffect).GetField("mEmitters", hidden).SetValue(copy, emitters);
++                if (!manager.IsActive(ref id)) return;
++                pool[id.ID] = (VisualEffect)copy;
++                sThunderCast = "78/79";
++            }
++            catch (Exception error) { LogError(error); }
++        }
++
++        // Full-screen Flash.Execute follows later. Keep its original timing.
+         public static void ThunderPulse(Magicka.Graphics.Flash flash, bool idle,
+             ISpellCaster caster, Magicka.Network.NetworkState mode)
+         {
+-            if (!idle || flash == null || mode != Magicka.Network.NetworkState.Offline ||
+-                !RenderActive || !sDrawActive || !sRemapped || sSavedCamera == null ||
+-                sAvatar == null || !Object.ReferenceEquals(caster, sAvatar) || sAvatar.Dead) return;
++            bool scaled = false;
+             try
+             {
+-                PlayState state = GameStateManager.Instance.CurrentState as PlayState;
+-                if (state == null || !state.Initialized || state.IsPaused || state.IsInCutscene ||
+-                    !Object.ReferenceEquals(state, sAvatar.PlayState)) return;
+-                int local = 0;
+-                foreach (Player player in Game.Instance.Players)
+-                {
+-                    if (player == null || !player.Playing) continue;
+-                    if (!Object.ReferenceEquals(player.Avatar, sAvatar)) return;
+-                    ++local;
+-                }
+-                if (local != 1) return;
++                if (!idle || flash == null || !LocalThunder(caster, mode)) return;
+                 FieldInfo divisor = typeof(Magicka.Graphics.Flash).GetField("mTTL",
+                     BindingFlags.Instance | BindingFlags.NonPublic);
+                 if (divisor != null && divisor.FieldType == typeof(float) &&
+                     (float)divisor.GetValue(flash) == .125f)
++                {
+                     divisor.SetValue(flash, .375f); // 0.75 -> 0.25 peak, same 125 ms envelope
++                    scaled = true;
++                }
+             }
+             catch (Exception error) { LogError(error); }
++            finally
++            {
++                if (!sThunderLogged)
++                {
++                    sThunderLogged = true;
++                    LogSpellProfileDiagnostic("ThunderB owner=" + (caster == null ? "null" : caster.GetType().Name) +
++                        " local=" + Object.ReferenceEquals(caster, sAvatar) + " mode=" + mode +
++                        " render=" + RenderActive + " draw=" + sDrawActive + " remap=" + sRemapped +
++                        " camera=" + (sSavedCamera != null) + " idle=" + idle +
++                        " pulse=" + scaled + " cast=" + (sThunderCast ?? "none"));
++                }
++                sThunderCast = null;
++            }
+         }
+ 
+         // A fully charged five-ice volley starts 15 identical additive trails
+--- a/FirstPersonMod/tools/PatchMagicka.cs
++++ b/FirstPersonMod/tools/PatchMagicka.cs
+@@ -772,6 +772,31 @@
+         Console.WriteLine("SpraySpell." + m.Name + " particle anchor=1");
+     }
+ 
++    private const string CastEffectType = "Magicka.GameLogic.Entities.AnimationActions.PlayEffect";
++    private static void InstallThunderCast(AssemblyDefinition game, AssemblyDefinition mod)
++    {
++        var m = GetMethod(game,CastEffectType,"InternalExecute",2);
++        EnsureUnmodified(m);
++        m.Body.SimplifyMacros();
++        var start = m.Body.Instructions.Single(i => AimCall(i,"Magicka.Graphics.EffectManager","StartEffect"));
++        var token = start.Previous.Operand as VariableDefinition;
++        var hash = start.Previous.Previous.Previous.Previous;
++        if (m.Parameters[0].ParameterType.FullName != "Magicka.GameLogic.Entities.Character" ||
++            token == null || start.Previous.OpCode != OpCodes.Ldloca ||
++            token.VariableType.FullName != "Magicka.Graphics.VisualEffectReference" ||
++            !AimField(hash,OpCodes.Ldfld,"mEffectHash") || start.Next.OpCode != OpCodes.Pop)
++            throw new InvalidOperationException("Unexpected animation effect layout");
++        var at = start.Next.Next;
++        var il = m.Body.GetILProcessor();
++        il.InsertBefore(at,il.Create(OpCodes.Ldarg,m.Parameters[0]));
++        il.InsertBefore(at,il.Create(OpCodes.Ldarg_0));
++        il.InsertBefore(at,il.Create(OpCodes.Ldfld,(FieldReference)hash.Operand));
++        il.InsertBefore(at,il.Create(OpCodes.Ldloc,token));
++        AimMode(game,il,at);
++        il.InsertBefore(at,il.Create(OpCodes.Call,m.Module.ImportReference(GetHook(mod,"ThunderCastVisual",4))));
++        m.Body.OptimizeMacros();
++    }
++
+     private const string ThunderType = "Magicka.GameLogic.Entities.Abilities.SpecialAbilities.Thunderbolt";
+     private static void InstallThunderPulse(AssemblyDefinition game, AssemblyDefinition mod)
+     {
+@@ -1312,6 +1337,7 @@
+         InstallBeamVisual(original,mod);
+                 InstallNearArcane(original,mod);
+                 InstallThunderPulse(original,mod);
++                InstallThunderCast(original,mod);
+                 InstallBeamAim(original,mod);
+                 InstallSprayAim(original,mod);
+                 InstallMissileAim(original,mod);
+@@ -1360,6 +1386,7 @@
+                     throw new InvalidOperationException("Missing primary arcane impact guard");
+                 VerifyAim(verified,AimRailType,"CastUpdate",3,"AimBeam",1);
+                 VerifyAim(verified,ThunderType,"Execute",3,"ThunderPulse",1);
++                VerifyAim(verified,CastEffectType,"InternalExecute",2,"ThunderCastVisual",1);
+                 VerifyAim(verified,SprayType,"Execute",2,"AimSpray",1);
+                 VerifyAim(verified,SprayType,"Execute",2,"AimSprayArc",2);
+                 VerifyAim(verified,SprayType,"CastUpdate",3,"AimSpray",1);

@@ -1,0 +1,19 @@
+--- a/src/CombatHud.cs
++++ b/src/CombatHud.cs
+@@ -152,8 +152,14 @@
+                     owner=device;
+                 }
+                 float s=Math.Min(device.Viewport.Width/1120f,device.Viewport.Height/720f);
+-                Bar(sprites,s,18,avatar.HitPoints,avatar.MaxHitPoints,false);
+-                int y=53;
++                Magicka.GameLogic.GameStates.PlayState state=avatar.PlayState;
++                Magicka.GameLogic.Entities.Bosses.BossFight boss=state==null ? null : state.BossFight;
++                // BossHealthBar uses fixed screen pixels (Y 8..32). Keep an 8 px gap.
++                int hpY=18;
++                if (s>0f && boss!=null && boss.IsRunning && !boss.Dead)
++                    hpY=Math.Max(hpY,(int)Math.Ceiling(40f/s));
++                Bar(sprites,s,hpY,avatar.HitPoints,avatar.MaxHitPoints,false);
++                int y=hpY+35;
+                 if (avatar.IsSelfShielded)
+                 {
+                     Character.SelfShield shield=avatar.CurrentShield;

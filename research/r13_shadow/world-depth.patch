@@ -1,0 +1,40 @@
+--- a/FirstPersonMod/src/RuntimeHooks.cs
++++ b/FirstPersonMod/src/RuntimeHooks.cs
+@@ -6,22 +6,24 @@
+                 device.RenderState.CullMode = CullMode.None;
+         }
+ 
+-        private static bool IndoorView(Scene scene)
++        private static bool WorldView(Scene scene, bool indoorOnly)
+         {
+             if (!RenderActive || scene == null) return false;
+             PlayState state = GameStateManager.Instance.CurrentState as PlayState;
+             return state != null && !state.IsPaused && Object.ReferenceEquals(state.Scene, scene) &&
+                 state.Level != null && state.Level.CurrentScene != null &&
+-                state.Level.CurrentScene.Indoors && Object.ReferenceEquals(state.Camera, scene.Camera);
++                (!indoorOnly || state.Level.CurrentScene.Indoors) &&
++                Object.ReferenceEquals(state.Camera, scene.Camera);
+         }
+ 
+         // RestoreDepth projects the linear depth texture back into hardware Z.
+         // At an FPS near plane some reconstructed depths beat the very surface
+-        // that wrote them. Let Scene.Draw rebuild Z from its opaque triangles.
++        // that wrote them, including distant terrain and foliage outdoors.
++        // Let Scene.Draw rebuild Z from its opaque triangles in both cases.
+         // Keep the linear depth texture for lighting, projections and particles.
+         public static void BeginOpaque(GraphicsDevice device, Scene scene)
+         {
+-            if (IndoorView(scene) && device.DepthStencilBuffer != null)
++            if (WorldView(scene, false) && device.DepthStencilBuffer != null)
+                 device.Clear(ClearOptions.DepthBuffer, default(Color), 1f, 0);
+         }
+ 
+@@ -35,7 +37,7 @@
+         public static void ClearLightBuffer(GraphicsDevice device, ClearOptions options,
+             Color color, float depth, int stencil, Scene scene)
+         {
+-            sIndoorLightPass = options == ClearOptions.Target && IndoorView(scene);
++            sIndoorLightPass = options == ClearOptions.Target && WorldView(scene, true);
+             if (sIndoorLightPass && sIndoorFill > 0)
+                 color = new Color(new Vector4(.89f*sIndoorFill, .94f*sIndoorFill, sIndoorFill, 0));
+             device.Clear(options, color, depth, stencil);

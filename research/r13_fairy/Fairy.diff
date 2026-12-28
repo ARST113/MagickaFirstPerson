@@ -1,0 +1,129 @@
+--- a/FirstPersonMod/src/RuntimeHooks.cs
++++ b/FirstPersonMod/src/RuntimeHooks.cs
+@@ -15,6 +15,7 @@
+ using Microsoft.Xna.Framework.Graphics;
+ using Microsoft.Xna.Framework.Input;
+ using PolygonHead;
++using PolygonHead.ParticleEffects;
+ using Game = Magicka.Game;
+ 
+ namespace MagickaFirstPerson
+@@ -2799,6 +2800,110 @@
+             catch (Exception error) { FailClosedInput(error); }
+         }
+ 
++        // Fairy.Play stores a value-copy of the effect in a pool. Its emitter
++        // list and key arrays are shared by all copies, including the template.
++        private sealed class FairyGlow : IParticleEmitter
++        {
++            private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
++            private delegate Magicka.Network.NetworkState ReadMode();
++            private static FairyGlow current;
++            private static int retry;
++            private readonly WeakReference owner;
++            private readonly ReadMode mode;
++            private Magicka.Graphics.VisualEffectReference token;
++            private readonly ContinuousEmitter normal, close;
++            private readonly KeyedValue[][] source, scaled;
++
++            private FairyGlow(Avatar player, ReadMode readMode, ContinuousEmitter wing)
++            {
++                owner = new WeakReference(player);
++                mode = readMode;
++                normal = wing;
++                close = (ContinuousEmitter)typeof(object).GetMethod("MemberwiseClone", Hidden).Invoke(wing, null);
++                string[] names = { "mSizeStartMin", "mSizeStartMax", "mSizeEndMin", "mSizeEndMax",
++                    "mValueMin", "mValueMax", "mAlphaMin", "mAlphaMax" };
++                source = new KeyedValue[names.Length][];
++                scaled = new KeyedValue[names.Length][];
++                for (int i = 0; i < names.Length; ++i)
++                {
++                    FieldInfo field = typeof(ContinuousEmitter).GetField(names[i], Hidden);
++                    source[i] = (KeyedValue[])field.GetValue(wing);
++                    scaled[i] = (KeyedValue[])source[i].Clone();
++                    field.SetValue(close, scaled[i]);
++                }
++            }
++
++            // Same update thread, immediately after the native effect update.
++            internal static void Bind(Avatar player)
++            {
++                if (retry < 0) return;
++                if (retry > 0) { --retry; return; }
++                try
++                {
++                    Magicka.Graphics.EffectManager manager = Magicka.Graphics.EffectManager.Instance;
++                    if (current != null && Object.ReferenceEquals(current.owner.Target, player) &&
++                        manager.IsActive(ref current.token)) return;
++                    retry = 30;
++                    object fairy = typeof(Avatar).GetField("mFairy", Hidden).GetValue(player);
++                    if (fairy == null || !Object.ReferenceEquals(
++                        fairy.GetType().GetField("mOwner", Hidden).GetValue(fairy), player)) return;
++                    Magicka.Graphics.VisualEffectReference id = (Magicka.Graphics.VisualEffectReference)
++                        fairy.GetType().GetField("mEffectRef", Hidden).GetValue(fairy);
++                    VisualEffect[] pool = (VisualEffect[])manager.GetType().GetField("mEffects", Hidden).GetValue(manager);
++                    if (id.ID < 0 || id.ID >= pool.Length || id.Hash == 0 || !manager.IsActive(ref id)) return;
++
++                    Assembly game = typeof(Avatar).Assembly;
++                    Type network = game.GetType("Magicka.Network.NetworkManager");
++                    ReadMode read = (ReadMode)Delegate.CreateDelegate(typeof(ReadMode),
++                        network.GetProperty("Instance").GetValue(null, null), network.GetProperty("State").GetGetMethod());
++                    if (read() != Magicka.Network.NetworkState.Offline) return;
++                    int hash = (int)game.GetType("Magicka.Helper").GetMethod("GetHashCodeCustom")
++                        .Invoke(null, new object[] { "special_fairy" });
++                    VisualEffect template;
++                    if (!manager.TryGetEffect(hash, out template) ||
++                        template.Emitters == null || template.Emitters.Count != 4 ||
++                        !Object.ReferenceEquals(template.Emitters, pool[id.ID].Emitters)) return;
++                    ContinuousEmitter wing = template.Emitters[3] as ContinuousEmitter;
++                    if (wing == null || (byte)typeof(ContinuousEmitter).GetField("mParticle", Hidden).GetValue(wing) != 202 ||
++                        !(bool)typeof(ContinuousEmitter).GetField("mHSV", Hidden).GetValue(wing)) return;
++                    FairyGlow instance = new FairyGlow(player, read, wing);
++                    instance.token = id;
++                    ParticleEmitterCollection local = new ParticleEmitterCollection();
++                    local.AddRange(template.Emitters);
++                    local[3] = instance;
++                    object copy = pool[id.ID];
++                    typeof(VisualEffect).GetField("mEmitters", Hidden).SetValue(copy, local);
++                    if (!manager.IsActive(ref id)) return;
++                    pool[id.ID] = (VisualEffect)copy;
++                    current = instance;
++                    retry = 0;
++                }
++                catch (Exception error) { retry = -1; LogError(error); }
++            }
++
++            public void Update(float dt, float prev, float now, float time, float last, ref Matrix pose, ref Matrix oldPose)
++            {
++                ContinuousEmitter emitter = normal;
++                if (current == this && RenderActive && sRemapped && sSavedCamera != null &&
++                    sAvatar != null && !sAvatar.Dead && Object.ReferenceEquals(owner.Target, sAvatar) &&
++                    mode() == Magicka.Network.NetworkState.Offline)
++                {
++                    Vector3 delta = pose.Translation - sSavedCamera.Position;
++                    if (delta.LengthSquared() < 1.65f * 1.65f)
++                    {
++                        if (Vector3.Dot(delta, sSavedCamera.Direction) <= 0f) return;
++                        float t = MathHelper.Clamp((delta.Length() - .15f) / 1.5f, 0f, 1f);
++                        float k = MathHelper.SmoothStep(.18f, 1f, t);
++                        for (int i = 0; i < scaled.Length; ++i)
++                            for (int j = 0; j < scaled[i].Length; ++j)
++                                scaled[i][j].Value = source[i][j].Value * k;
++                        emitter = close;
++                    }
++                }
++                emitter.Update(dt, prev, now, time, last, ref pose, ref oldPose);
++            }
++        }
++
+         public static void CameraPose(Camera camera, DataChannel channel, float deltaTime)
+         {
+             try
+@@ -2873,6 +2978,7 @@
+                 camera.FarPlaneDistance = 500f;
+ #endif
+                 sRenderActive = true;
++                FairyGlow.Bind(sAvatar);
+                 // Caller immediately executes PolygonHead.Camera.Update and
+                 // refreshes all three XNA camera state buffers and frusta.
+             }

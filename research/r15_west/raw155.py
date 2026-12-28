@@ -1,0 +1,69 @@
+from place import *
+import struct,os,io,sys,subprocess
+from PIL import Image
+def compile():
+ path=here.parents[1]/'rebuild_all/enclosures/auto_eye_clearance_preflight/SourceXnb.cs'
+ src=path.read_text(encoding='utf-8-sig')
+ src=src.replace('public byte[] indexBytes;', '''public byte[] indexBytes, rawVertices;
+    public int uv0=-1,uv1=-1,tint=-1;
+    public void ReadUV(BinaryWriter b) {
+        b.Write(rawVertices.Length); b.Write(rawVertices); b.Write(indexBytes.Length); b.Write(indexBytes); b.Write(primitiveCount); b.Write(uv0); b.Write(uv1); b.Write(tint);
+        b.Write((float)alpha); b.Write(vertexColor); b.Write(alphaMask0); b.Write(alphaMask1);
+        for(int i=0;i<primitiveCount;i++)for(int j=0;j<3;j++){
+            int at=Index(i,j)*stride;
+            foreach(int k in new int[]{uv0,uv1}) {
+                b.Write(k<0?0:BitConverter.ToSingle(rawVertices,at+k));
+                b.Write(k<0?0:BitConverter.ToSingle(rawVertices,at+k+4));
+            }
+            for(int m=0;m<4;m++)b.Write(tint<0?1f:BitConverter.ToSingle(rawVertices,at+tint+4*m));
+        }
+    }''')
+ src=src.replace('if(stream==0&&usage==0&&usageIndex==0', '''if(stream==0&&usage==5&&format==1) {
+                if(usageIndex==0)m.uv0=offset;
+                if(usageIndex==1)m.uv1=offset;
+            }
+            if(stream==0&&usage==10&&format==3)m.tint=offset;
+            if(stream==0&&usage==0&&usageIndex==0''')
+ src=src.replace('m.positions=new SVec[m.vertexCount];','m.rawVertices=vertices;m.positions=new SVec[m.vertexCount];')
+ anchor='OriginalLevel level=new OriginalLevel {sha256=actual,'
+ src=src.replace(anchor, '''if(xnb.Contains("Textures")) {
+            using(var src=new BinaryReader(new MemoryStream(expanded))) {
+                int n=Seven(src); for(int i=0;i<n;i++){src.ReadString();src.ReadInt32();}
+                Seven(src);Seven(src);
+                int type=src.ReadInt32(),w=src.ReadInt32(),h=src.ReadInt32(),levels=src.ReadInt32();
+                var bytes=src.ReadBytes(src.ReadInt32());
+                RawCaseInspect.stream.Write(type);RawCaseInspect.stream.Write(w);RawCaseInspect.stream.Write(h);
+                RawCaseInspect.stream.Write(bytes.Length);RawCaseInspect.stream.Write(bytes);
+            }
+            return null;
+        }
+        '''+anchor)
+ src+='''
+internal static class RawCaseInspect {
+    public static BinaryWriter stream;
+    public static void Main(string[] args) {
+        string p=args[0];
+        using(stream=new BinaryWriter(new BufferedStream(Console.OpenStandardOutput(),65536))){
+            OriginalLevel level=SourceXnb.Load(p,SourceXnb.FileSHA(p));
+            for(int i=1;i<args.Length;i++)level.roots[Int32.Parse(args[i])].ReadUV(stream);
+        }
+    }
+}
+'''
+ (here/'RawCaseSource.cs').write_text(src,encoding='utf-8-sig')
+ cc=Path(os.environ['WINDIR'])/'Microsoft.NET/Framework/v4.0.30319/csc.exe'
+ xna=Path(os.environ['WINDIR'])/'assembly/GAC_32/Microsoft.Xna.Framework/3.1.0.0__6d5c3888ef60e27d/Microsoft.Xna.Framework.dll'
+ subprocess.run([cc,'/nologo','/platform:x86','/optimize','/reference:'+str(xna),'/out:'+str(here/'RawCase.exe'),here/'RawCaseSource.cs'],check=True)
+ (here/'RawCase.exe.config').write_text('<configuration><startup useLegacyV2RuntimeActivationPolicy="true"><supportedRuntime version="v4.0"/></startup></configuration>',encoding='ascii')
+
+if __name__=="__main__":
+ compile()
+ for i in [155]:
+  stream=io.BytesIO(subprocess.check_output([here/'RawCase.exe',levels/('Mines/mi_s2.xnb'if i==18 else 'Mines/mi_s3.xnb'),str(i)]))
+  for name in ('vertex','index'):
+   n=struct.unpack('<i',stream.read(4))[0]
+   b=stream.read(n)
+   print(i,name,len(b))
+   (here/(name+str(i)+'.bin')).write_bytes(b)
+  print(struct.unpack('<4if???',stream.read(23)))
+

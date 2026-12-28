@@ -1,0 +1,221 @@
+diff --git a/FirstPersonMod/src/CastleDungeon.cs b/FirstPersonMod/src/CastleDungeon.cs
+--- a/FirstPersonMod/src/CastleDungeon.cs
++++ b/FirstPersonMod/src/CastleDungeon.cs
+@@ -2454,6 +2454,28 @@
+                 backOnly = true;
+                 return this;
+             }
++            // Only used on opaque, single-material spans. For the upper castle
++            // stonework UV0 and UV1 are identical. Its tint is zero but the
++            // layer weight is one. Preserve the wall maps, not the marble.
++            internal Surface OpaqueLayer(bool second)
++            {
++                if (second)
++                {
++                    material.DiffuseTexture0 = material.DiffuseTexture1;
++                    material.NormalTexture0 = material.NormalTexture1;
++                    material.MaterialTexture0 = material.MaterialTexture1;
++                    material.DiffuseColor0 = material.DiffuseColor1;
++                    material.SpecAmount0 = material.SpecAmount1;
++                    material.SpecPower0 = material.SpecPower1;
++                    material.NormalPower0 = material.NormalPower1;
++                    material.Reflectiveness0 = material.Reflectiveness1;
++                    material.EmissiveAmount0 = Math.Max(material.EmissiveAmount0,material.EmissiveAmount1);
++                }
++                material.DiffuseTexture1 = null;
++                material.DiffuseTexture0AlphaDisabled = true;
++                material.AlphaMask0Enabled = false;
++                return WithoutVertexTint();
++            }
+             internal Surface WithoutVertexTint()
+             {
+                 // This material is a local value copy. Keep the game's
+diff --git a/FirstPersonMod/src/CastleMarsh.cs b/FirstPersonMod/src/CastleMarsh.cs
+--- a/FirstPersonMod/src/CastleMarsh.cs
++++ b/FirstPersonMod/src/CastleMarsh.cs
+@@ -10,6 +10,8 @@
+     {
+         // Measurements are in the local axes of each hash-checked hall.
+         // Mirrored bays retain the trim and window holes in the original indices.
++        private enum MarshPaint { Native, First, Second, NoTint }
++
+         private sealed class MarshBand
+         {
+             private readonly GameScene scene;
+@@ -19,6 +21,7 @@
+             private BiTreeRootNode donor;
+             private Matrix source;
+             private int[] pair;
++            private MarshPaint paint;
+             internal readonly List<Surface> Pieces = new List<Surface>();
+ 
+             internal MarshBand(GameScene scene, float degrees, BoundingBox bounds)
+@@ -30,6 +33,10 @@
+             }
+ 
+             internal void Mirror(int tree, int[] spans, bool flipX, float offset, float sink)
++            {
++                Mirror(tree,spans,flipX,offset,sink,false);
++            }
++            internal void Mirror(int tree, int[] spans, bool flipX, float offset, float sink, bool keepPaint)
+             {
+                 Matrix place = Matrix.Identity;
+                 if (flipX)
+@@ -44,7 +51,25 @@
+                 }
+                 place.M42 = -sink;
+                 BiTreeRootNode root = (BiTreeRootNode)scene.Model.Trees[tree];
+-                Pieces.Add(new Surface(root,spans,axis * place * world,bayBounds).WithoutVertexTint());
++                Surface part = new Surface(root,spans,axis * place * world,bayBounds);
++                Pieces.Add(keepPaint ? part : part.WithoutVertexTint());
++            }
++
++            internal void UpperStairWall()
++            {
++                // In the stairwell the whole upper ring and the bevel under it fade to black.
++                // Keep the curved wall and the window outline. Skip the lower jamb faces.
++                BiTreeRootNode wall = (BiTreeRootNode)scene.Model.Trees[1];
++                Matrix inset = Matrix.CreateScale(.99932f,1f,.99932f);
++                inset.M41 = .1555f * (1f - inset.M11);
++                inset.M43 = -22.3f * (1f - inset.M33);
++                Pieces.Add(new Surface(wall,new int[]{323,87,413,86,500,6},
++                    axis * inset * world,bayBounds).OpaqueLayer(true));
++                Matrix reflect = Matrix.Identity;
++                reflect.M11 = -1;
++                reflect.M41 = .30918f;
++                Pieces.Add(new Surface(wall,new int[]{401,2,489,2},
++                    axis * reflect * world,bayBounds).OpaqueLayer(true));
+             }
+ 
+             private static Matrix Frame(Vector3 p, Vector3 u, Vector3 v)
+@@ -59,6 +84,11 @@
+ 
+             internal void Source(int tree, int start, Vector3 corner, Vector3 u, Vector3 v)
+             {
++                Source(tree,start,MarshPaint.NoTint,corner,u,v);
++            }
++            internal void Source(int tree, int start, MarshPaint layer, Vector3 corner, Vector3 u, Vector3 v)
++            {
++                paint = layer;
+                 donor = (BiTreeRootNode)scene.Model.Trees[tree];
+                 pair = new int[] {start,2};
+                 source = axis * Matrix.Invert(Frame(corner,u,v));
+@@ -78,8 +108,11 @@
+                         Vector3 p = corner + (i+i%2) * u + (j+j%2) * v;
+                         Matrix fit = Frame(p,i%2 == 0 ? u : -u,j%2 == 0 ? v : -v);
+                         Vector3 center = Vector3.Transform(corner + (i+.5f)*u + (j+.5f)*v,world);
+-                        Pieces.Add(new Surface(donor,pair,source * fit * world,
+-                            new BoundingBox(center-pad,center+pad)).WithoutVertexTint());
++                        Surface part = new Surface(donor,pair,source * fit * world,
++                            new BoundingBox(center-pad,center+pad));
++                        if (paint == MarshPaint.NoTint) part.WithoutVertexTint();
++                        else if (paint != MarshPaint.Native) part.OpaqueLayer(paint == MarshPaint.Second);
++                        Pieces.Add(part);
+                     }
+                 }
+             }
+@@ -103,10 +136,10 @@
+             MarshBand band = new MarshBand(scene,46.9f,
+                 new BoundingBox(new Vector3(-8,-1,-8),new Vector3(20,11,21)));
+             // The octagonal stonework and its upper bevel return opposite the two recesses.
+-            band.Mirror(2,new int[]{0,4,14,4,26,2,30,6,44,2,48,2},false,0.006f,0);
+-            band.Source(2,6,new Vector3(-5.4585f,0,-5.0012f),
++            band.Mirror(2,new int[]{0,4,14,4,26,2,30,6,44,2,48,2},false,0.006f,0,true);
++            band.Source(2,6,MarshPaint.Native,new Vector3(-5.4585f,0,-5.0012f),
+                 new Vector3(-0.0019f,0,3.3046f),new Vector3(0,6.5171f,0));
+-            band.Wall(-3.19f,7.15f,3.44f,7.15f,-0.47f,6.53f,2,1);
++            band.Wall(-3.19f,7.15f,3.44f,7.15f,-0.47f,6.59f,2,1);
+             band.Wall(8.81f,-5.08f,8.81f,-3.96f,-0.02f,6.58f,1,1);
+             band.Wall(8.81f,3.77f,8.81f,5.08f,-0.02f,6.58f,1,1);
+             band.Wall(8.785f,-5.06f,8.785f,5.06f,6.53f,7.58f,3,1);
+@@ -127,7 +160,7 @@
+             MarshBand band = new MarshBand(scene,20,
+                 new BoundingBox(new Vector3(-12,0,-46),new Vector3(45,14,15)));
+             // Leave the two breakable windows, their ghoul spawns and the damaged west parapet open.
+-            band.Source(3,91,new Vector3(-12.1127f,9.7786f,-43.8121f),
++            band.Source(3,91,MarshPaint.First,new Vector3(-12.1127f,9.7786f,-43.8121f),
+                 new Vector3(7.8961f,0,0),new Vector3(0,3.5853f,0));
+             band.Wall(11.62f,-15.86f,11.62f,-1.7f,0.16f,13.4f,2,3);
+             band.Wall(11.57f,-15.78f,17.35f,-19.85f,0.16f,13.4f,1,3);
+@@ -136,16 +169,17 @@
+             band.Wall(27.75f,-28.73f,35.65f,-28.73f,0.16f,13.4f,1,3);
+             band.Wall(35.62f,-28.78f,35.62f,-20.64f,0.16f,13.4f,1,3);
+             // Enclose the arrival side beyond the two southern necromancer spawns.
+-            band.Wall(-12.19f,-1.74f,-5.72f,-1.74f,0.17f,13.4f,1,3);
+-            band.Wall(5.47f,-1.74f,11.67f,-1.74f,0.17f,13.4f,1,3);
++            band.Wall(-12.19f,-1.80f,-5.72f,-1.80f,0.17f,13.4f,1,3);
++            band.Wall(5.47f,-1.80f,11.67f,-1.80f,0.17f,13.4f,1,3);
+             band.Wall(-5.75f,-1.83f,-5.75f,13.76f,0.17f,13.4f,2,3);
+             band.Wall(5.51f,-1.83f,5.51f,13.76f,0.17f,13.4f,2,3);
+             band.Wall(-5.8f,13.72f,5.55f,13.72f,0.17f,13.4f,2,3);
+-            // Continue the floor past the last planks at both portals.
+-            band.Source(1,45,new Vector3(-3.776f,0.265f,-1.9958f),
+-                new Vector3(7.55f,0,0),new Vector3(-0.011f,0,4.6218f));
+-            band.Deck(-5.8f,4.61f,5.56f,13.8f,0.253f,2,2);
+-            band.Deck(27.77f,-28.78f,35.7f,-20.64f,0.253f,1,2);
++            // The original black transition plane is still at Y=0.265 at both
++            // portals. Place the planks 7 mm above it, below the carpet.
++            band.Source(1,45,MarshPaint.Native,new Vector3(-3.776f,0.265f,-1.9956f),
++                new Vector3(7.55f,0,0),new Vector3(-0.011f,0,4.6213f));
++            band.Deck(-5.8f,4.50f,5.56f,13.8f,0.272f,2,2);
++            band.Deck(27.77f,-28.78f,35.7f,-20.64f,0.272f,1,2);
+             // Return the same wood at the height of the existing cornice.
+             band.Deck(-12.22f,-43.92f,11.68f,-1.71f,13.32f,3,7);
+             band.Deck(-17.54f,-34.68f,-12.16f,-15.54f,13.31f,1,3);
+@@ -159,26 +193,27 @@
+         {
+             MarshBand band = new MarshBand(scene,45,
+                 new BoundingBox(new Vector3(-8,-1,-35),new Vector3(35,22,8)));
++            band.UpperStairWall();
+             // Continue the original curved stair landing along the right side.
+-            band.Mirror(1,new int[]{266,2,401,2,489,2},true,0.311f,0);
+-            band.Mirror(4,new int[]{152,2},true,0.311f,0);
++            band.Mirror(1,new int[]{266,2},true,0.30918f,0,true);
++            band.Mirror(4,new int[]{152,2},true,0.30918f,0,true);
+             // Pairs of arches in the entry. Exclude the marble floor and all props.
+-            band.Mirror(0,new int[]{0,2,4,2,8,18,29,2,33,16},true,0.49f,0);
+-            band.Mirror(3,new int[]{0,80},true,0.49f,0);
++            band.Mirror(0,new int[]{0,2,4,2,8,18,29,2,33,16},true,0.49f,0,true);
++            band.Mirror(3,new int[]{0,80},true,0.49f,0,true);
+             band.Mirror(6,new int[]{0,100},true,0.49f,0);
+-            band.Mirror(9,new int[]{128,128},true,0.49f,0);
+-            band.Source(1,401,new Vector3(-15.3006f,11.2262f,-22.3117f),
++            band.Mirror(9,new int[]{128,128},true,0.49f,0,true);
++            band.Source(1,401,MarshPaint.Second,new Vector3(-15.3006f,11.2262f,-22.3117f),
+                 new Vector3(0,0,14.1248f),new Vector3(0,10.2976f,0));
+-            band.Wall(-15.34f,-8.13f,-3.4f,-8.13f,0.12f,21.58f,1,2);
+-            band.Wall(3.88f,-8.13f,15.65f,-8.13f,0.12f,21.58f,1,2);
+-            band.Wall(-3.5f,-8.125f,4,-8.125f,6.14f,21.59f,1,2);
++            band.Wall(-15.34f,-8.20f,-3.4f,-8.20f,0.12f,21.58f,1,2);
++            band.Wall(3.88f,-8.20f,15.65f,-8.20f,0.12f,21.58f,1,2);
++            band.Wall(-3.5f,-8.20f,4,-8.20f,6.14f,21.59f,1,2);
+             band.Wall(-3.59f,-8.2f,-3.59f,3.1f,6.14f,7.2f,1,1);
+             band.Wall(4.08f,-8.2f,4.08f,3.1f,6.14f,7.2f,1,1);
+             band.Wall(-3.58f,2.38f,-3.58f,5.8f,0.12f,7.22f,1,1);
+             band.Wall(4.08f,2.38f,4.08f,5.8f,0.12f,7.22f,1,1);
+             band.Wall(-3.67f,5.74f,4.16f,5.74f,0.12f,7.22f,1,1);
+             // Matching marble above both stair branches, clear of the shared exit.
+-            band.Source(0,51,new Vector3(-3.41263f,0.159667f,-22.2741f),
++            band.Source(0,51,MarshPaint.Native,new Vector3(-3.41263f,0.159667f,-22.2741f),
+                 new Vector3(7.31566f,0,0),new Vector3(0,0.006324f,14.10194f));
+             band.Deck(-3.71f,2.32f,4.18f,5.82f,0.15f,1,1);
+             band.Deck(-4.47f,-8.23f,4.95f,5.82f,7.16f,1,1);
+@@ -193,15 +228,15 @@
+             // Reflect the structural bays and jambs, without Simon, the throne or its occupant.
+             // The eastern floor is 3 cm lower. Sink the bases slightly and omit its eight existing sill faces.
+             band.Mirror(1,new int[]{0,156,160,220},true,0.489f,0.042f);
+-            band.Mirror(2,new int[]{0,3766},true,0.489f,0.042f);
++            band.Mirror(2,new int[]{0,3766},true,0.489f,0.042f,true);
+             band.Mirror(4,new int[]{6,2,11,36,51,2,57,38,99,36,136,2,142,43,186,30,217,30,248,28,301,30},true,0.489f,0.042f);
+-            band.Source(4,152,new Vector3(-3.5331f,1.6843f,1.3021f),
++            band.Source(4,152,MarshPaint.Second,new Vector3(-3.5331f,1.6843f,1.3021f),
+                 new Vector3(-0.0003f,0,9.9663f),new Vector3(0,7.3585f,0));
+             band.Wall(-4.45f,11.21f,-4.45f,15.54f,-2.1f,10.23f,1,1);
+             band.Wall(4.97f,11.21f,4.97f,15.54f,-2.1f,10.23f,1,1);
+             band.Wall(-4.54f,15.5f,5.08f,15.5f,-2.1f,10.23f,1,1);
+             // The runner stops before the back of the entry.
+-            band.Source(4,282,new Vector3(-3.41234f,0.172315f,-17.55642f),
++            band.Source(4,282,MarshPaint.Native,new Vector3(-3.41234f,0.172315f,-17.55642f),
+                 new Vector3(7.31528f,0,0),new Vector3(0,0,2.86561f));
+             band.Deck(-4.55f,11.18f,5.11f,15.6f,0.15f,1,1);
+             band.Deck(-4.85f,-19.02f,5.42f,15.64f,10.08f,1,8);

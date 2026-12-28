@@ -1,0 +1,67 @@
+diff --git a/research/ValidateOffline.ps1 b/research/ValidateOffline.ps1
+index abbcad7..405f16b 100644
+--- a/research/ValidateOffline.ps1
++++ b/research/ValidateOffline.ps1
+@@ -62,6 +62,12 @@ try {
+         & (Join-Path $stage 'PatchMagicka.exe') (Join-Path $game 'Magicka.exe') (Join-Path $stage 'MagickaFirstPerson.dll') $stagedExe
+         Check-Exit 'PatchMagicka'
+     }
++    . (Join-Path $PSScriptRoot 'r7_memory\PeLaa.Core.ps1')
++    $pe = Read-Pe32Clr -Path $stagedExe
++    if (!$pe.LargeAddressAware -or $pe.Checksum -ne (Measure-PeChecksum -Bytes $pe.Bytes -ChecksumOffset $pe.ChecksumOffset)) {
++        throw 'Staged EXE lacks LAA or has a bad PE checksum. Rebuild in a fresh OutputDir.'
++    }
++    Write-Output 'STAGED_LAA_CHECKSUM_PASS'
+     if (!(Test-Path -LiteralPath $stagedEngine)) {
+         & (Join-Path $stage 'PatchPolygonHead.exe') (Join-Path $game 'PolygonHead.dll') (Join-Path $stage 'MagickaFirstPerson.dll') $stagedEngine
+         Check-Exit 'PatchPolygonHead'
+diff --git a/tools/PatchMagicka.cs b/tools/PatchMagicka.cs
+index 23fcd28..4dcf8d2 100644
+--- a/tools/PatchMagicka.cs
++++ b/tools/PatchMagicka.cs
+@@ -895,6 +895,36 @@ internal static class PatchMagicka
+         Console.WriteLine("Game.Draw: native level geometry before RenderScene hook=1");
+     }
+ 
++    // Cecil rebuilds the COFF header. All launch paths, including install.ps1
++    // and manual offline builds, need the same x86 large-address-aware image.
++    private static void WriteLargeAddressAware(AssemblyDefinition assembly, string output)
++    {
++        byte[] image;
++        using (var buffer = new MemoryStream())
++        {
++            assembly.Write(buffer, new WriterParameters { WriteSymbols = false });
++            image = buffer.ToArray();
++        }
++        int pe = BitConverter.ToInt32(image, 0x3c);
++        if (BitConverter.ToUInt32(image, pe) != 0x4550 ||
++            BitConverter.ToUInt16(image, pe + 4) != 0x14c ||
++            BitConverter.ToUInt16(image, pe + 24) != 0x10b)
++            throw new InvalidDataException("Expected an x86 PE32 image");
++        image[pe + 22] |= 0x20; // IMAGE_FILE_LARGE_ADDRESS_AWARE
++        int checksum = pe + 24 + 64;
++        Array.Clear(image, checksum, 4);
++        uint sum = 0;
++        for (int i = 0; i < image.Length; i += 2)
++        {
++            sum += image[i];
++            if (i + 1 < image.Length) sum += (uint)image[i + 1] << 8;
++            sum = (sum & 0xffff) + (sum >> 16);
++        }
++        BitConverter.GetBytes(sum + (uint)image.Length).CopyTo(image, checksum);
++        using (var file = new FileStream(output, FileMode.CreateNew, FileAccess.Write))
++            file.Write(image, 0, image.Length);
++    }
++
+     public static int Main(string[] args)
+     {
+         try
+@@ -1043,7 +1073,7 @@ internal static class PatchMagicka
+                     original.MainModule.ImportReference(GetHook(mod, "SkipLegalDocuments", 1)));
+                 InstallAnimationMoveHook(GetMethod(original, "Magicka.GameLogic.Entities.AnimationActions.Move", "InternalExecute", 2),
+                     original.MainModule.ImportReference(GetHook(mod, "AnimationMoveForce", 2)));
+-                original.Write(output, new WriterParameters { WriteSymbols = false });
++                WriteLargeAddressAware(original, output);
+             }
+ 
+             using (var verified = AssemblyDefinition.ReadAssembly(output))

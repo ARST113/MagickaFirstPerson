@@ -1,0 +1,64 @@
+﻿Карта или глава;Из сцены;Есть путь от старта;Куда или чем заканчивается;Триггер;Проверки XML в исходном порядке;Действие;Файл;Строка
+A Shadow Over Aldrheim;twc_s1;Да;twc_s2;NextScene;present area=trigger_exit type=wizard comparemethod=greater nr=0;enterscene;Content/Levels/Tsar/Tsar_WizardCastle/twc_s1.xml;576
+A Shadow Over Aldrheim;twc_s2;Да;twc_s3BF;NextScene;present area=trigger_exit type=wizard comparemethod=greater nr=0;enterscene;Content/Levels/Tsar/Tsar_WizardCastle/twc_s2.xml;531
+A Shadow Over Aldrheim;twc_s3BF;Да;LevelComplete;NextScene;bossdead  | counter name=Parker comparemethod=equal value=1;endgame;Content/Levels/Tsar/Tsar_WizardCastle/twc_s3BF.xml;573
+The Fornskogur Horror;tmd_s1;Да;tmd_s2;NextScene;present area=trigger_exit type=wizard comparemethod=greater nr=0;enterscene;Content/Levels/Tsar/Tsar_Mountaindale/tmd_s1.xml;232
+The Fornskogur Horror;tmd_s2;Да;tmd_s3;NextScene;present area=trigger_exit type=wizard comparemethod=greater nr=0;enterscene;Content/Levels/Tsar/Tsar_Mountaindale/tmd_s2.xml;272
+The Fornskogur Horror;tmd_s3;Да;tmd_s3S;SecretMasterSword;present area=trigger_secret type=wizard comparemethod=greater nr=0;enterscene;Content/Levels/Tsar/Tsar_Mountaindale/tmd_s3.xml;199
+The Fornskogur Horror;tmd_s3;Да;tmd_s4;Enter Deep forest;present area=trigger_exit type=wizard comparemethod=greater nr=0;enterscene;Content/Levels/Tsar/Tsar_Mountaindale/tmd_s3.xml;223
+The Fornskogur Horror;tmd_s3S;Да;tmd_s3;PrevScene;present area=trigger_goback type=wizard comparemethod=greater nr=0;enterscene;Content/Levels/Tsar/Tsar_Mountaindale/tmd_s3S.xml;52
+The Fornskogur Horror;tmd_s4;Да;tmd_s5BF;NextScene;present area=trigger_exit type=wizard comparemethod=greater nr=0;enterscene;Content/Levels/Tsar/Tsar_Mountaindale/tmd_s4.xml;711
+The Fornskogur Horror;tmd_s5BF;Да;LevelComplete;levelcomplete;По сценарию;endgame;Content/Levels/Tsar/Tsar_Mountaindale/tmd_s5BF.xml;283
+The Nightmare Corpse-city of R'lyeh;tr_s1;Да;tr_s2;NextScene;present area=trigger_exit type=wizard comparemethod=greater nr=0;enterscene;Content/Levels/Tsar/Tsar_Rlyeh/tr_s1.xml;100
+The Nightmare Corpse-city of R'lyeh;tr_s2;Да;tr_s4;NextSceneWaterways;present area=trigger_waterways type=wizard comparemethod=greater nr=0;enterscene;Content/Levels/Tsar/Tsar_Rlyeh/tr_s2.xml;234
+The Nightmare Corpse-city of R'lyeh;tr_s2;Да;tr_s5;NextSceneWatercontrol;present area=trigger_watercontrol type=wizard comparemethod=greater nr=0;enterscene;Content/Levels/Tsar/Tsar_Rlyeh/tr_s2.xml;258
+The Nightmare Corpse-city of R'lyeh;tr_s2;Да;tr_s6;NextSceneChasm;present area=trigger_chasm type=wizard comparemethod=greater nr=0;enterscene;Content/Levels/Tsar/Tsar_Rlyeh/tr_s2.xml;282
+The Nightmare Corpse-city of R'lyeh;tr_s2;Да;tr_s7;NextSceneMirror;present area=trigger_mirror type=wizard comparemethod=greater nr=0;enterscene;Content/Levels/Tsar/Tsar_Rlyeh/tr_s2.xml;306
+The Nightmare Corpse-city of R'lyeh;tr_s2;Да;tr_s8;NextSceneFinal;present area=trigger_final type=wizard comparemethod=greater nr=0;enterscene;Content/Levels/Tsar/Tsar_Rlyeh/tr_s2.xml;330
+The Nightmare Corpse-city of R'lyeh;tr_s2;Да;tr_s9BF;NextSceneCthulhu;present area=trigger_cthulhu type=wizard comparemethod=greater nr=0;enterscene;Content/Levels/Tsar/Tsar_Rlyeh/tr_s2.xml;354
+The Nightmare Corpse-city of R'lyeh;tr_s3;Нет;tr_s4;NextScene;present area=trigger_exit type=wizard comparemethod=greater nr=0;enterscene;Content/Levels/Tsar/Tsar_Rlyeh/tr_s3.xml;34
+The Nightmare Corpse-city of R'lyeh;tr_s3;Нет;tr_s2;Back to Hub;present area=trigger_back type=wizard comparemethod=greater nr=0;enterscene;Content/Levels/Tsar/Tsar_Rlyeh/tr_s3.xml;58
+The Nightmare Corpse-city of R'lyeh;tr_s4;Да;tr_s2;Back to Waterways;present area=trigger_back type=wizard comparemethod=greater nr=0;enterscene;Content/Levels/Tsar/Tsar_Rlyeh/tr_s4.xml;341
+The Nightmare Corpse-city of R'lyeh;tr_s5;Да;tr_s2;Back to Hub;present area=trigger_back type=wizard comparemethod=greater nr=0;enterscene;Content/Levels/Tsar/Tsar_Rlyeh/tr_s5.xml;332
+The Nightmare Corpse-city of R'lyeh;tr_s6;Да;tr_s2;Back to Hub;present area=trigger_back type=wizard comparemethod=greater nr=0;enterscene;Content/Levels/Tsar/Tsar_Rlyeh/tr_s6.xml;256
+The Nightmare Corpse-city of R'lyeh;tr_s6;Да;tr_s7;NextScene;present area=trigger_exit type=wizard comparemethod=greater nr=0 | counter name=doorS6 comparemethod=equal value=1;enterscene;Content/Levels/Tsar/Tsar_Rlyeh/tr_s6.xml;281
+The Nightmare Corpse-city of R'lyeh;tr_s7;Да;tr_s6;Back to Chasm;present area=trigger_chasm type=wizard comparemethod=greater nr=0;enterscene;Content/Levels/Tsar/Tsar_Rlyeh/tr_s7.xml;208
+The Nightmare Corpse-city of R'lyeh;tr_s7;Да;tr_s2;Back to Hub;present area=trigger_hub type=wizard comparemethod=greater nr=0;enterscene;Content/Levels/Tsar/Tsar_Rlyeh/tr_s7.xml;233
+The Nightmare Corpse-city of R'lyeh;tr_s8;Да;tr_s2;Back to Hub;present area=trigger_back type=wizard comparemethod=greater nr=0;enterscene;Content/Levels/Tsar/Tsar_Rlyeh/tr_s8.xml;149
+The Nightmare Corpse-city of R'lyeh;tr_s9BF;Да;LevelComplete;BossDead;По сценарию;endgame;Content/Levels/Tsar/Tsar_Rlyeh/tr_s9BF.xml;281
+The Nightmare Corpse-city of R'lyeh;tr_s9BF;Да;Титры;VictoryEmote;dialogdone dialog=VladCthuluhOutro;rollcredits;Content/Levels/Tsar/Tsar_Rlyeh/tr_s9BF.xml;352
+The Nightmare Corpse-city of R'lyeh;tr_s9BF;Да;tr_s2;Back to Hub;triggered trigger=startBossCutscene invert=true | present area=trigger_back type=wizard comparemethod=greater nr=0;enterscene;Content/Levels/Tsar/Tsar_Rlyeh/tr_s9BF.xml;459
+Dungeons & Daemons;chs_dungeons_ch1_s1;Да;chs_dungeons_ch1_s2;change_scene;По сценарию;changescene;Content/Levels/Challenges/chs_dungeons_ch1_s1.xml;263
+Dungeons & Daemons;chs_dungeons_ch1_s2;Да;chs_dungeons_ch1_s3;exit_map;present area=trigger_exit type=wizard comparemethod=greater nr=0;changescene;Content/Levels/Challenges/chs_dungeons_ch1_s2.xml;114
+Dungeons & Daemons;chs_dungeons_ch1_s3;Да;chs_dungeons_ch1_s4;change_scene;counter name=sc3_left comparemethod=equal value=1;changescene;Content/Levels/Challenges/chs_dungeons_ch1_s3.xml;320
+Dungeons & Daemons;chs_dungeons_ch1_s4;Да;chs_dungeons_ch1_s5;exit_scene;present area=trigger_area4 type=wizard comparemethod=greater nr=0;changescene;Content/Levels/Challenges/chs_dungeons_ch1_s4.xml;280
+Dungeons & Daemons;chs_dungeons_ch1_s5;Да;chs_dungeons_ch1_s6;exit_scene;present area=trigger_area8 type=wizard comparemethod=greater nr=0;changescene;Content/Levels/Challenges/chs_dungeons_ch1_s5.xml;421
+Dungeons & Daemons;chs_dungeons_ch1_s6;Да;chs_dungeons_ch1_s7;exit_map;present area=trigger_area4 type=wizard comparemethod=greater nr=0;changescene;Content/Levels/Challenges/chs_dungeons_ch1_s6.xml;158
+Dungeons & Daemons;chs_dungeons_ch1_s7;Да;chs_dungeons_ch1_s9;exit;present type=wizard comparemethod=greater nr=0 area=trigger_exit;changescene;Content/Levels/Challenges/chs_dungeons_ch1_s7.xml;116
+Dungeons & Daemons;chs_dungeons_ch1_s9;Да;chs_dungeons_ch1_s9_c1;wurstmacher_death;characterhealth id=wurstmacher comparemethod=equal health=0 | counter name=sc9_init_done comparemethod=equal value=1 | characterhealth id=wurstmacher comparemethod=less health=0 | counter name=sc9_init_done comparemethod=equal value=1;changescene;Content/Levels/Challenges/chs_dungeons_ch1_s9.xml;750
+Dungeons & Daemons;chs_dungeons_ch1_s9_c1;Да;ToBeContinued;cutscene_skipped;По сценарию;endgame;Content/Levels/Challenges/chs_dungeons_ch1_s9_c1.xml;187
+Dungeons & Gargoyles;chs_dungeons_ch2_s1;Да;chs_dungeons_ch2_s2;change_scene;По сценарию;changescene;Content/Levels/Challenges/chs_dungeons_ch2_s1.xml;573
+Dungeons & Gargoyles;chs_dungeons_ch2_s2;Да;chs_dungeons_ch2_s3;change_scene;По сценарию;changescene;Content/Levels/Challenges/chs_dungeons_ch2_s2.xml;521
+Dungeons & Gargoyles;chs_dungeons_ch2_s3;Да;chs_dungeons_ch2_s5;change_scene;По сценарию;changescene;Content/Levels/Challenges/chs_dungeons_ch2_s3.xml;668
+Dungeons & Gargoyles;chs_dungeons_ch2_s5;Да;chs_dungeons_ch2_s6;change_scene;По сценарию;changescene;Content/Levels/Challenges/chs_dungeons_ch2_s5.xml;218
+Dungeons & Gargoyles;chs_dungeons_ch2_s6;Да;chs_dungeons_ch2_s7;change_scene;По сценарию;changescene;Content/Levels/Challenges/chs_dungeons_ch2_s6.xml;604
+Dungeons & Gargoyles;chs_dungeons_ch2_s7;Да;chs_dungeons_ch2_s8;change_scene;По сценарию;changescene;Content/Levels/Challenges/chs_dungeons_ch2_s7.xml;960
+Dungeons & Gargoyles;chs_dungeons_ch2_s8;Да;chs_dungeons_ch2_s9;change_scene;По сценарию;changescene;Content/Levels/Challenges/chs_dungeons_ch2_s8.xml;596
+Dungeons & Gargoyles;chs_dungeons_ch2_s9;Да;chs_dungeons_ch2_s10;change_scene;По сценарию;changescene;Content/Levels/Challenges/chs_dungeons_ch2_s9.xml;506
+Dungeons & Gargoyles;chs_dungeons_ch2_s10;Да;LevelComplete;Level_Complete;По сценарию;endgame;Content/Levels/Challenges/chs_dungeons_ch2_s10.xml;206
+Dungeons & Gargoyles;chs_dungeons_ch2_s10;Да;CreditsDungeons2.xml;roll_credits;counter name=credits_ready comparemethod=equal value=1 | present type=wizard area=trigger_credits comparemethod=equal nr=0;rollcredits;Content/Levels/Challenges/chs_dungeons_ch2_s10.xml;262
+The Other Side of the Coin;chs_osotc_s4_c1;Да;chs_osotc_s1;council talk end;triggered trigger=skip council invert=true | dialogdone dialog=firstcouncil_talk2;changescene;Content/Levels/Challenges/chs_osotc_s4_c1.xml;78
+The Other Side of the Coin;chs_osotc_s4_c1;Да;chs_osotc_s1;skip council;По сценарию;changescene;Content/Levels/Challenges/chs_osotc_s4_c1.xml;90
+The Other Side of the Coin;chs_osotc_s1;Да;chs_osotc_s4_c2;GoDownstairs;present area=trigger_exit type=wizard comparemethod=greater nr=0 | counter name=paladins_defeated comparemethod=equal value=1;changescene;Content/Levels/Challenges/chs_osotc_s1.xml;984
+The Other Side of the Coin;chs_osotc_s4_c2;Да;chs_osotc_s2;cut scene talk end;triggered trigger=skip council invert=true | dialogdone dialog=secondcouncil_talk3;changescene;Content/Levels/Challenges/chs_osotc_s4_c2.xml;111
+The Other Side of the Coin;chs_osotc_s4_c2;Да;chs_osotc_s2;skip council;По сценарию;changescene;Content/Levels/Challenges/chs_osotc_s4_c2.xml;121
+The Other Side of the Coin;chs_osotc_s2;Да;chs_osotc_s4_c3;trigger end;present area=trigger_end type=wizard comparemethod=greater nr=0;changescene;Content/Levels/Challenges/chs_osotc_s2.xml;629
+The Other Side of the Coin;chs_osotc_s4_c3;Да;chs_osotc_s3;cut scene talk end;triggered trigger=skip council invert=true | dialogdone dialog=thirdcouncil_talk7;changescene;Content/Levels/Challenges/chs_osotc_s4_c3.xml;173
+The Other Side of the Coin;chs_osotc_s4_c3;Да;chs_osotc_s3;skip council;По сценарию;changescene;Content/Levels/Challenges/chs_osotc_s4_c3.xml;184
+The Other Side of the Coin;chs_osotc_s3;Да;chs_osotc_s4;Next level;present area=trigger_end type=wizard comparemethod=greater nr=0;changescene;Content/Levels/Challenges/chs_osotc_s3.xml;766
+The Other Side of the Coin;chs_osotc_s4;Да;chs_osotc_s4_c4;win;counter name=vlad_defeated comparemethod=equal value=1;changescene;Content/Levels/Challenges/chs_osotc_s4.xml;584
+The Other Side of the Coin;chs_osotc_s4_c4;Да;chs_osotc_s4_c5;skip to credits;По сценарию;changescene;Content/Levels/Challenges/chs_osotc_s4_c4.xml;286
+The Other Side of the Coin;chs_osotc_s4_c5;Да;CreditsOsotc.xml;StartOfLevel;По сценарию;rollcredits;Content/Levels/Challenges/chs_osotc_s4_c5.xml;28
+Vietnam Rescue Mission;chs_vietnam_s1;Да;chs_vietnam_s2;ExitScene;present type=wizard area=trigger_exit comparemethod=greater nr=0;changescene;Content/Levels/Challenges/chs_vietnam_s1.xml;481
+Vietnam Rescue Mission;chs_vietnam_s2;Да;chs_vietnam_s3;ExitScene;present type=wizard area=trigger_exit comparemethod=greater nr=0;changescene;Content/Levels/Challenges/chs_vietnam_s2.xml;794
+Vietnam Rescue Mission;chs_vietnam_s3;Да;LevelComplete;Wizards runs to chopper;dialogdone dialog=vlad_outro;endgame;Content/Levels/Challenges/chs_vietnam_s3.xml;388

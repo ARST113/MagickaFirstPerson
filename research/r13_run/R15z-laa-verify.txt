@@ -1,0 +1,15 @@
+{
+  "result": "STAGED_LAA_PE32_CLR2_PASS",
+  "stage_path": "D:\\SteamLibrary\\steamapps\\common\\Magicka\\FirstPersonMod\\dist\\fps_r15z",
+  "staged_laa": true,
+  "game_test_laa": true,
+  "original_laa": false,
+  "clr_runtime": "2.5",
+  "clr_flags": "0x00000003",
+  "import_rva": "0x003504E8",
+  "pe_checksum": "0x003646DB",
+  "checksum_imagehlp_confirmed": true,
+  "original_sha256": "D745D9E7A0F6E316F76EF64D611DC323CC189A64B8C07E2CAEB7BDB42B7373B3",
+  "staged_sha256": "1D37A01AC5B10E949831057EB63BE939E5FB9DD4F3197DEDEDA97B95942AC85E",
+  "game_test_sha256": "1D37A01AC5B10E949831057EB63BE939E5FB9DD4F3197DEDEDA97B95942AC85E"
+}

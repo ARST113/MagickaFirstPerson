@@ -1,0 +1,55 @@
+diff --git a/src/RuntimeHooks.cs b/src/RuntimeHooks.cs
+index 8cef58c..dbae944 100644
+--- a/src/RuntimeHooks.cs
++++ b/src/RuntimeHooks.cs
+@@ -2329,7 +2329,7 @@ namespace MagickaFirstPerson
+         }
+ 
+         private static void FrameCutscene(PlayState state, Magicka.Graphics.MagickCamera camera,
+-            Vector3 eye, float delta)
++            ref Vector3 eye, float delta, ref Vector3 shot)
+         {
+             if (camera == null || CameraBehaviour == null || state.Level == null ||
+                 state.Level.CurrentScene == null || IsLectureHall(state) ||
+@@ -2357,6 +2357,25 @@ namespace MagickaFirstPerson
+             sYaw = CutsceneTurn(sYaw, yaw, delta);
+             sPitch = CutsceneTurn(sPitch, MathHelper.Clamp(pitch, -.52f, .52f), delta);
+             sHaveYaw = true;
++
++            // The local eye -> move_chieftain line crosses house02. Use the
++            // authored (+4,+7) street mark at eye height for this shot only.
++            // Keep the normal FPS angles above for the hand-off after the fade.
++            Magicka.Levels.GameScene scene = state.Level.CurrentScene;
++            if (behaviour != "MoveToTarget" ||
++                !String.Equals(scene.Name, "hl_s5bf", StringComparison.OrdinalIgnoreCase)) return;
++            Magicka.Levels.Triggers.Trigger intro, skip, start;
++            if (!scene.Triggers.TryGetValue(-806579455, out intro) || !intro.HasTriggered || // village_intro4
++                !scene.Triggers.TryGetValue(2130290690, out skip) || skip.HasTriggered || // skip_intro
++                !scene.Triggers.TryGetValue(-1587697316, out start) || start.HasTriggered) return; // Start
++            Magicka.GameLogic.Entities.Character chief =
++                Magicka.GameLogic.Entities.Entity.GetByID(-436269163) as Magicka.GameLogic.Entities.Character; // #ent_beast_chieftain
++            if (chief == null || chief.Dead || !Object.ReferenceEquals(chief.PlayState, state)) return;
++            Vector3 street = new Vector3(22.599f, eye.Y + .35f, -99.815f);
++            Vector3 ray = chief.Position + Vector3.Up * .4f - street;
++            if (ray.X * ray.X + ray.Z * ray.Z < 4f) return;
++            eye = street;
++            shot = Vector3.Normalize(ray);
+         }
+ 
+         private static bool sLecture;
+@@ -2826,12 +2845,13 @@ namespace MagickaFirstPerson
+                 position.Y += MathHelper.Clamp(head + sEyeOffsetFromHead,
+                     sAvatar.Capsule.Radius * 0.35f, 2.5f);
+                 if (sLecture && state.IsInCutscene && IsLectureHall(state)) position += LectureLean;
+-                if (state.IsInCutscene) FrameCutscene(state, fpsCamera, position, deltaTime);
++                Vector3 shot = Vector3.Zero;
++                if (state.IsInCutscene) FrameCutscene(state, fpsCamera, ref position, deltaTime, ref shot);
+                 float cp = (float)Math.Cos(sPitch);
+                 Vector3 look = new Vector3((float)Math.Sin(sYaw) * cp,
+                     (float)Math.Sin(sPitch), (float)Math.Cos(sYaw) * cp);
+                 camera.Position = position;
+-                camera.Direction = look;
++                camera.Direction = shot == Vector3.Zero ? look : shot;
+                 camera.Up = Vector3.Up;
+                 camera.Fov = sFov;
+                 camera.NearPlaneDistance = 0.15f;

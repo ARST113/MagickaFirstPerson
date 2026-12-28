@@ -1,0 +1,86 @@
+--- a/src/SwordStroke.cs
++++ b/src/SwordStroke.cs
+@@ -138,6 +138,39 @@
+             return p;
+         }
+ 
++        // weapon_warhammer only. The flat face on the local -Z side
++        // leads this compact overhand blow.
++        internal static SwordStroke Hammer(float time, float contact)
++        {
++            if (!(time > 0f && time < 1f)) return Ready;
++            contact = MathHelper.Clamp(contact,.15f,.72f);
++            float lift = contact*.36f, release = contact*.57f;
++            float brake = contact + Math.Min(.18f,(1f-contact)*.39f);
++            SwordStroke high = new SwordStroke(.815f,-.35f,-1.157f, .044f,.973f,-.245f, .92f,.27f);
++            if (time < lift) return Curve(Ready,Ready,high,high,time/lift);
++            if (time < release) return high;
++            // Measured from the four striking corners in warhammer_0,
++            // after attach0 alignment and 1.02 * 1.14 scale. The centre
++            // (-.00081,.96841,-.32820) crosses the reticle at DealDamage.
++            SwordStroke hit = new SwordStroke(.35790f,-.62014f,-1.317f, -.17f,.82f,-.547f, .69f,.94f);
++            if (time < contact)
++            {
++                SwordStroke lead = new SwordStroke(.49f,-.515f,-1.196f, -.087f,.89f,-.445f, .71f,.72f);
++                return Curve(high,high,lead,hit,(time-release)/(contact-release));
++            }
++            SwordStroke low = new SwordStroke(.224f,-.797f,-1.32f, -.33f,.63f,-.69f, .75f,.86f);
++            if (time < brake)
++            {
++                SwordStroke follow = new SwordStroke(.272f,-.69f,-1.396f, -.225f,.77f,-.614f, .68f,1f);
++                return Curve(hit,follow,low,low,(time-contact)/(brake-contact));
++            }
++            // Let the head lag behind the returning elbow, then lift on
++            // the right. Keep the handle on the same side of the wrist.
++            SwordStroke trail = new SwordStroke(.43f,-.835f,-1.20f, -.28f,.61f,-.734f, .79f,.58f);
++            SwordStroke rise = new SwordStroke(.82f,-.693f,-1.045f, .19f,.73f,-.657f, .98f,.15f);
++            return Curve(low,trail,rise,Ready,Ease((time-brake)/(1f-brake)));
++        }
++
+         internal static SwordStroke Sample(float time, float contact)
+         {
+             return Sample(time,contact,SwordCut.Forehand);
+--- a/src/NativeHandsCandidate.cs
++++ b/src/NativeHandsCandidate.cs
+@@ -390,7 +390,7 @@
+ 
+         // Follow the current attack clip. Clicks during dialogue and interaction
+         // never enter AttackState and must not trigger a viewmodel swing.
+-        private static SwordStroke Swing(Avatar avatar, Type stateType)
++        private static SwordStroke Swing(Avatar avatar, Type stateType, Item weapon)
+         {
+             XNAnimation.Controllers.AnimationController controller = avatar.AnimationController;
+             if (sWeapon == null || avatar.WieldingGun || avatar.Dead || controller == null ||
+@@ -432,10 +432,13 @@
+                     }
+             }
+             lastClipTime = t;
++            if (weapon != null && String.Equals(weapon.Name, "weapon_warhammer",
++                StringComparison.OrdinalIgnoreCase))
++                return SwordStroke.Hammer(t,contactTime);
+             return SwordStroke.Sample(t >= 0f && t <= 1f ? t : 0f,contactTime,cut);
+         }
+ 
+-        private static void UpdateAnimation(Avatar avatar)
++        private static void UpdateAnimation(Avatar avatar, Item weapon)
+         {
+             int now = Environment.TickCount;
+             float dt = sHaveAnimationSample ?
+@@ -505,7 +508,7 @@
+             sAnimationInput.Grounded = sAnimationGrounded;
+             sAnimationInput.Jumping = jumping;
+             sAnimationInput.Casting = RuntimeHooks.HandsCasting;
+-            stroke = Swing(avatar,stateType);
++            stroke = Swing(avatar,stateType,weapon);
+             sAnimationInput.Attacking = RuntimeHooks.HandsAttacking &&
+                 (sWeapon == null || avatar.WieldingGun);
+             sAnimationInput.Dead = avatar.Dead || avatar.NormalizedHitPoints <= 0f;
+@@ -573,7 +576,7 @@
+         private static void RenderNative(Avatar avatar, GraphicsDevice device,
+             Item weapon, Item staff)
+         {
+-            UpdateAnimation(avatar);
++            UpdateAnimation(avatar,weapon);
+             if (!sReady || ProbeOnly || sViewmodelHidden ||
+                 sViewmodelVisibility <= 0.0001f)
+                 return;

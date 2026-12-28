@@ -1,0 +1,65 @@
+--- a/FirstPersonMod/src/RuntimeHooks.cs
++++ b/FirstPersonMod/src/RuntimeHooks.cs
+@@ -3561,17 +3561,34 @@
+             // removePlayer1..4 send the wizards back to the entrance.
+             private static readonly int[] Leave = { 1653713819, 1653713816, 1653713817, 1653713822 };
+ 
+-            internal static bool TryFocus(PlayState state, out Vector3 focus)
++            private static readonly int[] Start = { -1584551588, -1584486052, -1584682660, -1584617124 };
++
++            internal static bool TryFocus(PlayState state, Vector3 eye, out Vector3 focus, out bool portus)
+             {
+                 focus = Vector3.Zero;
+-                if (Actor == null || sAvatar == null || sAvatar.Player == null ||
+-                    state.EntityManager == null) return false;
++                portus = false;
++                if (sAvatar == null || sAvatar.Player == null) return false;
+                 int player = sAvatar.Player.ID;
+                 Magicka.Levels.GameScene hall = state.Level.CurrentScene;
+                 Magicka.Levels.Triggers.Trigger end, gone;
+                 if (player < 0 || player >= Leave.Length ||
+                     !hall.Triggers.TryGetValue(-1491781576, out end) || !end.HasTriggered ||
+-                    !hall.Triggers.TryGetValue(Leave[player], out gone) || gone.HasTriggered) return false;
++                    !hall.Triggers.TryGetValue(Leave[player], out gone)) return false;
++                if (gone.HasTriggered)
++                {
++                    // Portus cuts from the fight to start0..3. Only cut the
++                    // view once the local eye has reached its own arrival mark.
++                    Matrix start, throne;
++                    if (hall.LevelModel == null || !hall.TryGetLocator(Start[player], out start) ||
++                        !hall.TryGetLocator(-917376056, out throne)) return false; // boss_spawn
++                    Vector3 drift = eye - start.Translation;
++                    if (!(drift.X*drift.X + drift.Z*drift.Z < .25f)) return false;
++                    // boss_end cameraMove (-4,0,1), plus normal eye targeting.
++                    focus = throne.Translation + new Vector3(-4f,1.15f,1f);
++                    portus = true;
++                    return true;
++                }
++                if (Actor == null || state.EntityManager == null) return false;
+                 Magicka.StaticList<Entity> actors = state.EntityManager.Entities;
+                 for (int i = 0; i < actors.Count; ++i)
+                 {
+@@ -3632,9 +3649,10 @@
+             if (!pan && String.Equals(state.Level.CurrentScene.Name, "bf_s4bf", StringComparison.OrdinalIgnoreCase) &&
+                 KhanFarewell(state, ref eye, ref shot)) return;
+             Vector3 focus = Vector3.Zero;
++            bool portus = false;
+             bool boss = !pan && state.GameType == GameType.Campaign &&
+                 ((String.Equals(state.Level.CurrentScene.Name, "sw_s7BF", StringComparison.OrdinalIgnoreCase) &&
+-                  VladFarewell.TryFocus(state, out focus)) ||
++                  VladFarewell.TryFocus(state, eye, out focus, out portus)) ||
+                  (String.Equals(state.Level.CurrentScene.Name, "nh_s3BF", StringComparison.OrdinalIgnoreCase) &&
+                   DeathThrone(state.Level.CurrentScene, out focus)));
+             if (!boss && (pan || !PreferSpeaker(state.Level.CurrentScene.Name, behaviour) || !TrySpeakerFocus(state, out focus)))
+@@ -3660,8 +3678,9 @@
+             float pitch = boss || flat > 2.25f || Math.Abs(offset.Y) > 2f ?
+                 (float)Math.Atan2(offset.Y, Math.Sqrt(flat)) : 0f;
+             float limit = hole ? 1.32f : .52f;
+-            sYaw = CutsceneTurn(sYaw, yaw, delta);
+-            sPitch = CutsceneTurn(sPitch, MathHelper.Clamp(pitch, -limit, limit), delta);
++            pitch = MathHelper.Clamp(pitch, -limit, limit);
++            sYaw = portus ? yaw : CutsceneTurn(sYaw, yaw, delta);
++            sPitch = portus ? pitch : CutsceneTurn(sPitch, pitch, delta);
+             sHaveYaw = true;
+ 
+             // The local eye -> move_chieftain line crosses house02. Use the

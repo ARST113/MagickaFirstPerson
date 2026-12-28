@@ -1,0 +1,17 @@
+--- a/src/RuntimeHooks.cs
++++ b/src/RuntimeHooks.cs
+@@ -1798,6 +1798,14 @@
+             // Clear the prior command before any native setter sees the stop.
+             sAuthorityMovement = Vector3.Zero;
+             if (avatar == null) return;
++            // AvatarMove can outlive EndCutscene while input is still limited.
++            // Its previous tick's command must reach physics before the next
++            // Avatar.Update. Respect the same event guard as UpdateMouseDirection.
++            if (avatar.IsInAEvent)
++            {
++                sAuthorityBody = null;
++                return;
++            }
+             avatar.MouseMoveStop();
+             avatar.UpdateMouseDirection(Vector2.Zero, false);
+             PropertyInfo bodyProperty = typeof(Magicka.GameLogic.Entities.Character).GetProperty(

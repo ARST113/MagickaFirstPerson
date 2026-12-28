@@ -1,0 +1,90 @@
+--- a/FirstPersonMod/src/RuntimeHooks.cs
++++ b/FirstPersonMod/src/RuntimeHooks.cs
+@@ -829,6 +829,31 @@
+                 return text.Replace("средняя кнопка мыши", "C или средняя кнопка мыши")
+                     .Replace("Middle Mouse Button", "C or Middle Mouse Button");
+             return text;
++        }
++
++        // The Russian stock table repeats the English fairy lines. Localize
++        // only at display time, after the cached dialogue has been resolved.
++        public static string FairyCaption(string text, int owner)
++        {
++            const int fairy = -796855018; // Helper.GetHashCodeCustom("#ent_fairy")
++            if (owner != fairy || String.IsNullOrEmpty(text) || !RenderActive ||
++                !sRemapped || !DialProfile ||
++                Magicka.Localization.LanguageManager.Instance.CurrentLanguage != Magicka.Localization.Language.rus)
++                return text;
++            switch (text.Trim())
++            {
++                case "Fairy": return "Фея";
++                case "Hey!": return "Эй!";
++                case "Heya!": return "Привет!";
++                case "Listn'!": return "Слушай!";
++                case "Hey! Listn'!": return "Эй, послушай!";
++                case "Maybe you can cast spells on enemies?": return "Может, колданёшь по врагам?";
++                case "If you die, I will hate you!": return "Если умрёшь, я тебя возненавижу!";
++                case "I think there's something going on!": return "Кажется, что-то происходит!";
++                case "You should look for ways to complete this level!": return "Поищи способ пройти этот уровень!";
++                case "Explore the level! You never know what you might find!": return "Осмотрись! Вдруг найдёшь что-нибудь?";
++                default: return text;
++            }
+         }
+ 
+         // The game thread publishes a caption only after the native wheel has
+--- a/FirstPersonMod/tools/PatchMagicka.cs
++++ b/FirstPersonMod/tools/PatchMagicka.cs
+@@ -634,6 +634,35 @@
+             il.InsertBefore(at,il.Create(OpCodes.Brfalse,advance));
+             draw.Body.OptimizeMacros();
+         }
++    }
++
++    private static MethodDefinition FairyBox(AssemblyDefinition game)
++    {
++        return game.MainModule.GetType("Magicka.Graphics.TextBox").Methods.Single(m =>
++            m.Name == "Initialize" && m.Parameters.Count == 7 &&
++            m.Parameters[5].ParameterType.FullName == "System.Int32");
++    }
++
++    private static void InstallFairyCaption(AssemblyDefinition game, AssemblyDefinition mod)
++    {
++        var box = FairyBox(game);
++        EnsureUnmodified(box);
++        box.Body.SimplifyMacros();
++        var body = box.Body.Instructions;
++        var line = body.Single(i => AimCall(i,"Magicka.Localization.LanguageManager","ParseReferences")).Next;
++        var name = body.Single(i => AimCall(i,"PolygonHead.Text","SetText") &&
++            AimField(i.Previous.Previous,OpCodes.Ldfld,"mOwnerName"));
++        if (!AimField(line,OpCodes.Stfld,"mString") ||
++            ((MethodReference)name.Operand).FullName != "System.Void PolygonHead.Text::SetText(System.String)")
++            throw new InvalidOperationException("Unexpected fairy dialogue layout");
++        var il = box.Body.GetILProcessor();
++        var hook = game.MainModule.ImportReference(GetHook(mod,"FairyCaption",2));
++        foreach (var target in new[]{line,name})
++        {
++            il.InsertBefore(target,il.Create(OpCodes.Ldarg,box.Parameters[5]));
++            il.InsertBefore(target,il.Create(OpCodes.Call,hook));
++        }
++        box.Body.OptimizeMacros();
+     }
+ 
+     private static void InstallLocalDialog(AssemblyDefinition game, AssemblyDefinition mod)
+@@ -1772,6 +1801,7 @@
+                     "Magicka.GameLogic.Entities.Character", "UpdateRenderData", 3), hideBody);
+                 InstallAvatarOutlineHook(GetMethod(original,
+                     "Magicka.GameLogic.Entities.Avatar", "Update", 2), hideBody);
++                InstallFairyCaption(original,mod);
+                 InstallLocalDialog(original,mod);
+                 InstallLocalWorldHud(original,original.MainModule.ImportReference(GetHook(mod,"HideLocalWorldHud",1)));
+                 InstallElementKeys(original,mod);
+@@ -1847,6 +1877,9 @@
+                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","InternalDamage",5,"DamageTaken",1);
+                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","CombineSpell",0,"CaptureSpellSlots",1);
+                 VerifyAim(verified,"Magicka.GameLogic.Entities.Character/SelfShield","Update",2,"HideLocalWorldHud",1);
++                if (FairyBox(verified).Body.Instructions.Count(i =>
++                    AimCall(i,"MagickaFirstPerson.RuntimeHooks","FairyCaption")) != 2)
++                    throw new InvalidOperationException("Missing fairy caption hooks");
+                 VerifyAim(verified,"Magicka.Graphics.TextBox","Update",3,"PositionLocalDialog",1);
+                 VerifyAim(verified,"Magicka.Graphics.TextBox/RenderData","PreRenderUpdate",5,"AvoidSpellIcons",1);
+                 VerifyAim(verified,ElementHud,"Draw",1,"ShowUpperElementKeys",1);

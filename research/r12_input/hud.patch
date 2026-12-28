@@ -1,0 +1,50 @@
+--- a/FirstPersonMod/src/RuntimeHooks.cs
++++ b/FirstPersonMod/src/RuntimeHooks.cs
+@@ -264,6 +264,16 @@
+         {
+             if (!sButtonRoute || !sRemapped || !FpsLayout) return movePressed;
+             return sButtons.RouteUse(movePressed, canUse);
++        }
++
++        // Position is the centre of the text box. The boss bar ends at y=32.
++        // Leave space for the frame and the icon even on single-line hints.
++        public static float TutorialHintY(float original, Vector2 size, Point screen)
++        {
++            if (!RenderActive) return original;
++            float half = Math.Max(40f, size.Y * .5f);
++            float y = (float)Math.Ceiling(Math.Max(64f, screen.Y * .075f) + half);
++            return y + half + 12f <= screen.Y ? y : original;
+         }
+ 
+         public static string TutorialText(string text, int animation)
+--- a/FirstPersonMod/tools/PatchMagicka.cs
++++ b/FirstPersonMod/tools/PatchMagicka.cs
+@@ -757,6 +757,28 @@
+                     before, after);
+                 InstallNativeMouseRouting(GetMethod(original,
+                     "Magicka.GameLogic.Controls.KeyboardMouseController", "Update", 2), mod);
++                // Only BottomRight uses a 5% vertical margin. Change its shared
++                // centre before the native frame, text and key glyph read it.
++                var hintDraw = GetMethod(original, "Magicka.Graphics.TutorialManager/HintRenderData", "Draw", 1);
++                EnsureUnmodified(hintDraw);
++                var hintBody = hintDraw.Body;
++                hintBody.SimplifyMacros();
++                var margin = hintBody.Instructions.Single(i => i.OpCode == OpCodes.Ldc_R4 &&
++                    (float)i.Operand == .05f && i.Previous.OpCode == OpCodes.Conv_R4 &&
++                    i.Previous.Previous.Operand is FieldReference &&
++                    ((FieldReference)i.Previous.Previous.Operand).FullName == "System.Int32 Microsoft.Xna.Framework.Point::Y");
++                var storeY = hintBody.Instructions.SkipWhile(i => i != margin).First(i => i.OpCode == OpCodes.Stloc);
++                if (storeY.Operand != hintBody.Variables[3] || storeY.Previous.OpCode != OpCodes.Conv_R4 ||
++                    hintBody.Variables[0].VariableType.FullName != "Microsoft.Xna.Framework.Vector2" ||
++                    hintBody.Variables[1].VariableType.FullName != "Microsoft.Xna.Framework.Point" ||
++                    hintBody.Variables[3].VariableType.MetadataType != MetadataType.Single)
++                    throw new InvalidOperationException("Unexpected tutorial placement");
++                var hudIl = hintBody.GetILProcessor();
++                hudIl.InsertBefore(storeY, hudIl.Create(OpCodes.Ldloc, hintBody.Variables[0]));
++                hudIl.InsertBefore(storeY, hudIl.Create(OpCodes.Ldloc, hintBody.Variables[1]));
++                hudIl.InsertBefore(storeY, hudIl.Create(OpCodes.Call,
++                    original.MainModule.ImportReference(GetHook(mod, "TutorialHintY", 3))));
++                hintBody.OptimizeMacros();
+                 var hint = GetMethod(original, "Magicka.Graphics.TutorialManager", "SetHint", 4);
+                 EnsureUnmodified(hint);
+                 if (hint.Parameters[1].ParameterType.FullName != "System.String" ||

@@ -1,0 +1,238 @@
+diff --git a/FirstPersonMod/src/CastleDungeon.cs b/FirstPersonMod/src/CastleDungeon.cs
+--- a/FirstPersonMod/src/CastleDungeon.cs
++++ b/FirstPersonMod/src/CastleDungeon.cs
+@@ -1656,6 +1656,88 @@
+             }
+         }
+ 
++        // The script walks the party through the rear wall for one second
++        // during the transition to mi_s2. Keep the entrance untouched and
++        // continue its own three strips to the end of the collision tunnel.
++        private TunnelPart[] tunnel;
++        private bool tunnelVisible;
++        private sealed class TunnelPart
++        {
++            private static readonly Vector3 Door = new Vector3(51.5095f,0,-275.1161f);
++            private static readonly Matrix Axis = Matrix.CreateRotationY(MathHelper.ToRadians(8.36f));
++            internal readonly AlcoveDraw[] Draws = new AlcoveDraw[3];
++            internal BiTreeRootNode Root;
++            internal Surface Lining;
++            internal IndexBuffer Mask;
++            private VertexBuffer vertices;
++
++            internal static bool Inside(Vector3 eye)
++            {
++                Vector3 p = Vector3.Transform(eye-Door,Axis);
++                return p.Z < -.55f && p.Z > -9 && Math.Abs(p.X)<4.5f && p.Y>-.4f && p.Y<10;
++            }
++
++            internal bool Prepare(CastleDungeon owner, GameScene scene, int tree,
++                int vertexCount, int faceCount, int[] spans)
++            {
++                Root = (BiTreeRootNode)scene.Model.Trees[tree];
++                VertexBuffer source = Root.VertexBuffer;
++                int stride = Root.VertexStride;
++                if (stride != (tree==89 ? 60 : 80) || source.BufferUsage != BufferUsage.None ||
++                    source.SizeInBytes != vertexCount*stride) return false;
++                Mask = AlcoveDraw.Open(Root.IndexBuffer,faceCount,spans);
++                if (Mask == null) return false;
++                float[] data = new float[source.SizeInBytes/4];
++                source.GetData<float>(data);
++                Matrix back = Matrix.Transpose(Axis);
++                for (int i=0; i<data.Length; i+=stride/4)
++                {
++                    Vector3 p = Vector3.Transform(new Vector3(data[i],data[i+1],data[i+2])-Door,Axis);
++                    if (p.Z >= -.48f || p.Z <= -6 || Math.Abs(p.X)>4.5f || p.Y>=10) continue;
++                    // Stretch only the last bay. Move the rail joints and the
++                    // sleeper as units. The front seam, UVs and tint stay put.
++                    float f = p.Z < -3 ? 1 : p.Z < -1.5f ? .51f : .175f;
++                    Vector3 d = Vector3.TransformNormal(new Vector3(tree==89 ? -.08f : .19f*p.X-.14f,-.215f,-4.14f)*f,back);
++                    data[i] += d.X; data[i+1] += d.Y; data[i+2] += d.Z;
++                }
++                vertices = new VertexBuffer(source.GraphicsDevice,source.SizeInBytes,BufferUsage.None);
++                vertices.SetData<float>(data);
++                // A separate draw has the extended frustum bounds. The native
++                // tree would cull this bay once the camera passes the old wall.
++                Lining = new Surface(Root,spans,Matrix.Identity,
++                    new BoundingBox(new Vector3(47,-1,-284),new Vector3(57.2f,10,-273)),true);
++                Lining.TunnelBuffer(vertices,owner);
++                return true;
++            }
++
++            internal void Release()
++            {
++                if (vertices != null) { vertices.Dispose(); vertices = null; }
++                if (Mask != null) { Mask.Dispose(); Mask = null; }
++            }
++        }
++
++        private void PrepareTunnel(GameScene scene)
++        {
++            TunnelPart[] parts = { new TunnelPart(),new TunnelPart(),new TunnelPart() };
++            try
++            {
++                if (parts[0].Prepare(this,scene,8,3145,3929,
++                        new int[]{3180,2,3190,2,3200,2,3204,1,3213,2,3227,2,3245,31}) &&
++                    parts[1].Prepare(this,scene,12,1752,2106,
++                        new int[]{129,11,141,2,146,3,675,4}) &&
++                    parts[2].Prepare(this,scene,89,1938,850,
++                        new int[]{0,26,32,2,46,4,56,2,70,2,220,62,778,8}))
++                    tunnel = parts;
++            }
++            catch (InvalidOperationException) { }
++            catch (NotSupportedException) { }
++            finally
++            {
++                if (tunnel == null) foreach (TunnelPart part in parts) part.Release();
++            }
++        }
++
+         private sealed class AlcoveDraw : IRenderableObject
+         {
+             private static readonly FieldInfo QueueField = typeof(Scene).GetField(
+@@ -1665,29 +1747,35 @@
+             private readonly CastleDungeon room;
+             private readonly DataChannel channel;
+             private readonly IRenderableObject native;
+-
+-            private AlcoveDraw(CastleDungeon owner, DataChannel selected, IRenderableObject original)
++            private readonly TunnelPart part;
++
++            private AlcoveDraw(CastleDungeon owner, DataChannel selected, IRenderableObject original, TunnelPart bay)
+             {
+                 room = owner;
+                 channel = selected;
+                 native = original;
++                part = bay;
+             }
+ 
+             internal static IndexBuffer Open(IndexBuffer source)
++            {
++                return Open(source,1179,new int[]{890,6,909,1});
++            }
++
++            internal static IndexBuffer Open(IndexBuffer source, int triangles, int[] spans)
+             {
+                 if (QueueField == null || NativeDraw == null ||
+                     source.IndexElementSize != IndexElementSize.SixteenBits ||
+-                    source.BufferUsage != BufferUsage.None || source.SizeInBytes != 1179 * 6)
++                    source.BufferUsage != BufferUsage.None || source.SizeInBytes != triangles * 6)
+                     return null;
+                 IndexBuffer copy = null;
+                 try
+                 {
+-                    short[] data = new short[1179 * 3];
++                    short[] data = new short[triangles * 3];
+                     source.GetData<short>(data);
+-                    // Collapse only 890..895 and 909, preserving every draw
+-                    // range and start index in the renderer's spatial tree.
+-                    for (int i=890; i<=909; ++i)
+-                        if (i<=895 || i==909)
++                    // Preserve all offsets in the original spatial tree.
++                    for (int k=0; k<spans.Length; k+=2)
++                        for (int i=spans[k]; i<spans[k]+spans[k+1]; ++i)
+                             data[3*i+1] = data[3*i+2] = data[3*i];
+                     copy = new IndexBuffer(source.GraphicsDevice,source.SizeInBytes,
+                         BufferUsage.None,source.IndexElementSize);
+@@ -1701,14 +1789,15 @@
+                 finally { if (copy != null) copy.Dispose(); }
+             }
+ 
+-            internal static bool Attach(CastleDungeon room, Scene scene, DataChannel channel)
++            internal static bool Attach(CastleDungeon room, Scene scene, DataChannel channel, TunnelPart bay)
+             {
+                 int n = (int)channel;
+-                if (n < 0 || n >= room.alcoveDraws.Length) return false;
++                AlcoveDraw[] draws = bay == null ? room.alcoveDraws : bay.Draws;
++                if (n < 0 || n >= draws.Length) return false;
+                 System.Collections.Generic.List<IRenderableObject>[] slots =
+                     QueueField.GetValue(scene) as System.Collections.Generic.List<IRenderableObject>[];
+                 if (slots == null || n >= slots.Length || slots[n] == null) return false;
+-                BiTreeRootNode cliff = (BiTreeRootNode)room.alcoveOwner.Model.Trees[5];
++                BiTreeRootNode cliff = bay == null ? (BiTreeRootNode)room.alcoveOwner.Model.Trees[5] : bay.Root;
+                 // Before RenderScene, under the same channel lock used by
+                 // AddRenderableObject. ClearObjects discards the frame entry.
+                 lock (slots[n])
+@@ -1721,9 +1810,9 @@
+                         if (item == null || item.GetType() != NativeDraw ||
+                             !Object.ReferenceEquals(item.Vertices,cliff.VertexBuffer) ||
+                             !Object.ReferenceEquals(item.Indices,cliff.IndexBuffer)) continue;
+-                        AlcoveDraw draw = room.alcoveDraws[n];
++                        AlcoveDraw draw = draws[n];
+                         if (draw == null || !Object.ReferenceEquals(draw.native,item))
+-                            room.alcoveDraws[n] = draw = new AlcoveDraw(room,channel,item);
++                            draws[n] = draw = new AlcoveDraw(room,channel,item,bay);
+                         slots[n][i] = draw;
+                         return true;
+                     }
+@@ -1733,8 +1822,12 @@
+ 
+             public IndexBuffer Indices
+             {
+-                get { return room.alcoveOpening != null && RuntimeHooks.RenderActive &&
+-                    LevelGeometryOverlay.HasRoom(room.alcoveOwner,channel) ? room.alcoveOpening : native.Indices; }
++                get
++                {
++                    IndexBuffer copy = part == null ? room.alcoveOpening : room.tunnelVisible ? part.Mask : null;
++                    return copy != null && RuntimeHooks.RenderActive &&
++                        LevelGeometryOverlay.HasRoom(room.alcoveOwner,channel) ? copy : native.Indices;
++                }
+             }
+             public int Effect { get { return native.Effect; } }
+             public int Technique { get { return native.Technique; } }
+@@ -1809,7 +1902,9 @@
+             if (model == MineAlcove)
+             {
+                 surfaces = AmbushAlcove(scene);
++                alcoveOwner = scene;
+                 PrepareAlcove(scene);
++                PrepareTunnel(scene);
+                 return;
+             }
+             if (model == MineDrift)
+@@ -2116,12 +2211,20 @@
+         internal void Queue(Scene scene, DataChannel channel)
+         {
+             foreach (Surface surface in surfaces) scene.AddRenderableObject(channel, surface);
+-            if (alcoveOpening != null && AlcoveDraw.Attach(this,scene,channel))
++            if (alcoveOpening != null && AlcoveDraw.Attach(this,scene,channel,null))
+                 scene.AddRenderableObject(channel,alcoveCollar);
++            tunnelVisible = false;
++            if (tunnel == null || scene.Camera == null || !TunnelPart.Inside(scene.Camera.Position)) return;
++            foreach (TunnelPart part in tunnel)
++                if (!AlcoveDraw.Attach(this,scene,channel,part)) return;
++            foreach (TunnelPart part in tunnel) scene.AddRenderableObject(channel,part.Lining);
++            tunnelVisible = true;
+         }
+ 
+         public void Dispose()
+         {
++            tunnelVisible = false;
++            if (tunnel != null) { foreach (TunnelPart part in tunnel) part.Release(); tunnel = null; }
+             if (alcoveRim != null) { alcoveRim.Dispose(); alcoveRim = null; }
+             if (alcoveOpening != null) { alcoveOpening.Dispose(); alcoveOpening = null; }
+             if (alcoveVertices != null) { alcoveVertices.Dispose(); alcoveVertices = null; }
+@@ -2179,8 +2282,14 @@
+             public int Effect { get { return typeof(RenderDeferredEffect).GetHashCode(); } }
+             public int Technique { get { return material.DiffuseTexture1 == null ? 0 : 1; } }
+             public int DepthTechnique { get { return 4; } }
+-            public int ShadowTechnique { get { return -1; } }
++            public int ShadowTechnique { get { return tunnelOwner != null && root.CastShadows ? 5 : -1; } }
+             private VertexBuffer tiled;
++            private CastleDungeon tunnelOwner;
++            internal void TunnelBuffer(VertexBuffer buffer, CastleDungeon owner)
++            {
++                tiled = buffer;
++                tunnelOwner = owner;
++            }
+             internal void AlcoveMaterial(VertexBuffer copy, RenderDeferredEffect path)
+             {
+                 if (path != null && path.DiffuseTexture0 != null)
+@@ -2206,6 +2315,7 @@
+                 new Vector3(-22f,-4.5f,-28f), new Vector3(35f,5.1f,51f));
+             public bool Cull(BoundingFrustum frustum)
+             {
++                if (tunnelOwner != null && !tunnelOwner.tunnelVisible) return true;
+                 if (tiled != null && (tiled.IsDisposed || !RuntimeHooks.RenderActive)) return true;
+                 return frustum.Contains(bounds) == ContainmentType.Disjoint;
+             }

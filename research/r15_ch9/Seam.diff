@@ -1,0 +1,14 @@
+diff --git a/FirstPersonMod/src/CastleMarsh.cs b/FirstPersonMod/src/CastleMarsh.cs
+--- a/FirstPersonMod/src/CastleMarsh.cs
++++ b/FirstPersonMod/src/CastleMarsh.cs
+@@ -160,8 +160,8 @@
+             MarshBand band = new MarshBand(scene,20,
+                 new BoundingBox(new Vector3(-12,0,-46),new Vector3(45,14,15)));
+             // Leave the two breakable windows, their ghoul spawns and the damaged west parapet open.
+-            band.Source(3,91,MarshPaint.First,new Vector3(-12.1127f,9.7786f,-43.8121f),
+-                new Vector3(7.8961f,0,0),new Vector3(0,3.5853f,0));
++            band.Source(3,91,MarshPaint.First,new Vector3(-12.1125f,9.7787f,-43.812146f),
++                new Vector3(7.8957f,0,0),new Vector3(0,3.58503f,.000256f));
+             band.Wall(11.62f,-15.86f,11.62f,-1.7f,0.16f,13.4f,2,3);
+             band.Wall(11.57f,-15.78f,17.35f,-19.85f,0.16f,13.4f,1,3);
+             band.Wall(17.32f,-19.81f,17.32f,-20.72f,0.16f,13.4f,1,3);

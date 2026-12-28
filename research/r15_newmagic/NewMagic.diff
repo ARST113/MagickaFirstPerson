@@ -1,0 +1,31 @@
+--- a/src/RuntimeHooks.cs
++++ b/src/RuntimeHooks.cs
+@@ -415,6 +415,28 @@
+             {
+                 x = view.X * .5f;
+                 bottom = view.Y - 164f;
++            }
++            // The pickup label (book or item) is another self-owned TextBox.
++            // Keep it in its existing slot and lift only the overlapping line.
++            Magicka.Graphics.TextBox pickup = sAvatar.Player == null ? null :
++                sAvatar.Player.ObtainedTextBox;
++            if (pickup != null && !Object.ReferenceEquals(box, pickup) &&
++                Object.ReferenceEquals(pickup.Owner, sAvatar) && pickup.Visible)
++            {
++                // Both boxes use the same keyboard clearance. The native
++                // five-percent inset is the lowest safe bound on its bottom.
++                float pickupBottom = 278f + pickup.Width + 32f > view.X - 6f
++                    ? view.Y - 164f : view.Y - (float)Math.Floor(view.Y * .05f);
++                float limit = pickupBottom - pickup.Height - 32f - 12f;
++                if (bottom > limit)
++                {
++                    bottom = limit;
++                    if (sCombatHud && sAvatar.SpellQueue != null && sAvatar.SpellQueue.Count > 0 &&
++                        bottom - 2f * halfH < view.Y * .82f)
++                        bottom = Math.Min(bottom, view.Y * .75f - 8f);
++                    if (bottom - 2f * halfH < view.Y * .5f + 12f)
++                        bottom = Math.Min(bottom, view.Y * .5f - 12f);
++                }
+             }
+             float y = Math.Max(halfH, bottom - halfH);
+             // PreRenderUpdate floors normalized screen coordinates. Avoid

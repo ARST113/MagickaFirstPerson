@@ -1,0 +1,76 @@
+--- a/src/CastleDungeon.cs
++++ b/src/CastleDungeon.cs
+@@ -24,6 +24,8 @@
+         private const string HallDigest = "729FC76991481D14234DBFED4984E39C4FB85C35380BB741EF443233BDE41CC8";
+         private const string Hideout = "Content/Levels/MountainDale/md_s5S.xnb";
+         private const string HideoutDigest = "2B8877C3AEA0A2C1D1583D455F66B28698FE016E3F868C5DDFCCC4F4F2F190CD";
++        private const string Gate = "Content/Levels/Havindr/havindr_s1.xnb";
++        private const string GateDigest = "0CC1FE202B7CBB954F09DEEC0F92939C7AA9C1563B834BEBC40600430489C207";
+         private const string Inn = "Content/Levels/Havindr/havindr_s2.xnb";
+         private const string InnDigest = "F3405642FE6F9A0AC9CAFBA3F79750BC164D3C88D7E2C3FF27A68B79FB9F83FB";
+         private static readonly int[] Wall = {14,2, 28,2, 98,4, 407,4, 623,6};
+@@ -95,6 +97,8 @@
+ 
+         internal static bool Matches(GameScene scene)
+         {
++            if (scene != null && !scene.Indoors &&
++                String.Equals(scene.Name, "havindr_s1", StringComparison.OrdinalIgnoreCase)) return true;
+             return scene != null && scene.Indoors &&
+                 (String.Equals(scene.Name, "wc_s3", StringComparison.OrdinalIgnoreCase) ||
+                  String.Equals(scene.Name, "wc_s2", StringComparison.OrdinalIgnoreCase) ||
+@@ -110,7 +114,8 @@
+             bool hall = String.Equals(scene.Name, "wc_s2", StringComparison.OrdinalIgnoreCase);
+             bool cave = String.Equals(scene.Name, "md_s5s", StringComparison.OrdinalIgnoreCase);
+             bool inn = String.Equals(scene.Name, "havindr_s2", StringComparison.OrdinalIgnoreCase);
+-            string source = inn ? Inn : cave ? Hideout : classroom ? Classroom : hall ? Hall : Source;
++            bool gate = String.Equals(scene.Name, "havindr_s1", StringComparison.OrdinalIgnoreCase);
++            string source = gate ? Gate : inn ? Inn : cave ? Hideout : classroom ? Classroom : hall ? Hall : Source;
+             FieldInfo field = typeof(GameScene).GetField("mModelName", BindingFlags.Instance | BindingFlags.NonPublic);
+             if (!Matches(scene) || field == null || !SceneEnclosureSource.Matches(root,
+                 scene.Content.RootDirectory, field.GetValue(scene) as string, source))
+@@ -118,9 +123,26 @@
+             using (SHA256 hash = SHA256.Create())
+             using (Stream stream = File.OpenRead(Path.Combine(root, source)))
+                 if (BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "") !=
+-                    (inn ? InnDigest : cave ? HideoutDigest : classroom ? ClassroomDigest : hall ? HallDigest : Digest))
++                    (gate ? GateDigest : inn ? InnDigest : cave ? HideoutDigest : classroom ? ClassroomDigest : hall ? HallDigest : Digest))
+                     throw new InvalidDataException("Unexpected scene model version");
++            if (gate) return new CastleDungeon(scene);
+             return new CastleDungeon(scene, classroom, hall, cave, inn);
++        }
++
++        // Only the hash-checked havindr_s1 model reaches this constructor. Node 35
++        // extends 14.44 m past the palisade. Repeat the last 15 m bay of 71,
++        // then turn the same two-sided section across the far end of the lane.
++        private CastleDungeon(GameScene scene)
++        {
++            BiTreeRootNode timber = (BiTreeRootNode)scene.Model.Trees[71];
++            int[] bay = {2331,519};
++            surfaces = new Surface[] {
++                new Surface(timber,bay,Matrix.CreateTranslation(14.772116f,0,2.604723f),
++                    new BoundingBox(new Vector3(44,-2,-42),new Vector3(61,14,-35)),true),
++                new Surface(timber,bay,Matrix.CreateRotationY(MathHelper.PiOver2) *
++                    Matrix.CreateTranslation(85.73842f,0,-10.57230f),
++                    new BoundingBox(new Vector3(41,-2,-57),new Vector3(48,14,-40)),true)
++            };
+         }
+ 
+         // The classroom has stepped seating. Follow the height of the
+@@ -641,6 +663,9 @@
+                 return new BoundingBox(Vector3.Min(a,b)-pad,Vector3.Max(a,b)+pad);
+             }
+             internal Surface(BiTreeRootNode source, int[] spans, Matrix transform, BoundingBox box)
++                : this(source,spans,transform,box,false) { }
++
++            internal Surface(BiTreeRootNode source, int[] spans, Matrix transform, BoundingBox box, bool nativeLight)
+             {
+                 bounds = box;
+                 root = source;
+@@ -650,6 +675,7 @@
+                     throw new InvalidDataException("Missing native surface material");
+                 material.FetchFromEffect(effect);
+                 material.WorldTransform = transform;
++                if (nativeLight) return;
+                 material.EmissiveAmount0 = Math.Max(material.EmissiveAmount0,
+                     Math.Min(RuntimeHooks.EnclosureEmissive, .075f));
+             }

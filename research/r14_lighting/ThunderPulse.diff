@@ -1,0 +1,98 @@
+--- a/FirstPersonMod/src/RuntimeHooks.cs
++++ b/FirstPersonMod/src/RuntimeHooks.cs
+@@ -1471,6 +1471,38 @@
+             return target.ArcIntersect(out hit,origin,direction,range,angle,height);
+         }
+ 
++        // Only Thunderbolt.Execute reaches here, immediately after its own
++        // full-screen Flash.Execute and before target selection or damage.
++        // On 1.10.4.2 mIntensity is the actual timer. mTTL only normalizes
++        // the additive pass and is overwritten by every new Flash.Execute.
++        public static void ThunderPulse(Magicka.Graphics.Flash flash, bool idle,
++            ISpellCaster caster, Magicka.Network.NetworkState mode)
++        {
++            if (!idle || flash == null || mode != Magicka.Network.NetworkState.Offline ||
++                !RenderActive || !sDrawActive || !sRemapped || sSavedCamera == null ||
++                sAvatar == null || !Object.ReferenceEquals(caster, sAvatar) || sAvatar.Dead) return;
++            try
++            {
++                PlayState state = GameStateManager.Instance.CurrentState as PlayState;
++                if (state == null || !state.Initialized || state.IsPaused || state.IsInCutscene ||
++                    !Object.ReferenceEquals(state, sAvatar.PlayState)) return;
++                int local = 0;
++                foreach (Player player in Game.Instance.Players)
++                {
++                    if (player == null || !player.Playing) continue;
++                    if (!Object.ReferenceEquals(player.Avatar, sAvatar)) return;
++                    ++local;
++                }
++                if (local != 1) return;
++                FieldInfo divisor = typeof(Magicka.Graphics.Flash).GetField("mTTL",
++                    BindingFlags.Instance | BindingFlags.NonPublic);
++                if (divisor != null && divisor.FieldType == typeof(float) &&
++                    (float)divisor.GetValue(flash) == .125f)
++                    divisor.SetValue(flash, .375f); // 0.75 -> 0.25 peak, same 125 ms envelope
++            }
++            catch (Exception error) { LogError(error); }
++        }
++
+         // A fully charged five-ice volley starts 15 identical additive trails
+         // in 0.35 s. Limit their overlap, not the room lighting or bloom.
+         public static void IceVolleyVisual(MissileEntity missile, int count,
+--- a/FirstPersonMod/tools/PatchMagicka.cs
++++ b/FirstPersonMod/tools/PatchMagicka.cs
+@@ -772,6 +772,38 @@
+         Console.WriteLine("SpraySpell." + m.Name + " particle anchor=1");
+     }
+ 
++    private const string ThunderType = "Magicka.GameLogic.Entities.Abilities.SpecialAbilities.Thunderbolt";
++    private static void InstallThunderPulse(AssemblyDefinition game, AssemblyDefinition mod)
++    {
++        const string flash = "Magicka.Graphics.Flash";
++        var m = GetMethod(game,ThunderType,"Execute",3);
++        EnsureUnmodified(m);
++        m.Body.SimplifyMacros();
++        var get = m.Body.Instructions.Single(i => AimCall(i,flash,"get_Instance"));
++        var start = m.Body.Instructions.Single(i => AimCall(i,flash,"Execute"));
++        var at = get.Next;
++        if (m.Parameters[2].ParameterType.FullName != "Magicka.GameLogic.Entities.ISpellCaster" ||
++            at.Next.Next.Next != start || start.Previous.OpCode != OpCodes.Ldc_R4 ||
++            (float)start.Previous.Operand != .125f || start.OpCode != OpCodes.Callvirt)
++            throw new InvalidOperationException("Unexpected Thunderbolt flash site");
++
++        // Keep the receiver through the original call. A pre-existing
++        // scripted flash on the shared singleton must retain stock behavior.
++        var il = m.Body.GetILProcessor();
++        var idle = new VariableDefinition(m.Module.TypeSystem.Boolean);
++        m.Body.Variables.Add(idle);
++        il.InsertBefore(at,il.Create(OpCodes.Dup));
++        il.InsertBefore(at,il.Create(OpCodes.Dup));
++        il.InsertBefore(at,il.Create(OpCodes.Callvirt,GetMethod(game,flash,"get_IsDead",0)));
++        il.InsertBefore(at,il.Create(OpCodes.Stloc,idle));
++        at = start.Next;
++        il.InsertBefore(at,il.Create(OpCodes.Ldloc,idle));
++        il.InsertBefore(at,il.Create(OpCodes.Ldarg,m.Parameters[2]));
++        AimMode(game,il,at);
++        il.InsertBefore(at,il.Create(OpCodes.Call,m.Module.ImportReference(GetHook(mod,"ThunderPulse",4))));
++        m.Body.OptimizeMacros();
++    }
++
+     private static void InstallNearArcane(AssemblyDefinition game, AssemblyDefinition mod)
+     {
+         var type = game.MainModule.GetType("Magicka.GameLogic.Spells.Railgun");
+@@ -1279,6 +1311,7 @@
+                 InstallBoltVisual(original,mod);
+         InstallBeamVisual(original,mod);
+                 InstallNearArcane(original,mod);
++                InstallThunderPulse(original,mod);
+                 InstallBeamAim(original,mod);
+                 InstallSprayAim(original,mod);
+                 InstallMissileAim(original,mod);
+@@ -1326,6 +1359,7 @@
+                     .Count(i => AimCall(i,"MagickaFirstPerson.RuntimeHooks","NearArcaneVisual")) != 1)
+                     throw new InvalidOperationException("Missing primary arcane impact guard");
+                 VerifyAim(verified,AimRailType,"CastUpdate",3,"AimBeam",1);
++                VerifyAim(verified,ThunderType,"Execute",3,"ThunderPulse",1);
+                 VerifyAim(verified,SprayType,"Execute",2,"AimSpray",1);
+                 VerifyAim(verified,SprayType,"Execute",2,"AimSprayArc",2);
+                 VerifyAim(verified,SprayType,"CastUpdate",3,"AimSpray",1);

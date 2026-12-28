@@ -1,0 +1,116 @@
+--- a/FirstPersonMod/src/FpsButtons.cs
++++ b/FirstPersonMod/src/FpsButtons.cs
+@@ -14,14 +14,26 @@
+         internal bool Casting { get { return (current & (Secondary | Special)) != 0; } }
+         internal bool UsePressed { get { return (current & ~previous & Use) != 0; } }
+ 
++        // A V press reaches this branch only after the native picker has
++        // evaluated proximity for this exact tick. Never latch native Move.
++        internal bool UseFallback;
++        internal bool RouteUse(bool movePressed, bool canUse)
++        {
++            if (!UsePressed) return movePressed;
++            UseFallback = !canUse;
++            return canUse;
++        }
++
+         internal void Reset()
+         {
++            UseFallback = false;
+             previous = current = 0;
+             armed = melee = area = false;
+         }
+ 
+         internal void Update(bool left, bool right, bool self, bool use, bool shift, bool canInteract)
+         {
++            UseFallback = false;
+             previous = current;
+             current = 0;
+             int raw = (left ? Primary : 0) | (right ? Secondary : 0) |
+@@ -49,6 +61,7 @@
+         {
+             if (action == Shift)
+             {
++                if ((current & Use) != 0) return false;
+                 if (((current | previous) & Primary) != 0) return melee;
+                 if (((current | previous) & Secondary) != 0) return area;
+                 return native;
+--- a/FirstPersonMod/src/RuntimeHooks.cs
++++ b/FirstPersonMod/src/RuntimeHooks.cs
+@@ -258,6 +258,12 @@
+         {
+             if (!sRemapped || !FpsLayout) return native;
+             return sButtonRoute && sButtons.Query(native, action, edge);
++        }
++
++        public static bool RouteUse(bool movePressed, bool canUse)
++        {
++            if (!sButtonRoute || !sRemapped || !FpsLayout) return movePressed;
++            return sButtons.RouteUse(movePressed, canUse);
+         }
+ 
+         public static string TutorialText(string text, int animation)
+@@ -2137,8 +2143,9 @@
+                 KeyboardState keys = Game.Instance.KeyboardState;
+                 if (sButtonRoute)
+                 {
+-                    // Action checks polymorph, dialogue and proximity itself.
+-                    if (sButtons.UsePressed && !avatar.Chanting && !avatar.IsFocused)
++                    // Native Move consumed V when the reticle was on an active
++                    // target. A miss can still use the nearby rack or lever.
++                    if (sButtons.UseFallback && !avatar.Chanting && !avatar.IsFocused)
+                         avatar.Action();
+                     int cursor = sCursor == null ? 0 : Convert.ToInt32(sCursor.GetValue(Game.Instance));
+                     bool usable = sCursorActive != null && (bool)sCursorActive.GetValue(Game.Instance);
+--- a/FirstPersonMod/tools/PatchMagicka.cs
++++ b/FirstPersonMod/tools/PatchMagicka.cs
+@@ -118,7 +118,7 @@
+         input.Body.SimplifyMacros();
+         var il = input.Body.GetILProcessor();
+         int directions = 0, moves = 0, warps = 0, visibility = 0;
+-        int buttons = 0;
++        int buttons = 0, targetQueries = 0;
+         var routeButton = input.Module.ImportReference(GetHook(mod, "RouteButton", 3));
+         foreach (var instruction in input.Body.Instructions.ToList())
+         {
+@@ -139,7 +139,31 @@
+                         call.Name == "IsReleased" ? 2 : 0);
+                     il.InsertAfter(instruction, binding);
+                     il.InsertAfter(binding, edge);
+-                    il.InsertAfter(edge, il.Create(OpCodes.Call, routeButton));
++                    var routed = il.Create(OpCodes.Call, routeButton);
++                    il.InsertAfter(edge, routed);
++                    // The non-weapon Move press guards !avatar.Chanting, then
++                    // reads the exact bool that selects the native usable target.
++                    // Locate the local by its use, not by an assumed slot number.
++                    if (action == 11 && call.Name == "IsPressed")
++                    {
++                        var guard = routed.Next.Next.Next.Next;
++                        var getter = guard.Operand as MethodReference;
++                        if (getter != null && getter.Name == "get_Chanting")
++                        {
++                            var flag = guard.Next.Next;
++                            var local = flag.Operand as VariableDefinition;
++                            if (routed.Next.OpCode != OpCodes.Brfalse || guard.Next.OpCode != OpCodes.Brtrue ||
++                                flag.OpCode != OpCodes.Ldloc || local == null ||
++                                local.VariableType.MetadataType != MetadataType.Boolean ||
++                                flag.Next.OpCode != OpCodes.Brfalse)
++                                throw new InvalidOperationException("Unexpected interaction guard");
++                            var target = il.Create(OpCodes.Ldloc, local);
++                            il.InsertAfter(routed, target);
++                            il.InsertAfter(target, il.Create(OpCodes.Call,
++                                input.Module.ImportReference(GetHook(mod, "RouteUse", 2))));
++                            targetQueries++;
++                        }
++                    }
+                     buttons++;
+                 }
+             }
+@@ -169,6 +193,7 @@
+             instruction.OpCode = OpCodes.Call;
+             instruction.Operand = input.Module.ImportReference(GetHook(mod, hook, count));
+         }
++        if (targetQueries != 1) throw new InvalidOperationException("Unexpected interaction branch count: " + targetQueries);
+         if (buttons != 12) throw new InvalidOperationException("Unexpected FPS action routes: " + buttons);
+         Console.WriteLine("FPS button queries routed: " + buttons);
+         if (directions != 2 || moves != 1 || warps != 1 || visibility < 1)

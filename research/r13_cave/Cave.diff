@@ -1,0 +1,109 @@
+--- a/FirstPersonMod/src/CastleDungeon.cs
++++ b/FirstPersonMod/src/CastleDungeon.cs
+@@ -11,9 +11,9 @@
+ 
+ namespace MagickaFirstPerson
+ {
+-    // Reuse the level's own buffers. Draw only the masonry and tile ranges, never
++    // Reuse the level's own buffers. Draw only selected environment ranges, never
+     // shelves, props, triggers or collision. Ranges are relative to startIndex=0
+-    // and only valid for the three original castle models identified below.
++    // and only valid for the original models identified below.
+     internal sealed partial class CastleDungeon : IDisposable
+     {
+         private const string Source = "Content/Levels/WizardCastle/wc_s3.xnb";
+@@ -22,6 +22,8 @@
+         private const string ClassroomDigest = "68E8024872ECEC93353E63788BA239CD3F54E565DE5A3151EC34F0EDE76E3D50";
+         private const string Hall = "Content/Levels/WizardCastle/wc_s2.xnb";
+         private const string HallDigest = "729FC76991481D14234DBFED4984E39C4FB85C35380BB741EF443233BDE41CC8";
++        private const string Hideout = "Content/Levels/MountainDale/md_s5S.xnb";
++        private const string HideoutDigest = "2B8877C3AEA0A2C1D1583D455F66B28698FE016E3F868C5DDFCCC4F4F2F190CD";
+         private static readonly int[] Wall = {14,2, 28,2, 98,4, 407,4, 623,6};
+         private static readonly int[] EntryWall = {14,2, 98,2, 407,2, 623,6};
+         private static readonly int[] EndBay = {28,2, 100,2, 409,2};
+@@ -94,7 +96,8 @@
+             return scene != null && scene.Indoors &&
+                 (String.Equals(scene.Name, "wc_s3", StringComparison.OrdinalIgnoreCase) ||
+                  String.Equals(scene.Name, "wc_s2", StringComparison.OrdinalIgnoreCase) ||
+-                 String.Equals(scene.Name, "wc_s1", StringComparison.OrdinalIgnoreCase));
++                 String.Equals(scene.Name, "wc_s1", StringComparison.OrdinalIgnoreCase) ||
++                 String.Equals(scene.Name, "md_s5s", StringComparison.OrdinalIgnoreCase));
+         }
+ 
+         internal static CastleDungeon Create(GameScene scene)
+@@ -102,17 +105,18 @@
+             string root = AppDomain.CurrentDomain.BaseDirectory;
+             bool classroom = String.Equals(scene.Name, "wc_s1", StringComparison.OrdinalIgnoreCase);
+             bool hall = String.Equals(scene.Name, "wc_s2", StringComparison.OrdinalIgnoreCase);
+-            string source = classroom ? Classroom : hall ? Hall : Source;
++            bool cave = String.Equals(scene.Name, "md_s5s", StringComparison.OrdinalIgnoreCase);
++            string source = cave ? Hideout : classroom ? Classroom : hall ? Hall : Source;
+             FieldInfo field = typeof(GameScene).GetField("mModelName", BindingFlags.Instance | BindingFlags.NonPublic);
+             if (!Matches(scene) || field == null || !SceneEnclosureSource.Matches(root,
+                 scene.Content.RootDirectory, field.GetValue(scene) as string, source))
+-                throw new InvalidDataException("Unexpected tutorial model path");
++                throw new InvalidDataException("Unexpected scene model path");
+             using (SHA256 hash = SHA256.Create())
+             using (Stream stream = File.OpenRead(Path.Combine(root, source)))
+                 if (BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "") !=
+-                    (classroom ? ClassroomDigest : hall ? HallDigest : Digest))
+-                    throw new InvalidDataException("Unexpected tutorial model version");
+-            return new CastleDungeon(scene, classroom, hall);
++                    (cave ? HideoutDigest : classroom ? ClassroomDigest : hall ? HallDigest : Digest))
++                    throw new InvalidDataException("Unexpected scene model version");
++            return new CastleDungeon(scene, classroom, hall, cave);
+         }
+ 
+         // The classroom has stepped seating. Follow the height of the
+@@ -267,8 +271,49 @@
+             }
+         }
+ 
+-        private CastleDungeon(GameScene scene, bool classroom, bool hall)
+-        {
++        // md_s5s. Follow the axis of trigger_goback from the fridge to
++        // the passage. The low bank of rock ends well below the high wall.
++        // Fold the high wall's cliff03 / stone01 strip over the two banks.
++        // Both wings extend through the ridge so their open edges stay buried.
++        private static Surface[] MountainVault(GameScene scene)
++        {
++            BiTreeRootNode cliff = (BiTreeRootNode)scene.Model.Trees[1];
++            int[] rock = {92,77,211,62};
++            Matrix axis = Matrix.CreateRotationY(.5378122f);
++            Matrix into = Matrix.CreateTranslation(-2.2545f,0,23.4698f) * axis;
++            Matrix back = Matrix.Transpose(axis) * Matrix.CreateTranslation(2.2545f,0,-23.4698f);
++            // Remove the long diagonal drift of the donor, keeping its relief.
++            Matrix align = Matrix.Identity;
++            align.M13 = -.145f;
++            align.M43 = 3.33f;
++            Matrix stone = into * align;
++            Matrix span = stone * Matrix.CreateScale(2.35f,1,1) * Matrix.CreateTranslation(33.5f,0,0);
++            return new Surface[]{
++                new Surface(cliff,rock,span * new Matrix(
++                    1,0,0,0, 0,.22f,1.56f,0, 0,-1.10f,0,0, 0,8.85f,-16.5f,1) * back,
++                    new BoundingBox(new Vector3(-48,7,-59),new Vector3(22,15,-6))).WithoutVertexTint(),
++                new Surface(cliff,rock,span * new Matrix(
++                    1,0,-.12f,0, 0,-.55f,1.29f,0, 0,-1.04f,-.32f,0, 0,16.95f,-4.1f,1) * back,
++                    new BoundingBox(new Vector3(-55,7,-44),new Vector3(17,17,-1))).WithoutVertexTint(),
++                // Follow the receding low ledge until it meets the vault.
++                new Surface(cliff,rock,span * new Matrix(
++                    1,0,-.323f,0, 0,.88f,-.227f,0, 0,0,-.78f,0, 0,1.7f,9.40f,1) * back,
++                    new BoundingBox(new Vector3(-56,2,-30),new Vector3(15,17,-12))).WithoutVertexTint(),
++                // The native tunnel stops just beyond the shafts of light.
++                // Turn the rock there, past both trigger_goback and exit.
++                new Surface(cliff,rock,stone * new Matrix(
++                    -.094f,0,1.17f,0, 0,1.15f,0,0, -.68f,0,0,0, 5.96f,-2.85f,24.57f,1) * back,
++                    new BoundingBox(new Vector3(-1,-2,-35),new Vector3(21,17,-5))).WithoutVertexTint()
++            };
++        }
++
++        private CastleDungeon(GameScene scene, bool classroom, bool hall, bool cave)
++        {
++            if (cave)
++            {
++                surfaces = MountainVault(scene);
++                return;
++            }
+             if (hall)
+             {
+                 BiTreeRootNode wood = (BiTreeRootNode)scene.Model.Trees[43];

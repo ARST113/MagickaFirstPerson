@@ -1,0 +1,114 @@
+--- a/FirstPersonMod/src/LevelGeometryOverlay.cs
++++ b/FirstPersonMod/src/LevelGeometryOverlay.cs
+@@ -14,6 +14,14 @@
+         private static readonly RenderResourceSlot<CastleDungeon> roomSlot =
+             new RenderResourceSlot<CastleDungeon>();
+ 
++        private static Magicka.Levels.GameScene queuedRoom;
++        private static DataChannel queuedChannel;
++
++        internal static bool HasRoom(Magicka.Levels.GameScene level, DataChannel channel)
++        {
++            return level != null && Object.ReferenceEquals(queuedRoom, level) && queuedChannel == channel;
++        }
++
+         private static void Trace(string message)
+         {
+             try
+@@ -28,6 +36,7 @@
+         internal static void BeforeRender(Scene renderedScene, DataChannel channel, bool enabled,
+             bool legacyEnabled, bool mirrorEnabled)
+         {
++            queuedRoom = null;
+             PlayState state = GameStateManager.Instance.CurrentState as PlayState;
+             // The game's current scene camera is updated in PlayState.UpdateMiscB
+             // even during a cutscene.  Keep enclosures eligible when that same
+@@ -47,7 +56,12 @@
+                         Trace(level.Name + " mirrored native wall and tiles ready");
+                         return result;
+                     });
+-                if (room != null) room.Queue(renderedScene, channel);
++                if (room != null)
++                {
++                    room.Queue(renderedScene, channel);
++                    queuedChannel = channel;
++                    queuedRoom = level;
++                }
+             }
+             else roomSlot.Clear();
+             if (!active || !legacyEnabled)
+--- a/FirstPersonMod/src/SkyBackground.cs
++++ b/FirstPersonMod/src/SkyBackground.cs
+@@ -151,18 +151,36 @@
+             catch (Microsoft.Xna.Framework.Content.ContentLoadException) { return null; }
+         }
+ 
++        // The inn shell checks its source model before entering the draw queue.
++        // Leave every other interior, including Havindr's hall, untouched.
++        private static bool IsInn(GameScene scene)
++        {
++            return scene.Indoors && String.Equals(scene.Name, "havindr_s2", StringComparison.OrdinalIgnoreCase) &&
++                scene.DirectionalLightSettings != null && scene.DirectionalLightSettings.Length == 0;
++        }
++
++        private static bool CanDrawScene(bool fps, GameScene scene, DataChannel channel)
++        {
++            bool enclosed = scene.Indoors && !(IsInn(scene) && LevelGeometryOverlay.HasRoom(scene, channel));
++            return ShouldDraw(fps, enclosed, scene.SkyMap != null);
++        }
++
+         // Only the outdoor streets after the inn use this light preset.
+         // Read the original colours, independent of temporary spell intensity.
+-        private static TextureCube NightSky(GameScene scene)
++        private static bool NightStreet(GameScene scene)
+         {
+             if (!String.Equals(scene.Name, "havindr_s3", StringComparison.OrdinalIgnoreCase) &&
+                 !String.Equals(scene.Name, "havindr_s4", StringComparison.OrdinalIgnoreCase) &&
+-                !String.Equals(scene.Name, "havindr_s6", StringComparison.OrdinalIgnoreCase)) return null;
++                !String.Equals(scene.Name, "havindr_s6", StringComparison.OrdinalIgnoreCase)) return false;
+             GameScene.LightSettings[] lights = scene.DirectionalLightSettings;
+-            if (lights == null || lights.Length != 1 ||
+-                Vector3.DistanceSquared(lights[0].AmbientColor, new Vector3(.135f,.135f,.315f)) > .00001f ||
+-                Vector3.DistanceSquared(lights[0].DiffuseColor, new Vector3(.14f,.14f,.20f)) > .00001f)
+-                return null;
++            return lights != null && lights.Length == 1 &&
++                Vector3.DistanceSquared(lights[0].AmbientColor, new Vector3(.135f,.135f,.315f)) <= .00001f &&
++                Vector3.DistanceSquared(lights[0].DiffuseColor, new Vector3(.14f,.14f,.20f)) <= .00001f;
++        }
++
++        private static TextureCube NightSky(GameScene scene)
++        {
++            if (!(scene.Indoors ? IsInn(scene) : NightStreet(scene))) return null;
+             try
+             {
+                 string root = AppDomain.CurrentDomain.BaseDirectory;
+@@ -340,9 +358,9 @@
+ } }
+ ";
+ 
+-        private SkyBackground(GameScene scene, GraphicsDevice graphics)
++        private SkyBackground(GameScene scene, GraphicsDevice graphics, TextureCube nightCube)
+         {
+-            cube = NightSky(scene);
++            cube = nightCube;
+             bool night = cube != null;
+             if (!night)
+             {
+@@ -398,11 +416,15 @@
+                 bool active = state != null && state.Initialized && !state.IsPaused &&
+                     Object.ReferenceEquals(state.Scene, renderedScene) && channel != DataChannel.None &&
+                     Object.ReferenceEquals(state.Camera, renderedScene.Camera) &&
+-                    scene != null && ShouldDraw(RuntimeHooks.RenderActive, scene.Indoors, scene.SkyMap != null);
++                    scene != null && CanDrawScene(RuntimeHooks.RenderActive, scene, channel);
+                 if (!active) { slot.Clear(); return; }
+                 GraphicsDevice graphics = Magicka.Game.Instance.GraphicsDevice;
+                 SkyBackground sky = slot.Get(scene, graphics, true,
+-                    delegate { return new SkyBackground(scene, graphics); });
++                    delegate {
++                        TextureCube nightCube = NightSky(scene);
++                        if (scene.Indoors && nightCube == null) return null;
++                        return new SkyBackground(scene, graphics, nightCube);
++                    });
+                 if (sky != null) sky.Render(graphics, renderedScene.Camera, channel, (float)state.PlayTime);
+             }
+             catch (Exception error)

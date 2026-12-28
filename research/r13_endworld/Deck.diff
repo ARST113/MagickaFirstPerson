@@ -1,0 +1,39 @@
+--- a/FirstPersonMod/src/CastleDungeon.cs
++++ b/FirstPersonMod/src/CastleDungeon.cs
+@@ -40,6 +40,8 @@
+         private const string WarlordDigest = "6AED9CBDC1CA542FF7E133F6B2611582897031FFBB55CF12C0371C4676188143";
+         private const string Siege = "Content/Levels/Havindr/havindr_s6.xnb";
+         private const string SiegeDigest = "4328FE4D86DB5D3A753C0C70EB0F934E5C9BDE68FB5F56B59F849828601B63DC";
++        private const string Scaffold = "Content/Levels/EndOfWorld/ew_s4.xnb";
++        private const string ScaffoldDigest = "3C9FB45883BEA313C930BC84098E444B02F721578D8FF8040EB8F1F080999174";
+         private static readonly int[] Wall = {14,2, 28,2, 98,4, 407,4, 623,6};
+         private static readonly int[] EntryWall = {14,2, 98,2, 407,2, 623,6};
+         private static readonly int[] EndBay = {28,2, 100,2, 409,2};
+@@ -135,7 +137,8 @@
+             new SceneLayout("havindr_s5",true,House,HouseDigest),
+             new SceneLayout("havindr_s6",false,Siege,SiegeDigest),
+             new SceneLayout("havindr_s7BF",true,Palace,PalaceDigest),
+-            new SceneLayout("bf_s4BF",true,Warlord,WarlordDigest)
++            new SceneLayout("bf_s4BF",true,Warlord,WarlordDigest),
++            new SceneLayout("ew_s4",false,Scaffold,ScaffoldDigest)
+         };
+ 
+         private static SceneLayout FindLayout(GameScene scene)
+@@ -1208,6 +1211,17 @@
+ 
+         private CastleDungeon(GameScene scene, string model)
+         {
++            if (model == Scaffold)
++            {
++                // startd3 is over the open slot between planks on arena D.
++                // Keep the existing collision deck and the gaps at its edges.
++                surfaces = new Surface[] {
++                    new Surface((BiTreeRootNode)scene.Model.Trees[55],new int[]{180,12},
++                        Matrix.CreateTranslation(0,0,-1.74f),new BoundingBox(
++                        new Vector3(19.95f,.24f,-13.84f),new Vector3(24.50f,.40f,-12.56f)),true)
++                };
++                return;
++            }
+             if (model == Block)
+             {
+                 surfaces = BlockShell(scene);

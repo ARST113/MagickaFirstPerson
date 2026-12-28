@@ -1,0 +1,74 @@
+--- a/FirstPersonMod/src/SwordStroke.cs
++++ b/FirstPersonMod/src/SwordStroke.cs
+@@ -219,9 +219,17 @@
+         // starting/return key changes, with the original contact and follow-up.
+         internal static SwordStroke Chill(float time, float contact, SwordCut cut, float fov)
+         {
++            return LongBlade(time, contact, cut, fov, 6f, 18f);
++        }
++
++        internal static SwordStroke LongBlade(float time, float contact, SwordCut cut,
++            float fov, float degreesAt72, float limit)
++        {
+             SwordStroke guard = Ready;
+-            float tilt = MathHelper.Clamp(MathHelper.ToRadians(6f) +
+-                .65f * (MathHelper.ToRadians(72f) - fov), 0f, MathHelper.ToRadians(18f));
++            float tilt = MathHelper.Clamp(MathHelper.ToRadians(degreesAt72) +
++                (degreesAt72 == 0f ? .95f : .65f) * (MathHelper.ToRadians(72f) - fov),
++                0f, MathHelper.ToRadians(limit));
++            if (tilt <= 0f) return Sample(time, contact, cut);
+             guard.Blade = Vector3.TransformNormal(guard.Blade, Matrix.CreateRotationX(-tilt));
+             return Sample(time, contact, cut, guard);
+         }
+--- a/FirstPersonMod/src/NativeHandsCandidate.cs
++++ b/FirstPersonMod/src/NativeHandsCandidate.cs
+@@ -399,7 +399,48 @@
+             if (weapon != null && String.Equals(weapon.Name, "weapon_blade_of_chill",
+                 StringComparison.OrdinalIgnoreCase))
+                 return SwordStroke.Chill(time, contact, cut, ViewmodelFovRadians);
+-            return SwordStroke.Sample(time, contact, cut);
++            // XNB measurements of named Slash and Thrust blades only.
++            // Negative offsets leave a fitting blade unchanged at the default FOV.
++            float tilt;
++            switch (weapon == null ? null : weapon.Name)
++            {
++                case "weapon_gloryblade": tilt = 34f; break;
++                case "weapon_dungeons_wurstmesser": tilt = 25f; break;
++                case "weapon_heirloom_ornate_war_sabre":
++                case "weapon_epic_sword_of_destruction": tilt = 15f; break;
++                case "weapon_wight_blade":
++                case "weapon_masamune": tilt = 14f; break;
++                case "weapon_frostjoy": tilt = 11.5f; break;
++                case "weapon_dungeons_barbsword":
++                case "weapon_holy_divider": tilt = 10f; break;
++                case "weapon_goblin_captain_cleaver":
++                case "weapon_grayskull":
++                case "weapon_mortus": tilt = 9f; break;
++                case "weapon_stormbringer": tilt = 7.5f; break;
++                case "weapon_thunderblade":
++                case "weapon_obsidian_tear":
++                case "weapon_tyrfing":
++                case "weapon_elf_slasher":
++                case "weapon_exotic_blade_2":
++                case "weapon_exotic_blade":
++                case "weapon_mulmat_al_efir":
++                case "weapon_horsebane": tilt = 5f; break;
++                case "weapon_sharpe":
++                case "weapon_blade_of_surt":
++                case "weapon_frost_cleaver":
++                case "weapon_quietus":
++                case "weapon_ch_cursed_sword":
++                case "weapon_sinister":
++                case "weapon_sharp_blade":
++                case "weapon_zsaber": tilt = 0f; break;
++                case "weapon_mastersword":
++                case "weapon_dothrake_blade": tilt = -1f; break;
++                case "weapon_founders_sabre":
++                case "weapon_savanna_remains": tilt = -1.5f; break;
++                case "weapon_barbarian_sword": tilt = -2f; break;
++                default: return SwordStroke.Sample(time, contact, cut);
++            }
++            return SwordStroke.LongBlade(time, contact, cut, ViewmodelFovRadians, tilt, 41f);
+         }
+ 
+         // Follow the current attack clip. Clicks during dialogue and interaction

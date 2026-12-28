@@ -1,0 +1,70 @@
+diff --git a/FirstPersonMod/src/CastleDungeon.cs b/FirstPersonMod/src/CastleDungeon.cs
+--- a/FirstPersonMod/src/CastleDungeon.cs
++++ b/FirstPersonMod/src/CastleDungeon.cs
+@@ -62,6 +62,8 @@
+         private const string SwampGalleryDigest = "DDE24826005A2D6B45C15161FC5339194262E7890E9E5BEEC1DB254514B54E7E";
+         private const string SwampThrone = "Content/Levels/Swamp/sw_s7BF.xnb";
+         private const string SwampThroneDigest = "0D722078E605E5A43F121641DAB9DD0C47EE890BDEA332E19712074CBB06120B";
++        private const string RuneGate = "Content/Levels/Ruins/ru_s1.xnb";
++        private const string RuneGateDigest = "BA229D9A36A9B15F63EDE1740D00F988D05A4BF8756F50F4341C4685DE94E0BB";
+         private const string RuinsTiers = "Content/Levels/Ruins/ru_s2.xnb";
+         private const string RuinsTiersDigest = "E780785CF89F8AA5026DD0156D64B5E5EB9CEB89DE3AF4FEA8C9A615F47582B6";
+         private const string RuinsBridge = "Content/Levels/Ruins/ru_s3.xnb";
+@@ -181,6 +183,7 @@
+             new SceneLayout("sw_s3",true,SwampAbbey,SwampAbbeyDigest),
+             new SceneLayout("sw_s6",true,SwampGallery,SwampGalleryDigest),
+             new SceneLayout("sw_s7BF",true,SwampThrone,SwampThroneDigest),
++            new SceneLayout("ru_s1",false,RuneGate,RuneGateDigest),
+             new SceneLayout("ru_s2",true,RuinsTiers,RuinsTiersDigest),
+             new SceneLayout("ru_s3",true,RuinsBridge,RuinsBridgeDigest),
+             new SceneLayout("ru_s3s",true,RuinsHexagon,RuinsHexagonDigest),
+@@ -1512,6 +1515,11 @@
+ 
+         private CastleDungeon(GameScene scene, string model)
+         {
++            if (model == RuneGate)
++            {
++                surfaces = RuinsPassage(scene);
++                return;
++            }
+             if (model == RuinsTiers)
+             {
+                 surfaces = RuinsEntrance(scene);
+diff --git a/FirstPersonMod/src/CastleRuins.cs b/FirstPersonMod/src/CastleRuins.cs
+--- a/FirstPersonMod/src/CastleRuins.cs
++++ b/FirstPersonMod/src/CastleRuins.cs
+@@ -8,8 +8,8 @@
+     {
+         // MarshBand handles placement only. Every donor below is part of the current Ruins model.
+ 
+-        // Reuse the masked faces themselves a few centimetres inside the original
+-        // portal. Keep their UVs and vertex normals, and leave the source effect intact.
++        // Reuse portal faces in local coordinates. Preserve the native UVs
++        // and leave the source effect intact.
+         private static void RuinLining(GameScene scene, MarshBand band, float degrees,
+             int tree, int[] spans, Vector3 center, Vector3 scale, BoundingBox box)
+         {
+@@ -19,6 +19,23 @@
+             BiTreeRootNode donor = (BiTreeRootNode)scene.Model.Trees[tree];
+             band.Pieces.Add(new Surface(donor,spans,axis * fit * Matrix.Transpose(axis),
+                 box).WithoutVertexTint());
++        }
++
++        private static Surface[] RuinsPassage(GameScene scene)
++        {
++            MarshBand band = new MarshBand(scene,20,
++                new BoundingBox(new Vector3(70,3,-140),new Vector3(91,23,-108)));
++            // The level change waits three seconds. Navigation continues to Z=-156.90, collision to -158.04.
++            // Extend only the inside of the original arch, starting at its own back seam at -129.87829.
++            RuinLining(scene,band,20,8,new int[]{0,2,10,2,16,2,22,2,28,2,34,2,40,2,46,2},
++                new Vector3(0,0,-129.87829f), new Vector3(1,1,-1.8f),
++                new BoundingBox(new Vector3(71,3,-140),new Vector3(91,23,-108)));
++            // Keep the end stone beyond the collider and both trigger paths.
++            band.Mirror(8,new int[]{416,7},false,-287.9883f,0);
++            band.Source(0,28,new Vector3(27.77684f,3.78563f,-130.3281f),
++                new Vector3(10.9949f,0,0),new Vector3(0,0,14.00253f));
++            band.Deck(27.777f,-158.135f,38.772f,-130.287f,3.773f,1,2);
++            return band.Pieces.ToArray();
+         }
+ 
+         private static Surface[] RuinsEntrance(GameScene scene)

@@ -1,0 +1,79 @@
+diff --git a/FirstPersonMod/tools/PatchMagicka.cs b/FirstPersonMod/tools/PatchMagicka.cs
+index d4b7ec9..c495b56 100644
+--- a/FirstPersonMod/tools/PatchMagicka.cs
++++ b/FirstPersonMod/tools/PatchMagicka.cs
+@@ -305,6 +305,39 @@ internal static class PatchMagicka
+         Console.WriteLine("Character.UpdateRenderData: body-only queue suppression hooks=2");
+     }
+ 
++    // Original equipped Item mesh is queued independently of Character body.
++    // Never skip Item.Update: spell attachment, cooldown and effects need it.
++    private static void InstallItemWorldRenderHook(MethodDefinition method, MethodReference hook)
++    {
++        EnsureUnmodified(method);
++        method.Body.SimplifyMacros();
++        var calls = method.Body.Instructions.Where(i =>
++        {
++            var invoked = i.Operand as MethodReference;
++            return invoked != null && invoked.DeclaringType.FullName == "PolygonHead.Scene" &&
++                (invoked.Name == "AddRenderableObject" ||
++                 invoked.Name == "AddRenderableAdditiveObject");
++        }).ToList();
++        if (calls.Count != 2 ||
++            calls.Count(i => ((MethodReference)i.Operand).Name == "AddRenderableObject") != 1 ||
++            calls.Count(i => ((MethodReference)i.Operand).Name == "AddRenderableAdditiveObject") != 1)
++            throw new InvalidOperationException("Unexpected native Pickable.Update item queues");
++        var il = method.Body.GetILProcessor();
++        foreach (var call in calls)
++        {
++            var after = call.Next;
++            // Stack before Scene.AddRenderable*: Scene, Channel, RenderData.
++            il.InsertBefore(call, il.Create(OpCodes.Ldarg_0));
++            il.InsertBefore(call, il.Create(OpCodes.Call, hook));
++            il.InsertBefore(call, il.Create(OpCodes.Brfalse, call));
++            il.InsertBefore(call, il.Create(OpCodes.Pop));
++            il.InsertBefore(call, il.Create(OpCodes.Pop));
++            il.InsertBefore(call, il.Create(OpCodes.Pop));
++            il.InsertBefore(call, il.Create(OpCodes.Br, after));
++        }
++        method.Body.OptimizeMacros();
++        Console.WriteLine("Pickable.Update: local equipped native world/outline suppression hooks=2");
++    }
+     private static void InstallHandsDrawHook(MethodDefinition method, MethodReference hook)
+     {
+         EnsureUnmodified(method);
+@@ -388,6 +421,7 @@ internal static class PatchMagicka
+                 var pick = original.MainModule.ImportReference(GetHook(mod, "TryFirstPersonPick", 3));
+                 var camera = original.MainModule.ImportReference(GetHook(mod, "CameraPose", 3));
+                 var hideBody = original.MainModule.ImportReference(GetHook(mod, "HideThirdPersonBody", 1));
++                var hideItem = original.MainModule.ImportReference(GetHook(mod, "HideEquippedWorldItem", 1));
+                 var hands = original.MainModule.ImportReference(GetHook(mod, "Draw", 1,
+                     "MagickaFirstPerson.HandsOverlay"));
+                 InstallInputHooks(GetMethod(original,
+@@ -401,6 +435,8 @@ internal static class PatchMagicka
+                     camera);
+                 InstallBodyRenderHook(GetMethod(original,
+                     "Magicka.GameLogic.Entities.Character", "UpdateRenderData", 3), hideBody);
++                InstallItemWorldRenderHook(GetMethod(original,
++                    "Magicka.GameLogic.Entities.Items.Pickable", "Update", 2), hideItem);
+                 InstallHandsDrawHook(GetMethod(original, "Magicka.Game", "Draw", 1), hands);
+                 InstallRenderMouseCapture(GetMethod(original, "Magicka.Game", "Draw", 1), mod);
+                 InstallGeometryDrawHook(GetMethod(original, "Magicka.Game", "Draw", 1),
+@@ -422,6 +458,8 @@ internal static class PatchMagicka
+                 var character = GetMethod(verified,
+                     "Magicka.GameLogic.Entities.Character", "UpdateRenderData", 3);
+                 var draw = GetMethod(verified, "Magicka.Game", "Draw", 1);
++                var pickable = GetMethod(verified,
++                    "Magicka.GameLogic.Entities.Items.Pickable", "Update", 2);
+                 if (input.Body.Instructions.Count(i => i.Operand is MethodReference &&
+                     ((MethodReference)i.Operand).Name == "BeforeInput") != 1 ||
+                     input.Body.Instructions.Count(i => i.Operand is MethodReference &&
+@@ -430,6 +468,8 @@ internal static class PatchMagicka
+                     ((MethodReference)i.Operand).Name == "TryFirstPersonPick") != 1 ||
+                     camera.Body.Instructions.Count(i => i.Operand is MethodReference &&
+                     ((MethodReference)i.Operand).Name == "CameraPose") != 1 ||
++                    pickable.Body.Instructions.Count(i => i.Operand is MethodReference &&
++                        ((MethodReference)i.Operand).Name == "HideEquippedWorldItem") != 2 ||
+                     character.Body.Instructions.Count(i => i.Operand is MethodReference &&
+                     ((MethodReference)i.Operand).Name == "HideThirdPersonBody") != 2 ||
+                     draw.Body.Instructions.Count(i => i.Operand is MethodReference &&

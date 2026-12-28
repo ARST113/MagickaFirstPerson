@@ -1,0 +1,75 @@
+--- a/FirstPersonMod/src/CastleDungeon.cs
++++ b/FirstPersonMod/src/CastleDungeon.cs
+@@ -664,6 +664,65 @@
+                 Matrix.CreateScale(1,1,-2) * Matrix.CreateTranslation(0,0,-72.635f) * place,box,true));
+         }
+ 
++        // Local X runs along the bridge. The channel runs along Z and has
++        // an authored dirt bed and slopes. Keep its entire navigation strip
++        // clear, including the lower, unused runner path.
++        private static void AddStreet(GameScene scene, System.Collections.Generic.List<Surface> pieces)
++        {
++            Matrix axis = Matrix.CreateRotationY(MathHelper.ToRadians(-16f));
++            Matrix world = Matrix.Transpose(axis);
++            BiTreeRootNode paving = (BiTreeRootNode)scene.Model.Trees[1];
++            BiTreeRootNode stone = (BiTreeRootNode)scene.Model.Trees[7];
++            BiTreeRootNode rails = (BiTreeRootNode)scene.Model.Trees[8];
++            BiTreeRootNode block = (BiTreeRootNode)scene.Model.Trees[16];
++            BoundingBox apron = new BoundingBox(new Vector3(-45,-12,-181),new Vector3(192,1,-29));
++            // Fit a native two-triangle cobblestone patch to the cut edges.
++            // Keep the new surfaces below the street and both sidewalks.
++            Matrix basis = Matrix.Identity;
++            basis.Right = new Vector3(18.56403f,0,-4.95720f);
++            basis.Backward = new Vector3(3.21367f,0,12.41763f);
++            basis.Translation = new Vector3(116.04316f,-1.195882f,-162.10383f);
++            Matrix tile = axis * Matrix.Invert(basis);
++            int[] stones = {60,2};
++            pieces.Add(new Surface(paving,stones,tile * Matrix.CreateScale(90,1,68) *
++                Matrix.CreateTranslation(130.4f,-1.55f,-105) * world,apron,true));
++            pieces.Add(new Surface(paving,stones,tile * Matrix.CreateScale(67,1,52) *
++                Matrix.CreateTranslation(195,-1.58f,-89.32f) * world,apron,true));
++
++            pieces.Add(new Surface(paving,stones,tile * Matrix.CreateScale(65,1,71) *
++                Matrix.CreateTranslation(76,-1.62f,-157) * world,apron,true));
++
++            // End the dry channel in a stone quay beyond the last navigable
++            // triangle at Z=-91.15. Retain the original railing silhouette.
++            Matrix quay = axis * Matrix.CreateTranslation(-131.03f,1.43708f,90.66534f) *
++                Matrix.CreateRotationY(-MathHelper.PiOver2) * Matrix.CreateScale(1.19f,3.35f,1);
++            int[] face = {22,2};
++            pieces.Add(new Surface(stone,face,quay * Matrix.CreateTranslation(128.6f,-1.47f,-89.25f) * world,apron,true));
++            pieces.Add(new Surface(stone,face,quay * Matrix.CreateTranslation(128.6f,-6.31f,-89.28f) * world,apron,true));
++            Matrix end = axis * Matrix.CreateTranslation(-131.03f,1.43708f,90.66534f);
++            pieces.Add(new Surface(stone,face,end * Matrix.CreateScale(1,4.7f,.20f) *
++                Matrix.CreateTranslation(150.7f,-1.29f,-89.12f) * world,apron,true));
++            pieces.Add(new Surface(stone,face,end * Matrix.CreateScale(1,4.7f,.10f) *
++                Matrix.CreateTranslation(130.07f,-1.41f,-89.12f) * world,apron,true));
++            int[] posts = {1102,40,1172,30,1293,36,1557,96,1749,288};
++            pieces.Add(new Surface(rails,posts,axis * Matrix.CreateTranslation(0,-.35f,24.05f) * world,apron,true));
++
++            // Face the intact elevation towards the road or the bridge.
++            // Bury the ends of the pilings below the new pavement.
++            Matrix house = axis * Matrix.CreateTranslation(-202.70f,-2.86f,149.62f);
++            int[] all = {0,981};
++            Vector3 radius = new Vector3(12,9,12);
++            foreach (Vector3 spot in new Vector3[] {
++                new Vector3(47,117,-104), new Vector3(74,167,-70),
++                new Vector3(130,194,-63), new Vector3(156,217,-73) })
++            {
++                Matrix place = Matrix.CreateRotationY(MathHelper.ToRadians(spot.Y)) *
++                    Matrix.CreateTranslation(spot.X,-2.32f,spot.Z) * world;
++                Vector3 p = Vector3.Transform(new Vector3(0,7,0),place);
++                pieces.Add(new Surface(block,all,house * place,new BoundingBox(p-radius,p+radius),true));
++            }
++        }
++
+         private static Surface[] SquareShell(GameScene scene)
+         {
+             System.Collections.Generic.List<Surface> pieces = new System.Collections.Generic.List<Surface>();
+@@ -672,5 +731,6 @@
+             SquareHouse(pieces,house,15f,6.60977f,0,-32.76328f);
+             SquareHouse(pieces,house,15f,85.02153f,0,-8.07952f);
+             SquareHouse(pieces,house,-.6773f,27.62982f,-.24825f,-70.29708f);
++            AddStreet(scene,pieces);
+             return pieces.ToArray();
+         }

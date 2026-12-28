@@ -1,0 +1,401 @@
+--- a/src/RuntimeHooks.cs
++++ b/src/RuntimeHooks.cs
+@@ -1178,6 +1178,184 @@
+         // Called only at visual submission sites. Collision, damage,
+         // target selection and decals keep their native data.
+         private static int sLastStaffLog;
++        // Gameplay pitch affects only a local copy of each outgoing ray/velocity.
++        // Never rotate the body, camera picker, native projectile source or reticle.
++        internal static class AimMath
++        {
++            internal static float Weight(float pitch, bool missile)
++            {
++                if (!(pitch >= -1.33f && pitch <= 1.33f)) return 0f;
++                // The normal walking view is already a few degrees below level.
++                float start = pitch >= 0f ? .025f : missile ? .16f : .095f;
++                float t = MathHelper.Clamp((Math.Abs(pitch) - start) /
++                    (missile ? .16f : .10f), 0f, 1f);
++                return t * t * (3f - 2f*t);
++            }
++
++            internal static float Slope(float pitch, float eyeMinusSource, float distance)
++            {
++                // Approximate eye-to-muzzle parallax. Never reverse the pitch sign.
++                float k = (float)Math.Tan(pitch) +
++                    MathHelper.Clamp(eyeMinusSource, -.85f, .85f) / distance;
++                return pitch > 0f ? Math.Max(0f,k) : Math.Min(0f,k);
++            }
++
++            internal static bool Tilt(ref Vector3 v, float pitch, float eyeMinusSource,
++                float distance, bool missile, float clearance, float splash)
++            {
++                float blend = Weight(pitch, missile);
++                float horizontal2 = v.X*v.X + v.Z*v.Z;
++                float speed2 = horizontal2 + v.Y*v.Y;
++                if (blend <= 0f || !(horizontal2 > .000001f && speed2 < 1000000f))
++                    return false;
++                float horizontal = (float)Math.Sqrt(horizontal2);
++                float native = v.Y/horizontal;
++                float slope = MathHelper.Lerp(native, Slope(pitch,eyeMinusSource,distance), blend);
++                if (missile && slope < 0f)
++                {
++                    // From flight y = h - d*k - g*d^2*(1+k^2)/(2*v^2) at the
++                    // native launch speed. Preserve the stock shot if even a
++                    // flat launch cannot clear the requested distance.
++                    float d = Math.Max(3f,splash + 1f);
++                    float drop = 9.82f*d*d/speed2; // local gravity is 19.64
++                    float h = clearance - drop;
++                    if (!(h > 0f)) return false;
++                    float maxDown = 2f*h/(d + (float)Math.Sqrt(d*d + 4f*drop*h));
++                    slope = Math.Max(-maxDown, slope);
++                }
++                if (!(slope > -8f && slope < 8f)) return false;
++                float flat = (float)Math.Sqrt(speed2/(1f + slope*slope));
++                v.X *= flat/horizontal;
++                v.Y = flat*slope;
++                v.Z *= flat/horizontal;
++                return true;
++            }
++
++            internal static bool SprayHeight(Vector3 delta, Vector3 ray, float horizontal,
++                float radius, float halfSegment, float range, float angle)
++            {
++                float ahead = (delta.X*ray.X + delta.Z*ray.Z)/horizontal;
++                float axis = ahead*horizontal + delta.Y*ray.Y;
++                float error = Math.Abs(delta.Y*horizontal - ahead*ray.Y);
++                float size = radius + halfSegment*Math.Abs(ray.Y);
++                return axis >= -size && axis <= range+size &&
++                    error <= radius + halfSegment*horizontal +
++                             Math.Max(0f,axis)*(float)Math.Tan(angle);
++            }
++        }
++
++        private static bool sVerticalAim = true;
++
++        private static bool AimAllowed(object source, Magicka.Network.NetworkState mode,
++            bool force)
++        {
++            Avatar a = sAvatar;
++            if (!sVerticalAim || mode != Magicka.Network.NetworkState.Offline ||
++                a == null || !Object.ReferenceEquals(source,a) ||
++                !RenderActive || !sDrawActive || !sRemapped || !sInputAllowedAtStart ||
++                !sHaveYaw || !Game.Instance.Focused || a.Dead ||
++                a.IsFocused || NativeOwnsLocomotion(a) ||
++                (force && a.CastType != Magicka.GameLogic.Spells.CastType.Force))
++                return false;
++            PlayState state = GameStateManager.Instance.CurrentState as PlayState;
++            if (state == null || state.IsPaused || !state.Initialized || state.IsInCutscene ||
++                !Object.ReferenceEquals(state,a.PlayState)) return false;
++            Player[] players = Game.Instance.Players;
++            int local = 0;
++            if (players == null) return false;
++            for (int i=0; i<players.Length; ++i)
++            {
++                Player p = players[i];
++                if (p == null || !p.Playing) continue;
++                if (!Object.ReferenceEquals(p.Avatar,a)) return false;
++                ++local;
++            }
++            return local == 1;
++        }
++
++        private static float AimEyeHeight(Avatar a, float sourceY)
++        {
++            float head = a.Capsule.Length*.5f + a.Capsule.Radius;
++            return a.Position.Y + MathHelper.Clamp(head + sEyeOffsetFromHead,
++                a.Capsule.Radius*.35f,2.5f) - sourceY;
++        }
++
++        public static Vector3 AimBeam(ISpellCaster caster, Magicka.Network.NetworkState mode)
++        {
++            Vector3 direction = caster.Direction;
++            if (AimAllowed(caster,mode,true))
++                AimMath.Tilt(ref direction,sPitch,AimEyeHeight(sAvatar,
++                    caster.CastSource.Translation.Y),12f,false,0f,0f);
++            return direction;
++        }
++
++        public static bool AimSpray(ISpellCaster caster, ref Vector3 direction,
++            Magicka.Network.NetworkState mode)
++        {
++            if (!AimAllowed(caster,mode,true)) return false;
++            return AimMath.Tilt(ref direction,sPitch,AimEyeHeight(sAvatar,
++                caster.CastSource.Translation.Y),6f,false,0f,0f);
++        }
++
++        // Entity.ArcIntersect flattens Y without renormalizing XZ. Supply
++        // a unit heading for its native arc, plus a vertical test for the
++        // character capsule / boss zone. Keep scenery and shield semantics.
++        public static bool AimSprayArc(IDamageable target, out Vector3 hit, Vector3 origin,
++            Vector3 direction, float range, float angle, float height, bool tilted)
++        {
++            if (tilted)
++            {
++                float horizontal = (float)Math.Sqrt(direction.X*direction.X +
++                                                     direction.Z*direction.Z);
++                if (horizontal > .0001f)
++                {
++                    Magicka.GameLogic.Entities.Character character =
++                        target as Magicka.GameLogic.Entities.Character;
++                    if (character != null ||
++                        target is Magicka.GameLogic.Entities.Bosses.BossDamageZone)
++                    {
++                        float half = character == null ? 0f : character.Capsule.Length*.5f;
++                        if (!AimMath.SprayHeight(target.Position-origin,direction,horizontal,
++                            target.Radius,half,range,angle))
++                        {
++                            hit = Vector3.Zero;
++                            return false;
++                        }
++                    }
++                    direction = new Vector3(direction.X/horizontal,0f,direction.Z/horizontal);
++                }
++            }
++            return target.ArcIntersect(out hit,origin,direction,range,angle,height);
++        }
++
++        public static void AimMissile(ISpellCaster caster, Magicka.GameLogic.Spells.CastType type,
++            Vector3 source, ref Vector3 velocity, ref Magicka.GameLogic.Spells.Spell spell,
++            float splash, Magicka.Network.NetworkState mode)
++        {
++            if (type != Magicka.GameLogic.Spells.CastType.Force ||
++                !AimAllowed(caster,mode,true)) return;
++            Avatar a = sAvatar;
++            float radius = .075f + .075f*spell.EarthMagnitude;
++            float clearance = source.Y - a.Position.Y + a.Capsule.Length*.5f +
++                a.Capsule.Radius - radius - .15f;
++            AimMath.Tilt(ref velocity,sPitch,AimEyeHeight(a,source.Y),12f,true,
++                         clearance,splash);
++        }
++
++        public static void AimSpacePistol(Magicka.GameLogic.Entities.Items.Item item,
++            Vector3 source, ref Vector3 direction, Magicka.Network.NetworkState mode)
++        {
++            if (item == null || !AimAllowed(item.Owner,mode,false) ||
++                !String.Equals(item.Name,"weapon_space_wizard_gun",
++                               StringComparison.OrdinalIgnoreCase)) return;
++            // Item.Update later generates XZ from atan2 and adds its random
++            // vertical spread to Y, then normalizes. At this point Y is slope.
++            float blend = AimMath.Weight(sPitch,false);
++            if (blend <= 0f) return;
++            float k = AimMath.Slope(sPitch,AimEyeHeight(sAvatar,source.Y),12f);
++            if (k > -8f && k < 8f) direction.Y = MathHelper.Lerp(direction.Y,k,blend);
++        }
++
+         private static bool TryStaffRay(object caster, out Vector3 origin, out Vector3 direction)
+         {
+             return TryStaffRay(caster,1.28f,out origin,out direction);
+@@ -1435,6 +1613,8 @@
+                     string value = line.Substring(equal + 1).Trim();
+                     float number;
+                     if (key == "enabled") sEnabled = (value == "1" || value.ToLowerInvariant() == "true");
++                    else if (key == "vertical_aim") sVerticalAim =
++                        (value == "1" || value.ToLowerInvariant() == "true");
+                     else if (key == "show_hands") sShowHands =
+                         (value == "1" || value.ToLowerInvariant() == "true");
+                     else if (key == "double_sided_geometry") sTwoSidedGeometry =
+--- a/tools/PatchMagicka.cs
++++ b/tools/PatchMagicka.cs
+@@ -407,6 +407,176 @@
+         }
+         method.Body.OptimizeMacros();
+         Console.WriteLine("Pickable.Update: local equipped world/outline suppression hooks=2");
++    }
++
++    private const string AimRailType = "Magicka.GameLogic.Spells.SpellEffects.RailGunSpell";
++    private const string AimProjectileType = "Magicka.GameLogic.Spells.SpellEffects.ProjectileSpell";
++    private const string AimItemType = "Magicka.GameLogic.Entities.Items.Item";
++    private const string AimVec = "Microsoft.Xna.Framework.Vector3";
++
++    private static bool AimCall(Instruction ins, string owner, string name)
++    {
++        MethodReference m = ins.Operand as MethodReference;
++        return m != null && (ins.OpCode == OpCodes.Call || ins.OpCode == OpCodes.Callvirt) &&
++            m.Name == name && m.DeclaringType.FullName == owner;
++    }
++
++    private static bool AimField(Instruction ins, OpCode op, string name)
++    {
++        FieldReference f = ins.Operand as FieldReference;
++        return ins.OpCode == op && f != null && f.Name == name;
++    }
++
++    private static VariableDefinition AimVector(Instruction ins)
++    {
++        VariableDefinition v = ins.Operand as VariableDefinition;
++        if (ins.OpCode != OpCodes.Ldloca || v == null || v.VariableType.FullName != AimVec)
++            throw new InvalidOperationException("Unexpected aim vector " + ins);
++        return v;
++    }
++
++    private static void AimMode(AssemblyDefinition game, ILProcessor il, Instruction at)
++    {
++        il.InsertBefore(at,il.Create(OpCodes.Call,
++            GetMethod(game,"Magicka.Network.NetworkManager","get_Instance",0)));
++        il.InsertBefore(at,il.Create(OpCodes.Callvirt,
++            GetMethod(game,"Magicka.Network.NetworkManager","get_State",0)));
++    }
++
++    private static void InstallBeamAim(AssemblyDefinition game, AssemblyDefinition mod)
++    {
++        // Only the root force cast. Child beams, reflections and self effects
++        // also use directions, but must never read the camera here.
++        foreach (string name in new [] { "CastForce", "CastUpdate" })
++        {
++            var m = GetMethod(game,AimRailType,name,3);
++            EnsureUnmodified(m);
++            m.Body.SimplifyMacros();
++            var at = m.Body.Instructions.Single(i =>
++                AimCall(i,"Magicka.GameLogic.Entities.ISpellCaster","get_Direction") &&
++                (name == "CastForce" ||
++                 AimCall(i.Next,"Magicka.GameLogic.Spells.Railgun","set_Direction")));
++            if (at.Previous.OpCode != OpCodes.Ldarg || at.Previous.Operand != m.Parameters[1])
++                throw new InvalidOperationException("Unexpected rail owner");
++            AimMode(game,m.Body.GetILProcessor(),at);
++            at.OpCode = OpCodes.Call;
++            at.Operand = m.Module.ImportReference(GetHook(mod,"AimBeam",2));
++            m.Body.OptimizeMacros();
++        }
++    }
++
++    private static void InstallSprayAim(AssemblyDefinition game, AssemblyDefinition mod)
++    {
++        foreach (string name in new [] { "Execute", "CastUpdate" })
++        {
++            bool execute = name == "Execute";
++            var m = GetMethod(game,SprayType,name,execute ? 2 : 3);
++            if (execute) EnsureUnmodified(m);
++            else if (m.Body.Instructions.Count(i => AimCall(i,"MagickaFirstPerson.RuntimeHooks",
++                "UpdateSprayVisual")) != 1)
++                throw new InvalidOperationException("Install spray visual first");
++            m.Body.SimplifyMacros();
++            var il = m.Body.GetILProcessor();
++            var code = m.Body.Instructions;
++            // Execute clips against the level and shields. CastUpdate performs
++            // an independent clip for effects and decals in the force branch.
++            var at = execute ?
++                code.Single(i => AimField(i,OpCodes.Stfld,"Origin")).Next :
++                code.First(i => AimCall(i,"Microsoft.Xna.Framework.Matrix",
++                                      "CreateWorld")).Previous.Previous.Previous.Previous;
++            if ((execute && (at.Next.OpCode != OpCodes.Ldarg ||
++                 at.Next.Operand != m.Parameters[1])) ||
++                (!execute && !AimCall(at.Previous.Previous,AimVec,"get_Up")))
++                throw new InvalidOperationException("Unexpected spray clip " + name);
++            var v = AimVector(execute ? at : at.Next);
++            il.InsertBefore(at,il.Create(OpCodes.Ldarg,m.Parameters[execute ? 0 : 1]));
++            il.InsertBefore(at,il.Create(OpCodes.Ldloca,v));
++            AimMode(game,il,at);
++            il.InsertBefore(at,il.Create(OpCodes.Call,
++                m.Module.ImportReference(GetHook(mod,"AimSpray",3))));
++            if (execute)
++            {
++                var tilted = new VariableDefinition(m.Module.TypeSystem.Boolean);
++                m.Body.Variables.Add(tilted);
++                il.InsertBefore(at,il.Create(OpCodes.Stloc,tilted));
++                var arcs = code.Where(i => AimCall(i,"Magicka.GameLogic.Entities.IDamageable",
++                                                    "ArcIntersect")).ToArray();
++                if (arcs.Length != 2) throw new InvalidOperationException("Unexpected spray arcs");
++                foreach (var arc in arcs)
++                {
++                    il.InsertBefore(arc,il.Create(OpCodes.Ldloc,tilted));
++                    arc.OpCode = OpCodes.Call;
++                    arc.Operand = m.Module.ImportReference(GetHook(mod,"AimSprayArc",8));
++                }
++            }
++            else il.InsertBefore(at,il.Create(OpCodes.Pop));
++            m.Body.OptimizeMacros();
++        }
++    }
++
++    private static void InstallMissileAim(AssemblyDefinition game, AssemblyDefinition mod)
++    {
++        var m = GetMethod(game,AimProjectileType,"CastUpdate",3);
++        EnsureUnmodified(m);
++        m.Body.SimplifyMacros();
++        var il = m.Body.GetILProcessor();
++        var code = m.Body.Instructions;
++        var call = code.Single(i => AimCall(i,AimProjectileType,"SpawnMissile"));
++        var args = code.Skip(code.IndexOf(call)-11).Take(11).ToArray();
++        if (args[0].OpCode != OpCodes.Ldloca || args[1].OpCode != OpCodes.Ldarg ||
++            args[1].Operand != m.Parameters[1] || args[2].OpCode != OpCodes.Ldc_R4 ||
++            !AimField(args[6],OpCodes.Ldflda,"mSpell") ||
++            !AimField(args[8],OpCodes.Ldfld,"mRadius") ||
++            !AimField(args[10],OpCodes.Ldfld,"mNumTotalProjectiles"))
++            throw new InvalidOperationException("Unexpected projectile arguments");
++        var at = args[0];
++        var castType = code.First(i => AimField(i,OpCodes.Ldfld,"mCastType"));
++        il.InsertBefore(at,il.Create(OpCodes.Ldarg,m.Parameters[1]));
++        il.InsertBefore(at,il.Create(OpCodes.Ldarg_0));
++        il.InsertBefore(at,il.Create(OpCodes.Ldfld,(FieldReference)castType.Operand));
++        il.InsertBefore(at,il.Create(OpCodes.Ldloc,AimVector(args[3])));
++        il.InsertBefore(at,il.Create(OpCodes.Ldloca,AimVector(args[4])));
++        il.InsertBefore(at,il.Create(OpCodes.Ldarg_0));
++        il.InsertBefore(at,il.Create(OpCodes.Ldflda,(FieldReference)args[6].Operand));
++        il.InsertBefore(at,il.Create(OpCodes.Ldarg_0));
++        il.InsertBefore(at,il.Create(OpCodes.Ldfld,(FieldReference)args[8].Operand));
++        AimMode(game,il,at);
++        il.InsertBefore(at,il.Create(OpCodes.Call,m.Module.ImportReference(GetHook(mod,"AimMissile",7))));
++        m.Body.OptimizeMacros();
++    }
++
++    private static void InstallPistolAim(AssemblyDefinition game, AssemblyDefinition mod)
++    {
++        var m = GetMethod(game,AimItemType,"Update",2);
++        EnsureUnmodified(m);
++        m.Body.SimplifyMacros();
++        var il = m.Body.GetILProcessor();
++        var code = m.Body.Instructions;
++        // Initial shot only. Keep both random draws, FireShot recursion, portals,
++        // deflection, target exclusion, tracer origin, clip and accuracy untouched.
++        var accuracy = code.Single(i => AimField(i,OpCodes.Ldfld,"mGunCurrentAccuracy"));
++        var at = accuracy.Previous.Previous;
++        var shot = code.Single(i => AimCall(i,AimItemType,"FireShot"));
++        var origin = AimVector(code[code.IndexOf(shot)-7]);
++        var dir = AimVector(code[code.IndexOf(shot)-6]);
++        if (at.OpCode != OpCodes.Ldc_R4 || !AimCall(at.Previous,AimVec,"Normalize") ||
++            AimVector(at.Previous.Previous) != dir || code.IndexOf(shot) <= code.IndexOf(at))
++            throw new InvalidOperationException("Unexpected weapon spread");
++        il.InsertBefore(at,il.Create(OpCodes.Ldarg_0));
++        il.InsertBefore(at,il.Create(OpCodes.Ldloc,origin));
++        il.InsertBefore(at,il.Create(OpCodes.Ldloca,dir));
++        AimMode(game,il,at);
++        il.InsertBefore(at,il.Create(OpCodes.Call,
++            m.Module.ImportReference(GetHook(mod,"AimSpacePistol",4))));
++        m.Body.OptimizeMacros();
++    }
++
++    private static void VerifyAim(AssemblyDefinition game, string type, string method,
++        int args, string name, int count)
++    {
++        if (GetMethod(game,type,method,args).Body.Instructions.Count(i =>
++            AimCall(i,"MagickaFirstPerson.RuntimeHooks",name)) != count)
++            throw new InvalidOperationException("Missing " + name + " in " + type + "." + method);
+     }
+ 
+     private const string SprayType = "Magicka.GameLogic.Spells.SpellEffects.SpraySpell";
+@@ -846,6 +1016,10 @@
+                 InstallSprayVisual(original,mod,false);
+                 InstallBoltVisual(original,mod);
+         InstallBeamVisual(original,mod);
++                InstallBeamAim(original,mod);
++                InstallSprayAim(original,mod);
++                InstallMissileAim(original,mod);
++                InstallPistolAim(original,mod);
+                 var draw = GetMethod(original, "Magicka.Game", "Draw", 1);
+                 var renderArgs = InstallReticleDrawHook(draw, hands);
+                 InstallRenderCompletionHook(draw, renderProbe, renderComplete);
+@@ -878,6 +1052,14 @@
+                     "Magicka.GameLogic.Entities.Character", "UpdateRenderData", 3);
+                 var pickable = GetMethod(verified,
+                     "Magicka.GameLogic.Entities.Items.Pickable", "Update", 2);
++                VerifyAim(verified,AimRailType,"CastForce",3,"AimBeam",1);
++                VerifyAim(verified,AimRailType,"CastUpdate",3,"AimBeam",1);
++                VerifyAim(verified,SprayType,"Execute",2,"AimSpray",1);
++                VerifyAim(verified,SprayType,"Execute",2,"AimSprayArc",2);
++                VerifyAim(verified,SprayType,"CastUpdate",3,"AimSpray",1);
++                VerifyAim(verified,AimProjectileType,"CastUpdate",3,"AimMissile",1);
++                VerifyAim(verified,AimItemType,"Update",2,"AimSpacePistol",1);
++                Console.WriteLine("Verified vertical aim: 8 hooks, 6 methods");
+                 if (GetMethod(verified,BoltType,"Cast",10).Body.Instructions.Count(i =>
+                     i.OpCode == OpCodes.Call && ((MethodReference)i.Operand).Name == "BoltVisual") != 2)
+                     throw new InvalidOperationException("Unverified lightning anchors");

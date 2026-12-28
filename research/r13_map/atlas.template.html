@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Magicka · Карты уровней</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#e8e7dd;background:#111a1f;font:15px/1.45 system-ui,sans-serif}
+header,footer,.row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header{padding:16px 22px;background:#1a2932;border-bottom:1px solid #354952}
+h1{font-size:20px;margin:0 12px 0 0;font-weight:650}h2{font-size:18px;margin:8px 0}label{cursor:pointer}
+input,select,button{color:inherit;background:#20313a;border:1px solid #405662;border-radius:6px;padding:7px 10px;font:inherit}
+input[type=checkbox]{accent-color:#f6cb74;vertical-align:middle}button,select{cursor:pointer}button:hover,button:focus-visible,select:hover{border-color:#f6cb74}
+main{display:grid;grid-template-columns: minmax(0,1fr) clamp(335px,32vw,445px);height:calc(100dvh - 82px);min-height:540px}
+section{display:flex;flex-direction:column;min-width:0}#chart{position:relative;min-height:0;flex:1}
+canvas{position:absolute;width:100%;height:100%;touch-action:none;cursor:crosshair}
+#coords{color:#c6e8df;font:14px ui-monospace,monospace}
+#panel{padding:15px;border-left:1px solid #354952;background:#16232a}
+#details{padding:10px 12px;border:1px solid #6c6250;background:#242c2e;border-radius:7px;min-height:92px;margin-bottom:12px}
+#note{margin:0 0 12px;font-size:14px;color:#c2d2d7}#list{overflow:auto;min-height:0;margin-top:8px;display:flex;flex-direction:column;gap:5px}
+#list button{display:flex;text-align:left;gap:9px;align-items:baseline;line-height:1.35;flex-shrink:0;overflow-wrap:anywhere}
+#list button[aria-pressed=true]{border-color:#f6cb74;background:#36443f}
+#list b{display:inline-block;width:25px;flex-shrink:0;text-align:center}
+small{font-size:13px;color:#b1c5ce;display:block;overflow-wrap:anywhere}
+#search{min-width:130px;flex:1}footer{min-height:50px;padding:8px 16px;border-top:1px solid #354952}
+#legend{color:#c2d2d7;font-size:13px;gap:10px;padding:10px 16px}
+#legend span:before{content:'●';color:var(--ink);margin-right:5px}#legend #coords{margin-left:auto}
+#detailPos{color:#f3d9a1;font-family:ui-monospace,monospace;margin:4px 0}
+#detailTitle{overflow-wrap:anywhere}
+#scene{max-width:min(360px,92vw)}#note{max-height:23vh;overflow:auto}
+#destinations{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+#destinations a,#destinations span{font-size:13px;border:1px solid #506353;border-radius:4px;padding:3px 7px;color:#b1e6cb;text-decoration:none}
+#destinations a:hover{border-color:#f6cb74}
+#list button[data-danger=true]{color:#ffb1a1}
+@media(max-width:850px){main{height:auto;grid-template-columns:1fr}#chart{height:60vh;min-height:350px;flex:none}#list{max-height:50vh}header{gap:9px;padding:12px}}
+</style>
+</head>
+<body>
+<header><h1>Magicka · Карты уровней</h1><select id="scene" aria-label="Сцена"></select>
+<button id="fit">Вся карта</button><button id="larger" aria-label="Увеличить">+</button><button id="smaller" aria-label="Уменьшить">−</button>
+<label><input id="areas" type="checkbox" checked> Границы областей</label></header>
+<main>
+<section>
+<div class="row" id="legend"><span style="--ink:#ffcb6e">Точка</span><span style="--ink:#8de1c7">Область</span><span style="--ink:#c4b4fc">Ориентир на сетке</span><output id="coords"></output></div>
+<div id="chart"><canvas id="map" aria-label="Ориентиры, границы областей и навигационная сетка"></canvas></div>
+<footer><small>Вправо растёт X, вниз растёт Z. По вертикали в игре растёт Y. Колесо меняет масштаб, перетаскивание сдвигает карту.</small></footer>
+</section>
+<section id="panel">
+<h2 id="heading"></h2><p id="note"></p><nav id="destinations" aria-label="Связанные сцены"></nav>
+<div id="details"><strong id="detailTitle"></strong><div id="detailPos"></div><small id="detailKey"></small></div>
+<div class="row"><input id="search" type="search" placeholder="Поиск по названию" aria-label="Поиск по названию"><label><input id="all" type="checkbox"> Все метки</label></div>
+<div id="list"></div></section>
+</main>
+<script>
+'use strict';
+const maps=/*DATA*/;
+const el=id=>document.getElementById(id);
+const canvas=el('map'),ctx=canvas.getContext('2d');
+const ink={point:'#ffcb6e',area:'#8de1c7',sample:'#c4b4fc'};
+const kind={point:'Точка',area:'Центр области',sample:'Ориентир на сетке'};
+let scene,markers=[],chosen,origin=[0,0],scale=1,width,height,drag;
+const pos=p=>[width/2+(p[0]-origin[0])*scale,height/2+(p[1]-origin[1])*scale];
+const inv=(x,y)=>[origin[0]+(x-width/2)/scale,origin[1]+(y-height/2)/scale];
+const xz=p=>[p[0],p[2]];
+function hull(basis){
+ const [p,u,v,w]=basis;
+ const pts=Array.from({length:8},(_,mask)=>[0,2].map(i=>p[i]+u[i]*(mask&1)+v[i]*((mask>>1)&1)+w[i]*((mask>>2)&1)));
+ pts.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+ const turn=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+ const half=src=>{const out=[];for(const p of src){while(out.length>=2&&turn(out[out.length-2],out[out.length-1],p)<=0)out.pop();out.push(p)}out.pop();return out};
+ return half(pts).concat(half(pts.reverse()));
+}
+function drawPoly(vertices,fill,stroke){
+ ctx.beginPath();vertices.forEach((v,i)=>{const [x,y]=pos(v);if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y)});
+ ctx.closePath();ctx.fillStyle=fill;ctx.fill();ctx.strokeStyle=stroke;ctx.stroke();
+}
+function draw(){
+ if(!width||!height)return;
+ ctx.clearRect(0,0,width,height);
+ const lo=inv(0,0),hi=inv(width,height);
+ const step=[.5,1,2,5,10,20,50,100,200,500,1000,2000].find(n=>n*scale>52)||5000;
+ ctx.lineWidth=1;ctx.font='12px ui-monospace, monospace';ctx.fillStyle='#92aab3';ctx.textAlign='left';ctx.textBaseline='top';
+ for(let i=0;i<2;i++)for(let v=step*Math.ceil(lo[i]/step);v<hi[i];v+=step){
+  const k=pos([v,v])[i];ctx.beginPath();ctx.strokeStyle=v===0?'#455b62':'#21353c';
+  if(i){ctx.moveTo(0,k);ctx.lineTo(width,k);ctx.fillText('Z '+v,5,k+3)}
+  else{ctx.moveTo(k,0);ctx.lineTo(k,height);ctx.fillText('X '+v,k+4,4)}ctx.stroke()
+ }
+ ctx.lineWidth=.6;
+ // Large scenes such as ru_s5 have thousands of triangles. Keep static
+ // terrain in map coordinates instead of issuing a stroke per triangle.
+ if(scene.mesh){
+  ctx.save();ctx.translate(width/2-origin[0]*scale,height/2-origin[1]*scale);
+  ctx.scale(scale,scale);ctx.lineWidth=.6/scale;ctx.fillStyle='#315058';ctx.strokeStyle='#4c7277';
+  ctx.fill(scene.mesh);ctx.stroke(scene.mesh);ctx.restore();
+ }else for(const t of scene.nav)drawPoly(t.map(xz),'#315058','#4c7277');
+ if(el('areas').checked)for(const p of markers)if(p.hull&&p!==chosen)drawPoly(p.hull,p.danger?'#e0625277':'#8de1c710',p.danger?'#ff8b79':'#81dcc788');
+ if(chosen&&chosen.hull){ctx.lineWidth=1.6;drawPoly(chosen.hull,chosen.danger?'#e0625277':'#8de1c734',chosen.danger?'#ff8b79':'#8de1c7')}
+ ctx.font='bold 11px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
+ for(const p of [...markers.filter(p=>p!==chosen),...(chosen?[chosen]:[])]){
+  const [x,y]=pos(xz(p.pos));const hot=p===chosen;
+  if(hot){ctx.beginPath();ctx.arc(x,y,15,0,Math.PI*2);ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke()}
+  const r=hot?11:markers.length>40?5:10;
+  ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=p.danger?'#ff8b79':ink[p.type];ctx.fill();
+  ctx.strokeStyle='#10191d';ctx.lineWidth=1.2;ctx.stroke();
+  if(r>6){ctx.fillStyle='#10191d';ctx.fillText(p.num,x,y+.5)}
+ }
+}
+function selectMarker(p,focus=false,bring=false){
+ chosen=p;
+ el('detailTitle').textContent=p?(p.title||p.key):'Выберите метку на карте или в списке';
+ el('detailPos').textContent=p?p.pos.map((v,i)=>'XYZ'[i]+' '+v.toFixed(2)).join('  '):'';
+ el('detailKey').textContent=p?kind[p.type]+' · '+p.key:'Для области показан её центр. Высота центра может отличаться от уровня пола.';
+ for(const item of el('list').children){const hot=item.marker===p;item.setAttribute('aria-pressed',String(hot));if(hot&&bring)item.scrollIntoView({block:'nearest'})}
+ if(p&&focus)origin=xz(p.pos);
+ draw();
+}
+function list(){
+ const q=el('search').value.toLowerCase().trim();
+ markers=scene.entries.filter(p=>(p.title||el('all').checked||q)&&(p.key+' '+p.title).toLowerCase().includes(q));
+ const list=el('list');list.replaceChildren();
+ for(const p of markers){
+  const item=document.createElement('button'),id=document.createElement('b'),label=document.createElement('span'),sub=document.createElement('small');
+  id.textContent=p.num;id.style.color=p.danger?'#ff8b79':ink[p.type];label.textContent=p.title||p.key;
+  if(p.danger)item.setAttribute('data-danger','true');
+  sub.textContent=p.pos.map((v,i)=>'XYZ'[i]+' '+v.toFixed(2)).join('  ');
+  label.append(sub);item.append(id,label);item.marker=p;item.onclick=()=>selectMarker(p,true);list.append(item);
+ }
+ selectMarker(markers.includes(chosen)?chosen:markers.length===1?markers[0]:null);
+}
+function fit(){
+ const pts=[...scene.nav.flat().map(xz),...markers.map(p=>xz(p.pos))];
+ if(!pts.length)pts.push([0,0]);
+ const lo=[Infinity,Infinity],hi=[-Infinity,-Infinity];
+ for(const p of pts)for(let i=0;i<2;i++){lo[i]=Math.min(lo[i],p[i]);hi[i]=Math.max(hi[i],p[i])}
+ origin=lo.map((x,i)=>(x+hi[i])/2);
+ scale=Math.max(.02,Math.min((width-86)/Math.max(2,hi[0]-lo[0]),(height-70)/Math.max(2,hi[1]-lo[1])));
+ draw();
+}
+function zoom(f,x=width/2,y=height/2){
+ const p=inv(x,y);scale=Math.max(.02,Math.min(130,scale*f));
+ const after=inv(x,y);origin=origin.map((v,i)=>v+p[i]-after[i]);draw()
+}
+function resize(){
+ const d=window.devicePixelRatio||1;
+ width=canvas.clientWidth;height=canvas.clientHeight;
+ canvas.width=Math.round(width*d);canvas.height=Math.round(height*d);ctx.setTransform(d,0,0,d,0,0);fit();
+}
+function switchScene(){
+ scene=maps[Number(el('scene').value)];chosen=null;el('search').value='';el('all').checked=false;
+ if(!scene.mesh&&scene.nav.length>500&&typeof Path2D==='function'){
+  scene.mesh=new Path2D();
+  for(const [a,b,c] of scene.nav){
+   scene.mesh.moveTo(a[0],a[2]);scene.mesh.lineTo(b[0],b[2]);scene.mesh.lineTo(c[0],c[2]);scene.mesh.closePath()
+  }
+ }
+ el('heading').textContent=scene.title;el('note').textContent=scene.note;el('coords').textContent='';
+ const nav=el('destinations');nav.replaceChildren();
+ for(const t of scene.transitions){
+  const code=t.target.toLowerCase(),inside=maps.some(s=>s.name===code);
+  const link=document.createElement(inside?'a':'span');
+  if(inside)link.href='#'+code+(t.entry?'/'+encodeURIComponent(t.entry):'');
+  link.textContent=t.target==='LevelComplete'?'Завершение главы':inside?'Карта '+t.target:t.target+' вне атласа';
+  link.title=(t.areas.join(', ')||'Переход по сценарию')+
+    (t.cleared.length?' · Освободить '+t.cleared.join(', '):'')+(t.entry?' → '+t.entry:'');
+  nav.append(link);
+ }
+ scene.entries.sort((a,b)=>Number(!a.title)-Number(!b.title)||(a.title||a.key).localeCompare(b.title||b.key,'ru'));
+ scene.entries.forEach((p,i)=>{p.num=i+1;p.danger=scene.name==='havindr_s4'&&p.key==='trigger_kill';if(p.basis)p.hull=hull(p.basis)});
+ list();resize()
+}
+function fromLink(){
+ const [name,raw]=(window.location?.hash||'').slice(1).toLowerCase().split('/');
+ const index=maps.findIndex(s=>s.name===name);
+ el('scene').value=String(index<0?0:index);
+ switchScene();
+ if(raw&&index>=0){
+  let key;try{key=decodeURIComponent(raw).toLowerCase()}catch{return}
+  const point=scene.entries.find(p=>p.key.toLowerCase()===key);
+  if(point){
+   if(!markers.includes(point)){el('all').checked=true;list()}
+   selectMarker(point,true,true)
+  }
+ }
+}
+maps.forEach((s,i)=>el('scene').add(new Option((s.chapter?'Глава '+s.chapter+' · ':'')+s.code+(s.title===s.code?'':' · '+s.title),i)));
+el('scene').onchange=()=>{
+ const code=maps[Number(el('scene').value)].name;
+ if(window.location&&window.location.hash!=='#'+code)window.location.hash='#'+code;
+ else switchScene();
+};
+el('search').oninput=list;el('all').onchange=list;el('areas').onchange=draw;
+el('fit').onclick=fit;el('larger').onclick=()=>zoom(1.5);el('smaller').onclick=()=>zoom(1/1.5);
+canvas.onwheel=e=>{e.preventDefault();zoom(Math.exp(-e.deltaY*.0015),e.offsetX,e.offsetY)};
+canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag={x:e.offsetX,y:e.offsetY,orig:origin.slice()}};
+canvas.onpointermove=e=>{
+ const x=e.offsetX,y=e.offsetY;
+ if(drag){origin=[drag.orig[0]-(x-drag.x)/scale,drag.orig[1]-(y-drag.y)/scale];draw()}
+ const [a,b]=inv(x,y);el('coords').textContent='X '+a.toFixed(2)+'   Z '+b.toFixed(2);
+};
+canvas.onpointerup=e=>{
+ const x=e.offsetX,y=e.offsetY;
+ if(drag&&Math.hypot(x-drag.x,y-drag.y)<5){
+  const near=markers.map(p=>{const [a,b]=pos(xz(p.pos));return [Math.hypot(x-a,y-b),p]}).sort((a,b)=>a[0]-b[0])[0];
+  selectMarker(near&&near[0]<14?near[1]:null,false,true)
+ }
+ drag=null;
+};
+canvas.onpointercancel=()=>{drag=null};window.onresize=resize;window.onhashchange=fromLink;fromLink();
+</script>
+</body>
+</html>

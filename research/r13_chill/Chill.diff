@@ -1,0 +1,159 @@
+--- a/FirstPersonMod/src/SwordStroke.cs
++++ b/FirstPersonMod/src/SwordStroke.cs
+@@ -215,9 +215,25 @@
+             return Sample(time,contact,SwordCut.Forehand);
+         }
+ 
++        // Keep the palm fixed and tip the long ice blade forward. Only the
++        // starting/return key changes, with the original contact and follow-up.
++        internal static SwordStroke Chill(float time, float contact, SwordCut cut, float fov)
++        {
++            SwordStroke guard = Ready;
++            float tilt = MathHelper.Clamp(MathHelper.ToRadians(6f) +
++                .65f * (MathHelper.ToRadians(72f) - fov), 0f, MathHelper.ToRadians(18f));
++            guard.Blade = Vector3.TransformNormal(guard.Blade, Matrix.CreateRotationX(-tilt));
++            return Sample(time, contact, cut, guard);
++        }
++
+         internal static SwordStroke Sample(float time, float contact, SwordCut cut)
+         {
+-            if (time <= 0f || time >= 1f) return Ready;
++            return Sample(time, contact, cut, Ready);
++        }
++
++        private static SwordStroke Sample(float time, float contact, SwordCut cut, SwordStroke guard)
++        {
++            if (time <= 0f || time >= 1f) return guard;
+             contact = MathHelper.Clamp(contact,.15f,.72f);
+             float wind = contact - Math.Min(.19f,contact*.62f);
+             if (cut == SwordCut.Return) wind = Math.Max(wind, contact*.59f);
+@@ -267,15 +283,15 @@
+                 {
+                     // Draw across the belt, below the line of sight.
+                     SwordStroke belt = new SwordStroke(.53f,-.79f,-.92f, .08f,.1f,-.96f, -0.15f,.17f);
+-                    return Curve(Ready,belt,belt,load,Ease(time/wind));
++                    return Curve(guard,belt,belt,load,Ease(time/wind));
+                 }
+-                return Curve(Ready,Ready,load,load,time/wind);
++                return Curve(guard,guard,load,load,time/wind);
+             }
+             if (time < contact) return Curve(load,load,lead,hit,(time-wind)/(contact-wind));
+             if (time < finish) return Curve(hit,exit,stop,stop,(time-contact)/(finish-contact));
+             // Settle without retracing the cutting edge across the sight.
+             float t = (time-finish)/(1f-finish);
+-            return Curve(stop,stop,recover,Ready,Ease(t));
++            return Curve(stop,stop,recover,guard,Ease(t));
+         }
+     }
+ }
+--- a/FirstPersonMod/src/NativeHandsCandidate.cs
++++ b/FirstPersonMod/src/NativeHandsCandidate.cs
+@@ -394,6 +394,14 @@
+                 StringComparison.OrdinalIgnoreCase);
+         }
+ 
++        private static SwordStroke BladeMotion(Item weapon, float time, float contact)
++        {
++            if (weapon != null && String.Equals(weapon.Name, "weapon_blade_of_chill",
++                StringComparison.OrdinalIgnoreCase))
++                return SwordStroke.Chill(time, contact, cut, ViewmodelFovRadians);
++            return SwordStroke.Sample(time, contact, cut);
++        }
++
+         // Follow the current attack clip. Clicks during dialogue and interaction
+         // never enter AttackState and must not trigger a viewmodel swing.
+         private static SwordStroke Swing(Avatar avatar, Type stateType, Item weapon)
+@@ -405,11 +413,11 @@
+                 controller.AnimationClip == null || controller.CrossFadeEnabled)
+             {
+                 timedClip = null;
+-                return spear ? SwordStroke.Gungnir(0f,.4f) : SwordStroke.Sample(0f,.4f);
++                return spear ? SwordStroke.Gungnir(0f,.4f) : BladeMotion(weapon,0f,.4f);
+             }
+             float duration = controller.AnimationClip.Duration;
+             if (!(duration > .001f))
+-                return spear ? SwordStroke.Gungnir(0f,.4f) : SwordStroke.Sample(0f,.4f);
++                return spear ? SwordStroke.Gungnir(0f,.4f) : BladeMotion(weapon,0f,.4f);
+             float t = controller.Time / duration;
+             if (!Object.ReferenceEquals(timedClip,controller.AnimationClip) || t < lastClipTime - .15f)
+             {
+@@ -444,7 +452,7 @@
+             if (weapon != null && String.Equals(weapon.Name, "weapon_warhammer",
+                 StringComparison.OrdinalIgnoreCase))
+                 return SwordStroke.Hammer(t,contactTime);
+-            return SwordStroke.Sample(t >= 0f && t <= 1f ? t : 0f,contactTime,cut);
++            return BladeMotion(weapon,t >= 0f && t <= 1f ? t : 0f,contactTime);
+         }
+ 
+         private static void UpdateAnimation(Avatar avatar, Item weapon)
+--- a/FirstPersonMod/src/NativeStaffTrial.cs
++++ b/FirstPersonMod/src/NativeStaffTrial.cs
+@@ -17,6 +17,7 @@
+             internal ModelMeshPart MeshPart;
+             internal BasicEffect Effect;
+             internal bool LeafCutout;
++            internal bool ChillEdge;
+             public void Dispose()
+             {
+                 BasicEffect effect = Effect;
+@@ -131,6 +132,8 @@
+                         part.Mesh = mesh;
+                         part.MeshPart = meshPart;
+                         part.LeafCutout = NeedsLeafCutout(originalItem.Name, sourceEffect);
++                        part.ChillEdge = IsChillEdge(originalItem.Name, mesh.Name, meshPart,
++                            sourceEffect.DiffuseTexture0);
+                         trial.parts.Add(part);
+                         part.Effect = new BasicEffect(graphics, null);
+                         part.Effect.LightingEnabled = false;
+@@ -197,6 +200,11 @@
+                 {
+                     foreach (EffectPass pass in effect.CurrentTechnique.Passes)
+                     {
++                        if (part.ChillEdge && device.RenderState.ColorWriteChannels != ColorWriteChannels.None)
++                        {
++                            DrawChill(part, pass);
++                            continue;
++                        }
+                         pass.Begin();
+                         try
+                         {
+@@ -209,6 +217,39 @@
+             }
+         }
+ 
++        // The stock sword_cold_0 has one part. Indices 0..83 cover the
++        // blade and guard, 84..143 the dark handle and pommel.
++        private static bool IsChillEdge(string name, string meshName, ModelMeshPart mesh, Texture2D map)
++        {
++            return String.Equals(name, "weapon_blade_of_chill", StringComparison.OrdinalIgnoreCase) &&
++                meshName == "Cylinder09" && mesh.NumVertices == 43 && mesh.PrimitiveCount == 48 &&
++                mesh.VertexStride == 40 && mesh.StartIndex == 0 &&
++                map != null && map.Width == 32 && map.Height == 64 && map.Format == SurfaceFormat.Dxt1;
++        }
++
++        private void DrawChill(Part part, EffectPass pass)
++        {
++            ModelMeshPart mesh = part.MeshPart;
++            Vector3 color = part.Effect.DiffuseColor;
++            pass.Begin();
++            try
++            {
++                device.DrawIndexedPrimitives(PrimitiveType.TriangleList, mesh.BaseVertex, 0,
++                    mesh.NumVertices, mesh.StartIndex + 84, 20);
++                // The GUI is followed by bloom. Reserve highlight headroom on
++                // the dedicated FPS BasicEffect without touching the map.
++                part.Effect.DiffuseColor = color * new Vector3(.60f, .78f, .86f);
++                part.Effect.CommitChanges();
++                device.DrawIndexedPrimitives(PrimitiveType.TriangleList, mesh.BaseVertex, 0,
++                    mesh.NumVertices, mesh.StartIndex, 28);
++            }
++            finally
++            {
++                part.Effect.DiffuseColor = color;
++                pass.End();
++            }
++        }
++
+         // Apply the same coverage in the private depth and colour passes.
+         // Set this after pass.Begin and restore it before the next mesh.
+         private void DrawPart(Part part, float visibility)

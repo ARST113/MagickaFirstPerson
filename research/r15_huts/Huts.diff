@@ -1,0 +1,41 @@
+diff --git a/FirstPersonMod/src/CastleDungeon.cs b/FirstPersonMod/src/CastleDungeon.cs
+--- a/FirstPersonMod/src/CastleDungeon.cs
++++ b/FirstPersonMod/src/CastleDungeon.cs
+@@ -62,6 +62,8 @@
+         private const string SwampCryptDigest = "984D03DBC44AA83A3FACC27A3733DA7C9A6B87DA7405257481CF5C4BF2AC6BCB";
+         private const string SwampAbbey = "Content/Levels/Swamp/sw_s3.xnb";
+         private const string SwampAbbeyDigest = "A4BA6360F3B843DD71B8441CD17304B793B5D4502BE188A5A497E6473743C044";
++        private const string SwampHuts = "Content/Levels/Swamp/sw_s4.xnb";
++        private const string SwampHutsDigest = "6419E844D6E58EB963E00953453D1E49CE381DB17465EE728FA4E78596B4B147";
+         private const string SwampGallery = "Content/Levels/Swamp/sw_s6.xnb";
+         private const string SwampGalleryDigest = "DDE24826005A2D6B45C15161FC5339194262E7890E9E5BEEC1DB254514B54E7E";
+         private const string SwampThrone = "Content/Levels/Swamp/sw_s7BF.xnb";
+@@ -188,6 +190,7 @@
+             new SceneLayout("sw_s2",false,SwampGate,SwampGateDigest),
+             new SceneLayout("sw_s2S",true,SwampCrypt,SwampCryptDigest),
+             new SceneLayout("sw_s3",true,SwampAbbey,SwampAbbeyDigest),
++            new SceneLayout("sw_s4",false,SwampHuts,SwampHutsDigest),
+             new SceneLayout("sw_s6",true,SwampGallery,SwampGalleryDigest),
+             new SceneLayout("sw_s7BF",true,SwampThrone,SwampThroneDigest),
+             new SceneLayout("ru_s1",false,RuneGate,RuneGateDigest),
+@@ -2151,6 +2154,20 @@
+                     alcoveOwner = scene;
+                     alcoveDraws = new AlcoveDraw[3];
+                 }
++                return;
++            }
++            if (model == SwampHuts)
++            {
++                // At the locked doors an eye under the eave can see over the
++                // lintel. Draw only the inward faces of the same three huts.
++                surfaces = new Surface[] {
++                    new Surface((BiTreeRootNode)scene.Model.Trees[10],new int[]{0,394},
++                        Matrix.Identity,new BoundingBox(new Vector3(1,-1,-20),new Vector3(15,6,-9)),true).BackFaces(),
++                    new Surface((BiTreeRootNode)scene.Model.Trees[11],new int[]{0,260},
++                        Matrix.Identity,new BoundingBox(new Vector3(53,-1,-4),new Vector3(62,5,5)),true).BackFaces(),
++                    new Surface((BiTreeRootNode)scene.Model.Trees[9],new int[]{0,394},
++                        Matrix.Identity,new BoundingBox(new Vector3(70,-1,-43),new Vector3(85,6,-32)),true).BackFaces()
++                };
+                 return;
+             }
+             if (model == SwampGallery)

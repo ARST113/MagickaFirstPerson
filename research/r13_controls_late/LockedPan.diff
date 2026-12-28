@@ -1,0 +1,59 @@
+--- a/src/RuntimeHooks.cs
++++ b/src/RuntimeHooks.cs
+@@ -2344,8 +2344,22 @@
+                 String.Equals(state.Level.CurrentScene.Name, "wc_s2", StringComparison.OrdinalIgnoreCase))
+                 return;
+             string behaviour = CameraBehaviour.GetValue(camera, null).ToString();
++            // Some POIs and the Cult's spectator pans lock input without
++            // entering PlayState.BeginCutscene. Preserve all free-look shots.
++            bool pan = !state.IsInCutscene;
++            if (pan)
++            {
++                string name = state.Level.CurrentScene.Name;
++                bool cult = String.Equals(name, "mi_s5bf", StringComparison.OrdinalIgnoreCase);
++                bool lockedMove = camera.LockInput && behaviour == "MoveToTarget" &&
++                    (cult || String.Equals(name, "mi_s3", StringComparison.OrdinalIgnoreCase) ||
++                     String.Equals(name, "wc2_s1", StringComparison.OrdinalIgnoreCase) ||
++                     String.Equals(name, "ru_s3", StringComparison.OrdinalIgnoreCase));
++                if (!lockedMove && !(cult && behaviour == "FollowEntity" && camera.TargetEntity != null))
++                    return;
++            }
+             Vector3 focus;
+-            if (!PreferSpeaker(state.Level.CurrentScene.Name, behaviour) || !TrySpeakerFocus(state, out focus))
++            if (pan || !PreferSpeaker(state.Level.CurrentScene.Name, behaviour) || !TrySpeakerFocus(state, out focus))
+             {
+                 if (behaviour != "MoveToTarget" && behaviour != "FollowEntity") return;
+                 focus = camera.GroundPosition;
+@@ -2359,11 +2373,17 @@
+             }
+             Vector3 offset = focus - eye;
+             float flat = offset.X*offset.X + offset.Z*offset.Z;
+-            if (!(flat > 2.25f && flat < 40000f && Math.Abs(offset.Y) < 70f)) return;
+-            float yaw = (float)Math.Atan2(offset.X, offset.Z);
+-            float pitch = (float)Math.Atan2(offset.Y, Math.Sqrt(flat));
++            if (!(flat < 40000f && Math.Abs(offset.Y) < 70f)) return;
++            // The alchemist's camera_hole lies almost directly overhead.
++            bool hole = pan && String.Equals(state.Level.CurrentScene.Name, "wc2_s1",
++                StringComparison.OrdinalIgnoreCase);
++            if (!(flat > 2.25f) && !hole) return;
++            float yaw = flat > .25f ? (float)Math.Atan2(offset.X, offset.Z) : sYaw;
++            float pitch = flat > 2.25f || Math.Abs(offset.Y) > 2f ?
++                (float)Math.Atan2(offset.Y, Math.Sqrt(flat)) : 0f;
++            float limit = hole ? 1.32f : .52f;
+             sYaw = CutsceneTurn(sYaw, yaw, delta);
+-            sPitch = CutsceneTurn(sPitch, MathHelper.Clamp(pitch, -.52f, .52f), delta);
++            sPitch = CutsceneTurn(sPitch, MathHelper.Clamp(pitch, -limit, limit), delta);
+             sHaveYaw = true;
+ 
+             // The local eye -> move_chieftain line crosses house02. Use the
+@@ -2958,7 +2978,9 @@
+                     sAvatar.Capsule.Radius * 0.35f, 2.5f);
+                 if (sLecture && state.IsInCutscene && IsLectureHall(state)) position += LectureLean;
+                 Vector3 shot = Vector3.Zero;
+-                if (state.IsInCutscene) FrameCutscene(state, fpsCamera, ref position, deltaTime, ref shot);
++                if (state.IsInCutscene || (!sCaptureMouse && fpsCamera != null &&
++                    (fpsCamera.LockInput || fpsCamera.TargetEntity != null)))
++                    FrameCutscene(state, fpsCamera, ref position, deltaTime, ref shot);
+                 float cp = (float)Math.Cos(sPitch);
+                 Vector3 look = new Vector3((float)Math.Sin(sYaw) * cp,
+                     (float)Math.Sin(sPitch), (float)Math.Cos(sYaw) * cp);

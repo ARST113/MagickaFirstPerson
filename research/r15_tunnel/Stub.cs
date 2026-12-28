@@ -1,0 +1,1 @@
+namespace MagickaFirstPerson { internal static class RuntimeHooks { internal const float EnclosureEmissive = 0.075f; public static bool RenderActive {get{return true;}} } internal static class LevelGeometryOverlay { internal static bool HasRoom(Magicka.Levels.GameScene level, PolygonHead.DataChannel channel){return true;} } }

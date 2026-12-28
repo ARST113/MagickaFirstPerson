@@ -1,0 +1,78 @@
+--- a/FirstPersonMod/src/RuntimeHooks.cs
++++ b/FirstPersonMod/src/RuntimeHooks.cs
+@@ -1172,6 +1172,27 @@
+                 device.Clear(ClearOptions.DepthBuffer, default(Color), 1f, 0);
+         }
+ 
++        // During Time Warp, let the game's existing scene filter process the
++        // hands. Use its actual per-frame saturation, including the fade out.
++        public static bool DrawSlowViewmodel(Scene scene, DataChannel channel)
++        {
++            if (!HandsRenderAllowed || scene == null) return false;
++            try
++            {
++                PlayState state = GameStateManager.Instance.CurrentState as PlayState;
++                if (state == null || state.IsPaused || !(state.TimeMultiplier < 1f) ||
++                    !Object.ReferenceEquals(state.Scene, scene) ||
++                    !Object.ReferenceEquals(state.Camera, scene.Camera) || state.Level == null)
++                    return false;
++                Magicka.Levels.GameScene level = state.Level.CurrentScene;
++                if (level == null || !(RenderManager.Instance.Saturation < level.Saturation))
++                    return false;
++            }
++            catch (Exception error) { LogError(error); return false; }
++            DrawViewmodel(scene, channel);
++            return true;
++        }
++
+         public static void DrawViewmodel(Scene scene, DataChannel channel)
+         {
+             FirstPersonMod.Research.Hands.NativeHandsCandidate.Draw(Game.Instance, scene, channel);
+--- a/FirstPersonMod/tools/PatchPolygonHead.cs
++++ b/FirstPersonMod/tools/PatchPolygonHead.cs
+@@ -102,7 +102,7 @@
+         il.InsertBefore(clear, il.Create(OpCodes.Ldarg_1));
+         clear.OpCode = OpCodes.Call;
+         clear.Operand = engine.MainModule.ImportReference(hook);
+-        // Draw into the filtered scene immediately before the first GUI.
++        // Normally draw into the filtered scene before the first GUI.
+         // This leaves the original spell bar, prompts and transitions on top.
+         var guis = method.Body.Instructions.Where(i => i.Operand is MethodReference &&
+             ((MethodReference)i.Operand).Name == "DrawGui").ToList();
+@@ -112,6 +112,28 @@
+             throw new InvalidOperationException("Unexpected DrawGui layout");
+         var gui = guis[0].Previous.Previous.Previous;
+         var draw = hooks.Methods.Single(m => m.Name == "DrawViewmodel" && m.Parameters.Count == 2);
++        // DrawPost leaves the scene on mSecondaryBuffer. The existing
++        // mFilterEffect then copies it into mGUIBuffer, before both HUDs.
++        var post = method.Body.Instructions.Single(i => i.Operand is MethodReference &&
++            ((MethodReference)i.Operand).DeclaringType.FullName == "PolygonHead.Scene" &&
++            ((MethodReference)i.Operand).Name == "DrawPost");
++        if (post.Offset >= gui.Offset || !method.Body.InitLocals ||
++            !method.Body.Instructions.SkipWhile(i => i != post).TakeWhile(i => i != gui)
++                .Any(i => i.Operand is FieldReference && ((FieldReference)i.Operand).Name == "mFilterEffect"))
++            throw new InvalidOperationException("Unexpected scene filter layout");
++        var slow = hooks.Methods.Single(m => m.Name == "DrawSlowViewmodel" && m.IsStatic &&
++            m.Parameters.Count == 2 && m.ReturnType.FullName == "System.Boolean");
++        var drawn = new VariableDefinition(engine.MainModule.TypeSystem.Boolean);
++        method.Body.Variables.Add(drawn);
++        var next = post.Next;
++        il.InsertBefore(next, il.Create(OpCodes.Ldarg_1));
++        il.InsertBefore(next, il.Create(OpCodes.Ldarg_2));
++        il.InsertBefore(next, il.Create(OpCodes.Call, engine.MainModule.ImportReference(slow)));
++        il.InsertBefore(next, il.Create(OpCodes.Stloc, drawn));
++        // A per-call local also handles nested renders and state changes
++        // between the two passes. Only skip the normal viewmodel draw.
++        il.InsertBefore(gui, il.Create(OpCodes.Ldloc, drawn));
++        il.InsertBefore(gui, il.Create(OpCodes.Brtrue, gui));
+         il.InsertBefore(gui, il.Create(OpCodes.Ldarg_1));
+         il.InsertBefore(gui, il.Create(OpCodes.Ldarg_2));
+         il.InsertBefore(gui, il.Create(OpCodes.Call, engine.MainModule.ImportReference(draw)));
+@@ -213,6 +235,7 @@
+                 }
+                 VerifyCall(verified, "PolygonHead.Lights.PointLight", "Draw", "DrawLocalLight");
+                 VerifyCall(verified, "PolygonHead.RenderManager", "RenderScene", "ClearLightBuffer");
++                VerifyCall(verified, "PolygonHead.RenderManager", "RenderScene", "DrawSlowViewmodel");
+                 VerifyCall(verified, "PolygonHead.RenderManager", "RenderScene", "DrawViewmodel");
+                 var additive = scene.Methods.Single(m => m.Name == "DrawAdditive" && m.Parameters.Count == 3);
+                 if (additive.Body.Instructions.Count(i => i.Operand is MethodReference &&

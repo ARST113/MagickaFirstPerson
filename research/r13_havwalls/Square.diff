@@ -1,0 +1,93 @@
+--- a/FirstPersonMod/src/CastleDungeon.cs
++++ b/FirstPersonMod/src/CastleDungeon.cs
+@@ -32,6 +32,8 @@
+         private const string HouseDigest = "A6748D782E8615F59EC341AE9C7E6472D5DA6A819D9D666A3FD1A823BA9DD9E3";
+         private const string Palace = "Content/Levels/Havindr/havindr_s7BF.xnb";
+         private const string PalaceDigest = "645DABF16D01431A5DF5A44382029809574F622BAFE732F1B6D04FCA5609F20F";
++        private const string Square = "Content/Levels/Havindr/havindr_s3.xnb";
++        private const string SquareDigest = "5277FA4FECBC93E746D612EC48D3A59F1C691D224E5F48A5EC168007529C3309";
+         private static readonly int[] Wall = {14,2, 28,2, 98,4, 407,4, 623,6};
+         private static readonly int[] EntryWall = {14,2, 98,2, 407,2, 623,6};
+         private static readonly int[] EndBay = {28,2, 100,2, 409,2};
+@@ -110,7 +112,8 @@
+                  String.Equals(scene.Name, "md_s5s", StringComparison.OrdinalIgnoreCase) ||
+                  String.Equals(scene.Name, "havindr_s2", StringComparison.OrdinalIgnoreCase) ||
+                  String.Equals(scene.Name, "havindr_s5", StringComparison.OrdinalIgnoreCase) ||
+-                 String.Equals(scene.Name, "havindr_s7BF", StringComparison.OrdinalIgnoreCase));
++                 String.Equals(scene.Name, "havindr_s7BF", StringComparison.OrdinalIgnoreCase) ||
++                 String.Equals(scene.Name, "havindr_s3", StringComparison.OrdinalIgnoreCase));
+         }
+ 
+         internal static CastleDungeon Create(GameScene scene)
+@@ -123,7 +126,8 @@
+             bool gate = String.Equals(scene.Name, "havindr_s1", StringComparison.OrdinalIgnoreCase);
+             bool house = String.Equals(scene.Name, "havindr_s5", StringComparison.OrdinalIgnoreCase);
+             bool palace = String.Equals(scene.Name, "havindr_s7BF", StringComparison.OrdinalIgnoreCase);
+-            string source = palace ? Palace : house ? House : gate ? Gate : inn ? Inn : cave ? Hideout : classroom ? Classroom : hall ? Hall : Source;
++            bool square = String.Equals(scene.Name, "havindr_s3", StringComparison.OrdinalIgnoreCase);
++            string source = square ? Square : palace ? Palace : house ? House : gate ? Gate : inn ? Inn : cave ? Hideout : classroom ? Classroom : hall ? Hall : Source;
+             FieldInfo field = typeof(GameScene).GetField("mModelName", BindingFlags.Instance | BindingFlags.NonPublic);
+             if (!Matches(scene) || field == null || !SceneEnclosureSource.Matches(root,
+                 scene.Content.RootDirectory, field.GetValue(scene) as string, source))
+@@ -131,10 +135,10 @@
+             using (SHA256 hash = SHA256.Create())
+             using (Stream stream = File.OpenRead(Path.Combine(root, source)))
+                 if (BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "") !=
+-                    (palace ? PalaceDigest : house ? HouseDigest : gate ? GateDigest : inn ? InnDigest : cave ? HideoutDigest : classroom ? ClassroomDigest : hall ? HallDigest : Digest))
++                    (square ? SquareDigest : palace ? PalaceDigest : house ? HouseDigest : gate ? GateDigest : inn ? InnDigest : cave ? HideoutDigest : classroom ? ClassroomDigest : hall ? HallDigest : Digest))
+                     throw new InvalidDataException("Unexpected scene model version");
+             if (gate) return new CastleDungeon(scene);
+-            return new CastleDungeon(scene, classroom, hall, cave, inn, house, palace);
++            return new CastleDungeon(scene, classroom, hall, cave, inn, house, palace, square);
+         }
+ 
+         // Only the hash-checked havindr_s1 model reaches this constructor. Node 35
+@@ -638,8 +642,46 @@
+             return new PalacePanels(scene).Build();
+         }
+ 
+-        private CastleDungeon(GameScene scene, bool classroom, bool hall, bool cave, bool inn, bool house, bool palace)
+-        {
++        // Four houses on the riverfront share the same missing rear elevation.
++        // The opposite facade of the first one has intact windows and braces.
++        private static void SquareHouse(System.Collections.Generic.List<Surface> pieces,
++            BiTreeRootNode house, float yaw, float x, float y, float z)
++        {
++            Matrix local = Matrix.CreateRotationY(MathHelper.ToRadians(-30f));
++            Matrix place = Matrix.CreateTranslation(x,y,z) * Matrix.CreateRotationY(MathHelper.ToRadians(yaw));
++            Vector3 p = Vector3.Transform(new Vector3(111.894f,3.06f,-72.30f),place);
++            Vector3 half = new Vector3(6.43f,4.65f,3.85f);
++            BoundingBox box = new BoundingBox(p-half,p+half);
++            // The rear corner posts, roof, gables and upper cornice are
++            // already present. Reflect only the missing bays between them.
++            int[] face = {1891,48,2177,105,2307,51,2424,15,2623,21,2655,9,2682,3};
++            pieces.Add(new Surface(house,face,local * Matrix.CreateScale(1,1,-1) *
++                Matrix.CreateTranslation(0,0,-137.361f) * place,box,true));
++            // The upper storey projects 64 cm over the ground floor. Return
++            // the underside of its own beam to the lower wall at eye level.
++            int[] underside = {2311,1,2315,2,2333,2,2659,1};
++            pieces.Add(new Surface(house,underside,local * Matrix.CreateTranslation(0,-.013f,64.5587f) *
++                Matrix.CreateScale(1,1,-2) * Matrix.CreateTranslation(0,0,-72.635f) * place,box,true));
++        }
++
++        private static Surface[] SquareShell(GameScene scene)
++        {
++            System.Collections.Generic.List<Surface> pieces = new System.Collections.Generic.List<Surface>();
++            BiTreeRootNode house = (BiTreeRootNode)scene.Model.Trees[27];
++            SquareHouse(pieces,house,30f,0,0,0);
++            SquareHouse(pieces,house,15f,6.60977f,0,-32.76328f);
++            SquareHouse(pieces,house,15f,85.02153f,0,-8.07952f);
++            SquareHouse(pieces,house,-.6773f,27.62982f,-.24825f,-70.29708f);
++            return pieces.ToArray();
++        }
++
++        private CastleDungeon(GameScene scene, bool classroom, bool hall, bool cave, bool inn, bool house, bool palace, bool square)
++        {
++            if (square)
++            {
++                surfaces = SquareShell(scene);
++                return;
++            }
+             if (palace)
+             {
+                 surfaces = PalaceShell(scene);

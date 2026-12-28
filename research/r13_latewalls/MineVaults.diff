@@ -1,0 +1,213 @@
+--- a/FirstPersonMod/src/CastleDungeon.cs
++++ b/FirstPersonMod/src/CastleDungeon.cs
+@@ -42,6 +42,14 @@
+         private const string SiegeDigest = "4328FE4D86DB5D3A753C0C70EB0F934E5C9BDE68FB5F56B59F849828601B63DC";
+         private const string Scaffold = "Content/Levels/EndOfWorld/ew_s4.xnb";
+         private const string ScaffoldDigest = "3C9FB45883BEA313C930BC84098E444B02F721578D8FF8040EB8F1F080999174";
++        private const string MineDrift = "Content/Levels/Mines/mi_s2.xnb";
++        private const string MineDriftDigest = "F99102BCC812CA9C472849BDBC59657A1E54E611B93F0B84F5688C54995B8122";
++        private const string MineShaft = "Content/Levels/Mines/mi_s3.xnb";
++        private const string MineShaftDigest = "0E80132FC119A38032EDAF0829AE21DBD7955A82CD02F4458FC8FD01B4159CDD";
++        private const string MineBridge = "Content/Levels/Mines/mi_s4.xnb";
++        private const string MineBridgeDigest = "98986A10062B3F25AE0195C90C485A3AB2CA99360BB2EE1AA2E29EF12292F592";
++        private const string MineCult = "Content/Levels/Mines/mi_s5BF.xnb";
++        private const string MineCultDigest = "F36240B545DA82E79D743B1E90C538904734DC7E5C66BAE45E82993D383659D0";
+         private static readonly int[] Wall = {14,2, 28,2, 98,4, 407,4, 623,6};
+         private static readonly int[] EntryWall = {14,2, 98,2, 407,2, 623,6};
+         private static readonly int[] EndBay = {28,2, 100,2, 409,2};
+@@ -138,7 +146,11 @@
+             new SceneLayout("havindr_s6",false,Siege,SiegeDigest),
+             new SceneLayout("havindr_s7BF",true,Palace,PalaceDigest),
+             new SceneLayout("bf_s4BF",true,Warlord,WarlordDigest),
+-            new SceneLayout("ew_s4",false,Scaffold,ScaffoldDigest)
++            new SceneLayout("ew_s4",false,Scaffold,ScaffoldDigest),
++            new SceneLayout("mi_s2",true,MineDrift,MineDriftDigest),
++            new SceneLayout("mi_s3",true,MineShaft,MineShaftDigest),
++            new SceneLayout("mi_s4",true,MineBridge,MineBridgeDigest),
++            new SceneLayout("mi_s5BF",true,MineCult,MineCultDigest)
+         };
+ 
+         private static SceneLayout FindLayout(GameScene scene)
+@@ -1209,8 +1221,182 @@
+             return pieces.ToArray();
+         }
+ 
++        // Project a continuous strip of this mine's cliff, retaining the lateral
++        // relief, UVs and stone blend from the original render buffers. The X
++        // coordinate is the residual from the local wall plane. Y and Z cover
++        // the measured unbroken part of the strip, normalized to [-1,1].
++        private sealed class MineBand
++        {
++            private readonly BiTreeRootNode cliff;
++            private readonly int[] spans;
++            private readonly Matrix local;
++            private readonly Vector3 extent;
++            internal readonly System.Collections.Generic.List<Surface> Pieces =
++                new System.Collections.Generic.List<Surface>();
++
++            internal MineBand(GameScene scene, int tree, int[] ranges, Vector3 radius,
++                float slopeY, float slopeZ, float offset, float y, float halfY, float z, float halfZ)
++            {
++                cliff = (BiTreeRootNode)scene.Model.Trees[tree];
++                spans = ranges;
++                extent = radius;
++                local = new Matrix(1,0,0,0,
++                    -slopeY,1 / halfY,0,0,
++                    -slopeZ,0,1 / halfZ,0,
++                    -offset,-y / halfY,-z / halfZ,1);
++            }
++
++            internal void Place(Vector3 center, Vector3 across, Vector3 relief, Vector3 along)
++            {
++                Matrix place = new Matrix(
++                    relief.X,relief.Y,relief.Z,0,
++                    across.X,across.Y,across.Z,0,
++                    along.X,along.Y,along.Z,0,
++                    center.X,center.Y,center.Z,1);
++                Vector3 pad = Vector3.Max(relief,-relief) * extent.X +
++                    Vector3.Max(across,-across) * extent.Y +
++                    Vector3.Max(along,-along) * extent.Z + new Vector3(.05f);
++                Pieces.Add(new Surface(cliff,spans,local * place,
++                    new BoundingBox(center-pad,center+pad)).WithoutVertexTint());
++            }
++        }
++
++        private static Surface[] RailDrift(GameScene scene)
++        {
++            MineBand rock = new MineBand(scene,18,new int[]{2821,15,2877,32,2937,32,2981,14},
++                new Vector3(1.97f,1.08f,1.27f),-0.009f,-0.269f,-16.932f,11,9.3f,-44.5f,18.3f);
++            // Approach above the rail track, following the bend.
++            rock.Place(new Vector3(-5,13,-37),new Vector3(11,2.4f,0),
++                new Vector3(0,1,0),new Vector3(-8,0.1f,46));
++            rock.Place(new Vector3(14,13,-37),new Vector3(-12,2.8f,0),
++                new Vector3(0,0.95f,0),new Vector3(-8,0.1f,46));
++            // The transverse passage at the blocked track.
++            rock.Place(new Vector3(32,13.8f,-80),new Vector3(0,-2.7f,21),
++                new Vector3(0,1.1f,0),new Vector3(29,0,4));
++            // Join both sides above the crane and the secret ledge.
++            rock.Place(new Vector3(55,14.4f,-113),new Vector3(14,2.5f,0),
++                new Vector3(0,-1.05f,0),new Vector3(-5,0,39));
++            rock.Place(new Vector3(80,14.2f,-113),new Vector3(-14,2.7f,0),
++                new Vector3(0,1.12f,0),new Vector3(-5,0,39));
++            // Leave the door and exit area clear.
++            rock.Place(new Vector3(55,13.2f,-157),new Vector3(11,1.2f,0),
++                new Vector3(0,1.05f,0),new Vector3(5,0,22));
++            // Turn back past the two ends of the tracks.
++            rock.Place(new Vector3(0,9,8),new Vector3(0,12,0),
++                new Vector3(0,0,1.1f),new Vector3(26,0,1.25f));
++            rock.Place(new Vector3(-15,7,5),new Vector3(0,11,0),
++                new Vector3(0.72f,0,0),new Vector3(-1,0,9));
++            rock.Place(new Vector3(15,7,5),new Vector3(0,11,0),
++                new Vector3(-0.72f,0,0),new Vector3(1,0,9));
++            rock.Place(new Vector3(52,9,-174),new Vector3(0,12,0),
++                new Vector3(0,0,-1.5f),new Vector3(12,0,-2.6f));
++            // The floor stops just beyond start2 and start3. Fold it back
++            // below its final edge to meet the recessed rock behind the party.
++            rock.Pieces.Add(new Surface((BiTreeRootNode)scene.Model.Trees[17],new int[]{0,72},
++                Matrix.CreateScale(1.73f,.06f,-.73f) * Matrix.CreateTranslation(0,-.416f,1.42f),
++                new BoundingBox(new Vector3(-19.4f,-0.5f,-0.5f),new Vector3(19.1f,-0.4f,18.4f)),true));
++            return rock.Pieces.ToArray();
++        }
++
++        private static Surface[] PlatformShaft(GameScene scene)
++        {
++            MineBand rock = new MineBand(scene,4,new int[]{5539,6,6068,101,6187,33,6565,5,6572,2,6649,22},
++                new Vector3(1.78f,1.88f,1.49f),0.018f,0.003f,18.074f,6.8f,6,-12.5f,20.2f);
++            // Continue the back wall behind the entrance and the secret alcove.
++            rock.Place(new Vector3(-37,-3,27),new Vector3(0,22,0),
++                new Vector3(0,0,1.85f),new Vector3(66,0,-4));
++            rock.Place(new Vector3(27,2,23),new Vector3(0,16,0),
++                new Vector3(1,0,0),new Vector3(3,0,12));
++            // Close the far break beyond the falling platform.
++            rock.Place(new Vector3(-101,1,-29),new Vector3(0,16,0),
++                new Vector3(1.6f,0,0),new Vector3(-1,0,64));
++            // A rear face past the far exit.
++            rock.Place(new Vector3(15,6,-105),new Vector3(0,15,0),
++                new Vector3(0,0,-1.1f),new Vector3(22,0,4));
++            // Vault across the outer ledges, keeping the shaft below open.
++            rock.Place(new Vector3(-84,13,-39),new Vector3(21,5,0),
++                new Vector3(0,1.15f,0),new Vector3(2,0,70));
++            rock.Place(new Vector3(-41,19,-39),new Vector3(-26,-1.5f,0),
++                new Vector3(0,1.5f,0),new Vector3(2,0,70));
++            rock.Place(new Vector3(5,16,-39),new Vector3(-24,4,0),
++                new Vector3(0,-1.1f,0),new Vector3(2,0,70));
++            return rock.Pieces.ToArray();
++        }
++
++        private static Surface[] BridgeCavern(GameScene scene)
++        {
++            MineBand rock = new MineBand(scene,17,new int[]{378,28,432,24,492,12,1053,2,1114,3},
++                new Vector3(4.45f,1.74f,1.24f),0.74f,-0.08f,34.63f,9.25f,5.08f,-88.5f,18.25f);
++            // Approach to the water. Stay above the side tunnels.
++            rock.Place(new Vector3(-10,14.4f,-29),new Vector3(23,3.8f,0),
++                new Vector3(0,0.45f,0),new Vector3(-12,-1.4f,45));
++            rock.Place(new Vector3(28,14.4f,-29),new Vector3(-19,3.8f,0),
++                new Vector3(0,-0.55f,0),new Vector3(-12,-1.4f,45));
++            // The high span above the drawbridge and lock.
++            rock.Place(new Vector3(-6,15.8f,-89),new Vector3(26,4.4f,0),
++                new Vector3(0,0.53f,0),new Vector3(-3,0,49));
++            rock.Place(new Vector3(41,15.8f,-89),new Vector3(-25,4.4f,0),
++                new Vector3(0,-0.55f,0),new Vector3(-3,0,49));
++            // Rise past the far gate.
++            rock.Place(new Vector3(31,15.3f,-146),new Vector3(14,2.2f,0),
++                new Vector3(0,0.37f,0),new Vector3(-6,0,28));
++            rock.Place(new Vector3(54,15.6f,-146),new Vector3(-14,2.6f,0),
++                new Vector3(0,-0.35f,0),new Vector3(-6,0,28));
++            // Recessed return over the southern mine mouth.
++            rock.Place(new Vector3(1,15,16),new Vector3(0,8,0),
++                new Vector3(0,0,0.4f),new Vector3(24,0,2));
++            // Recess over the far arc, clear of the door animation.
++            rock.Place(new Vector3(7,16,-131),new Vector3(0,7,0),
++                new Vector3(0,0,-0.55f),new Vector3(24,0,-7));
++            return rock.Pieces.ToArray();
++        }
++
++        private static Surface[] CultChamber(GameScene scene)
++        {
++            MineBand rock = new MineBand(scene,31,new int[]{3538,10,3605,18,3924,11,4156,8,4426,26,4874,11,4887,8},
++                new Vector3(4.32f,1.33f,2.31f),-0.15f,-0.28f,-7,4.1f,8.8f,31.05f,4.45f);
++            // The high crown meets the native stalactites.
++            rock.Place(new Vector3(0,27,-2),new Vector3(24,0,0),
++                new Vector3(0,1.1f,0),new Vector3(0,-0.8f,17));
++            // Fold the rock behind the seated spectators.
++            rock.Place(new Vector3(-27,18,-1),new Vector3(0,0,31),
++                new Vector3(0,-0.9f,0),new Vector3(-11,-9,0));
++            rock.Place(new Vector3(29,18,0),new Vector3(0,0,-31),
++                new Vector3(0,-0.9f,0),new Vector3(13,-9,0));
++            rock.Place(new Vector3(-3,18.75f,24),new Vector3(36,-0.8f,0),
++                new Vector3(0,-0.8f,0),new Vector3(0,-9,11));
++            rock.Place(new Vector3(3,20.8f,-22),new Vector3(-35,-0.3f,0),
++                new Vector3(0,-0.72f,0),new Vector3(0,-7.8f,-11));
++            // Turn past the ends of the staircases.
++            rock.Place(new Vector3(-12,-1,38),new Vector3(0,19,4),
++                new Vector3(0,0,0.6f),new Vector3(19,0,8));
++            rock.Place(new Vector3(15,5,-45),new Vector3(0,15,0),
++                new Vector3(0,0,-1),new Vector3(-23,0,-6));
++            return rock.Pieces.ToArray();
++        }
++
+         private CastleDungeon(GameScene scene, string model)
+         {
++            if (model == MineDrift)
++            {
++                surfaces = RailDrift(scene);
++                return;
++            }
++            if (model == MineShaft)
++            {
++                surfaces = PlatformShaft(scene);
++                return;
++            }
++            if (model == MineBridge)
++            {
++                surfaces = BridgeCavern(scene);
++                return;
++            }
++            if (model == MineCult)
++            {
++                surfaces = CultChamber(scene);
++                return;
++            }
+             if (model == Scaffold)
+             {
+                 // startd3 is over the open slot between planks on arena D.

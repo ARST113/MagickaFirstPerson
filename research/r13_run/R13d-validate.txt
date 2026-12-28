@@ -1,0 +1,50 @@
+PASS: 14 relative-mouse regression assertions
+PASS: FPS button state, 17 checks
+PASS targeted V / LMB / RMB: 2859 checks
+PASS sword stroke: four attacks, seven timings, 28028 samples, shared socket, wrist seam, pommel clearance, single contact, sleeve fit at 3 FOVs, 101 staff poses
+PASS Space landing lifecycle: 20 checks; no animation lock, repeated jumps and native guards
+PASS geometry lifecycle: gating, reuse, scene/device switch, release, failure recovery
+PASS ownership/source: 11 checks; forced states preserved, swapped models rejected
+PASS vertex layout: 130 checks (identity 60, blend 80, packed colour, reject unknown)
+PASS sky: FPS/indoor/authored guards, perspective rays, translation invariance
+PASS XNA 3.1 arm material, two native maps, ps_3_0, 784 bytes
+PASS castle return: 384 cases, one matching offline transition
+PASS release: previous WASD cannot override stop after losing player/focus
+PASS cutscene ownership: 32 policy cases and compiled hook linkage
+KeyboardMouseController.Update: pre=1, post=5
+FPS button queries routed: 12
+FPS-only native mouse routing: direction=2, move=1, warp=1, cursor visibility=9; spell/action paths retained
+Counter.InternalMet: offline castle return guard=1
+KeyboardMouseController.GetMousePick: FPS ray fallback hook=1
+MagickCamera.Update: first-person pose hook=1
+Character.UpdateRenderData: body-only queue suppression hooks=2
+Pickable.Update: local equipped world/outline suppression hooks=2
+SpraySpell.CastForce particle anchor=1
+SpraySpell.CastUpdate particle anchor=1
+LightningBolt.Cast: first bolt visual anchors=2
+Railgun.Update: source light and particle plus both beam renderers
+Game.Draw: reticle after RenderScene=1
+Game.Draw: framebuffer probe and completed native Present path hooks=2
+Game.Draw: native EndDraw replaced by instrumented single Present=1
+Game.Update: logic completion diagnostic hook=1
+Game.DeviceResetting: render diagnostics and native viewmodel reset hooks=2
+Game.Draw: one capture/recenter per frame; native wait loop reuses snapshot
+Game.Draw: native level geometry before RenderScene hook=1
+Tome: Paradox legal notice skip hook=1
+AnimationActions.Move: FPS animation push suppression hook=1
+Verified vertical aim: 8 hooks, 6 methods
+Patched output SHA256: C9B7A39AA017E71213988B5E358E6C6EE4540121B1E85AA744EC519A63E86009
+Output: D:\SteamLibrary\steamapps\common\Magicka\FirstPersonMod\research\r13_run\R13d\Magicka.FPS.staged.exe
+DrawDepth: render both faces when first-person enabled
+Draw: render both faces when first-person enabled
+PointLight: isolated light volume hook
+RenderScene: indoor light buffer hook
+DrawAdditive: fallback sky background hook=1
+PolygonHead staged SHA256: 7EA188FA689B0EA5D5F491895020EC626F51BCCD77C3CB26125C5092CA959D5D
+PASS staff effects: spray, bolt and beam. Only new local copies are passed by reference to BeamVisual
+PASS: render capture/Present diagnostics, native FPS routing and 18 spell/action call counts
+PASS staged IL: exact render Scene/channel, geometry before RenderScene, original arguments restored
+PASS runtime mouse ownership: polling confined to render snapshot; warps confined to snapshot/native fallback
+PASS CLR2 FPS jump state: native CharacterBody bindings and OnEnter/Update JIT; no game/device initialized
+PASS CLR2 JIT: patched Game.Draw, Railgun.Update and geometry hooks; no game/device initialized
+OFFLINE_CHECKS_PASSED; game was not started

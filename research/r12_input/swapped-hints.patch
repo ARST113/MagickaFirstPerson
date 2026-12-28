@@ -1,0 +1,11 @@
+--- a/FirstPersonMod/src/RuntimeHooks.cs
++++ b/FirstPersonMod/src/RuntimeHooks.cs
+@@ -264,4 +264,8 @@
+         {
+             if (!sEnabled || !sRemapped || !FpsLayout || String.IsNullOrEmpty(text)) return text;
++            // Force and Area hints can include an element flag in the same animation.
++            if (Swapped && (animation & (0x0800 | 0x1000)) != 0)
++                text = text.Replace("правую кнопку мыши", "левую кнопку мыши")
++                    .Replace("Right Mouse Button", "Left Mouse Button");
+             if (animation == 16)
+                 return text.Replace("клавиши W", "клавиши 2").Replace("pressing W", "pressing 2");

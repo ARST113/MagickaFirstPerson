@@ -1,0 +1,56 @@
+diff --git a/FirstPersonMod/src/CastleDungeon.cs b/FirstPersonMod/src/CastleDungeon.cs
+--- a/FirstPersonMod/src/CastleDungeon.cs
++++ b/FirstPersonMod/src/CastleDungeon.cs
+@@ -1616,6 +1616,13 @@
+             RenderDeferredEffect path = ((BiTreeRootNode)scene.Model.Trees[1]).Effect as RenderDeferredEffect;
+             for (int i=0; i<surfaces.Length; ++i)
+                 surfaces[i].AlcoveMaterial(alcoveVertices,i == 1 ? path : null);
++            // The pine across the path is below the cliff. From the book
++            // only its trunk faces us. Draw the backs of its original leaf
++            // cards with their own cutout, leaving bark and other trees alone.
++            BiTreeRootNode pine = (BiTreeRootNode)scene.Model.Trees[19];
++            if (pine.Visible && pine.Sway == 0)
++                alcovePine = new Surface(pine,new int[]{330,4,360,232},Matrix.Identity,
++                    new BoundingBox(new Vector3(-17.2f,-4.7f,15.7f),new Vector3(-12,3,20.9f)),true).BackFaces();
+         }
+ 
+         // A seven-triangle cap in the stock cliff hides the space behind
+@@ -1625,7 +1632,7 @@
+         private IndexBuffer alcoveOpening;
+         private AlcoveDraw[] alcoveDraws;
+         private VertexBuffer alcoveRim, alcoveLip;
+-        private Surface alcoveCollar;
++        private Surface alcoveCollar, alcovePine;
+ 
+         private void PrepareOpening(GameScene scene, BiTreeRootNode cliff, float[] data, float[] lip)
+         {
+@@ -2332,6 +2339,7 @@
+             foreach (Surface surface in surfaces) scene.AddRenderableObject(channel, surface);
+             if (mineTint != null)
+                 foreach (TunnelPart part in mineTint) AlcoveDraw.Attach(this,scene,channel,part);
++            if (alcovePine != null) scene.AddRenderableObject(channel,alcovePine);
+             if (alcoveOpening != null && AlcoveDraw.Attach(this,scene,channel,null))
+                 scene.AddRenderableObject(channel,alcoveCollar);
+             tunnelVisible = false;
+@@ -2394,6 +2402,12 @@
+                 if (nativeLight) return;
+                 material.EmissiveAmount0 = Math.Max(material.EmissiveAmount0,
+                     Math.Min(RuntimeHooks.EnclosureEmissive, .075f));
++            }
++            private bool backOnly;
++            internal Surface BackFaces()
++            {
++                backOnly = true;
++                return this;
+             }
+             internal Surface WithoutVertexTint()
+             {
+@@ -2461,7 +2475,7 @@
+                     effect.CommitChanges();
+                     // A reflection reverses winding. Limit this change to these
+                     // draws, including the matching depth prepass.
+-                    device.RenderState.CullMode = CullMode.None;
++                    device.RenderState.CullMode = backOnly ? CullMode.CullClockwiseFace : CullMode.None;
+                     for (int i=0; i<ranges.Length; i+=2)
+                         device.DrawIndexedPrimitives(PrimitiveType.TriangleList,0,0,
+                             Vertices.SizeInBytes / VertexStride,3*ranges[i],ranges[i+1]);

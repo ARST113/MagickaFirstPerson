@@ -1,0 +1,64 @@
+--- a/FirstPersonMod/src/NativeHandsCandidate.cs
++++ b/FirstPersonMod/src/NativeHandsCandidate.cs
+@@ -396,6 +396,9 @@
+ 
+         private static SwordStroke BladeMotion(Item weapon, float time, float contact)
+         {
++            if (weapon != null && String.Equals(weapon.Name, "weapon_excalibur",
++                StringComparison.OrdinalIgnoreCase))
++                return SwordStroke.Excalibur(time, contact, cut, ViewmodelFovRadians);
+             if (weapon != null && String.Equals(weapon.Name, "weapon_blade_of_chill",
+                 StringComparison.OrdinalIgnoreCase))
+                 return SwordStroke.Chill(time, contact, cut, ViewmodelFovRadians);
+--- a/FirstPersonMod/src/SwordStroke.cs
++++ b/FirstPersonMod/src/SwordStroke.cs
+@@ -171,6 +171,49 @@
+             return Curve(low,trail,rise,Ready,Ease((time-brake)/(1f-brake)));
+         }
+ 
++        // Excalibur keeps its stone. Set the whole rigid grip farther away,
++        // keeping the hand in the same part of the frame as the FOV changes.
++        internal static SwordStroke Excalibur(float time, float contact, SwordCut cut, float fov)
++        {
++            float depth = MathHelper.Clamp(.726543f / (float)Math.Tan(fov*.5f), .86f, 1.21f);
++            SwordStroke ready = new SwordStroke(.669f,-.625f,-1.25f*depth, .100f,.855f,-.518f, .63f,0f);
++            if (!(time > 0f && time < 1f)) return ready;
++            contact = MathHelper.Clamp(contact,.15f,.72f);
++            // Keep a long wind-up on the stock clip without snapping on short clips.
++            float lift = contact - Math.Min(.163f, contact*.47f);
++            float brake = Math.Min((1f-contact)*.39f,(contact-lift)*.72f);
++            float side = cut == SwordCut.Forehand ? 1f : cut == SwordCut.Return ? -1f : 0f;
++            float dip = cut == SwordCut.Thrust ? .12f : 0f;
++            SwordStroke high = new SwordStroke(.701f+.023f*side,-.499f-dip,-1.34f*depth,
++                -.003f+.060f*side,.917f,-.397f-dip, .41f+.045f*side,.26f);
++            if (time < lift) return Curve(ready,ready,high,high,time/lift);
++
++            // The centre of the 102 stone vertices' bounds after attach0
++            // alignment and the stock 1.02 * 1.14 scale crosses the sight.
++            SwordStroke hit = new SwordStroke(.383986f,-.697289f,-1.3f*depth,
++                -.44f,.60f,-.67f, .13f,.89f);
++            SwordStroke lead = new SwordStroke(.54f,-.475f-.8f*dip,-1.405f*depth,
++                -.293f+.06f*side,.804f,-.518f-dip, .226f+.018f*side,.69f);
++            if (time < contact) return Curve(high,high,lead,hit,(time-lift)/(contact-lift));
++            SwordStroke low = new SwordStroke(.202f,-.804f,-1.33f*depth,
++                -.53f-.040f*side,.278f,-.805f, -.085f,.93f);
++            if (time < contact+brake)
++            {
++                // Carry the same velocity through impact before braking.
++                float k = brake/(contact-lift);
++                SwordStroke through = hit;
++                through.Grip += (hit.Grip-lead.Grip)*k;
++                through.Blade += (hit.Blade-lead.Blade)*k;
++                through.Roll += (hit.Roll-lead.Roll)*k;
++                through.Reach += (hit.Reach-lead.Reach)*k;
++                return Curve(hit,through,low,low,(time-contact)/brake);
++            }
++            // Recover from below and outside the sight, elbow first.
++            SwordStroke trail = new SwordStroke(.59f,-.88f,-1.31f*depth, -.145f,.149f,-.955f, -.03f,.58f);
++            SwordStroke rise = new SwordStroke(.681f,-.79f,-1.24f*depth, .12f,.35f,-.922f, .369f,.17f);
++            return Curve(low,trail,rise,ready,Ease((time-contact-brake)/(1f-contact-brake)));
++        }
++
+         // Gungnir points forward even between attacks. Keep its long tail
+         // clear of the eye and drive the point along the shaft.
+         internal static SwordStroke Gungnir(float time, float contact)

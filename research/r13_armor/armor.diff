@@ -1,0 +1,45 @@
+diff --git a/tools/PatchMagicka.cs b/tools/PatchMagicka.cs
+index 98372e2..679a6a4 100644
+--- a/tools/PatchMagicka.cs
++++ b/tools/PatchMagicka.cs
+@@ -394,8 +394,30 @@ internal static class PatchMagicka
+             processor.InsertBefore(call, processor.Create(OpCodes.Pop)); // Scene
+             processor.InsertBefore(call, processor.Create(OpCodes.Br, call.Next));
+         }
++        // Earth, Ice and IcedEarth share a skinned shell. Carry the local FPS
++        // decision on this character's current render channel. Keep the queue,
++        // DrawShadow, normal shield and all combat/status updates intact.
++        var shell = method.DeclaringType.NestedTypes.Single(t => t.Name == "BarrierSkinRenderData");
++        var local = method.Body.Variables.Single(v => v.VariableType.FullName == shell.FullName);
++        var store = method.Body.Instructions.Single(i => i.OpCode == OpCodes.Stloc && i.Operand == local);
++        if (store.Previous.OpCode != OpCodes.Ldelem_Ref)
++            throw new InvalidOperationException("Unexpected armor render channel");
++        var hidden = new FieldDefinition("HideFpsShell", FieldAttributes.Assembly, method.Module.TypeSystem.Boolean);
++        shell.Fields.Add(hidden);
++        processor.InsertBefore(store, processor.Create(OpCodes.Dup));
++        processor.InsertBefore(store, processor.Create(OpCodes.Ldarg_0));
++        processor.InsertBefore(store, processor.Create(OpCodes.Call, hook));
++        processor.InsertBefore(store, processor.Create(OpCodes.Stfld, hidden));
++
++        var draw = shell.Methods.Single(m => m.Name == "Draw" && m.Parameters.Count == 2);
++        var il = draw.Body.GetILProcessor();
++        var first = draw.Body.Instructions[0];
++        il.InsertBefore(first, il.Create(OpCodes.Ldarg_0));
++        il.InsertBefore(first, il.Create(OpCodes.Ldfld, hidden));
++        il.InsertBefore(first, il.Create(OpCodes.Brfalse_S, first));
++        il.InsertBefore(first, il.Create(OpCodes.Ret));
+         method.Body.OptimizeMacros();
+-        Console.WriteLine("Character.UpdateRenderData: body-only queue suppression hooks=2");
++        Console.WriteLine("Character.UpdateRenderData: body queues=2, armor draw guard=1");
+     }
+ 
+     // Suppress the original world-mesh enqueue for the local avatar's equipped
+@@ -1178,7 +1200,7 @@ internal static class PatchMagicka
+                     camera.Body.Instructions.Count(i => i.Operand is MethodReference &&
+                     ((MethodReference)i.Operand).Name == "CameraPose") != 1 ||
+                     character.Body.Instructions.Count(i => i.Operand is MethodReference &&
+-                    ((MethodReference)i.Operand).Name == "HideThirdPersonBody") != 2 ||
++                    ((MethodReference)i.Operand).Name == "HideThirdPersonBody") != 3 ||
+                     pickable.Body.Instructions.Count(i => i.Operand is MethodReference &&
+                         ((MethodReference)i.Operand).Name == "HideEquippedWorldItem") != 2 ||
+                     draw.Body.Instructions.Count(i => i.Operand is MethodReference &&

@@ -1,0 +1,110 @@
+--- a/src/SwordStroke.cs
++++ b/src/SwordStroke.cs
+@@ -171,6 +171,45 @@
+             return Curve(low,trail,rise,Ready,Ease((time-brake)/(1f-brake)));
+         }
+ 
++        // Gungnir points forward even between attacks. Keep its long tail
++        // clear of the eye and drive the point along the shaft.
++        internal static SwordStroke Gungnir(float time, float contact)
++        {
++            SwordStroke guard = new SwordStroke(.69f,-.47f,-1.03f, -.03f,.442f,-.895f, 1.54f,0f);
++            if (!(time > 0f && time < 1f)) return guard;
++            contact = MathHelper.Clamp(contact,.15f,.72f);
++            float launch = contact*.32f;
++            SwordStroke draw = new SwordStroke(.757f,-.474f,-.93f, -.126f,.275f,-.953f, 1.64f,0f);
++            if (time < launch) return Curve(guard,guard,draw,draw,time/launch);
++
++            // gungnr_0's actual point after the half-turn and 1.02 * 1.14
++            // scale is (-.00018,1.87902,.00035). It meets the sight at z=-3.35.
++            SwordStroke hit = new SwordStroke(.40965f,-.44932f,-1.57208f, -.22f,.241f,-.954f, 1.76f,.86f);
++            float push = contact-launch;
++            if (time < contact)
++            {
++                SwordStroke lead = hit;
++                lead.Grip -= hit.Blade*.24f;
++                lead.Reach = .67f;
++                return Curve(draw,draw,lead,hit,(time-launch)/push);
++            }
++            float brake = Math.Min(push*.48f,(1f-contact)*.32f);
++            SwordStroke full = hit;
++            full.Grip += hit.Blade*.169f;
++            full.Reach = 1f;
++            if (time < contact+brake)
++            {
++                SwordStroke through = hit;
++                through.Grip += hit.Blade*(.24f*brake/push);
++                through.Reach += .19f*brake/push;
++                return Curve(hit,through,full,full,(time-contact)/brake);
++            }
++            float back = (time-contact-brake)/(1f-contact-brake);
++            SwordStroke low = new SwordStroke(.721f,-.593f,-.91f, -.135f,.26f,-.956f, 1.75f,.06f);
++            if (back < .58f) return Curve(full,full,low,low,back/.58f);
++            return Curve(low,low,guard,guard,(back-.58f)/.42f);
++        }
++
+         internal static SwordStroke Sample(float time, float contact)
+         {
+             return Sample(time,contact,SwordCut.Forehand);
+--- a/src/NativeHandsCandidate.cs
++++ b/src/NativeHandsCandidate.cs
+@@ -388,20 +388,28 @@
+             sGroundContactSeconds = 0f;
+         }
+ 
++        private static bool IsGungnir(Item weapon)
++        {
++            return weapon != null && String.Equals(weapon.Name, "weapon_gungnr",
++                StringComparison.OrdinalIgnoreCase);
++        }
++
+         // Follow the current attack clip. Clicks during dialogue and interaction
+         // never enter AttackState and must not trigger a viewmodel swing.
+         private static SwordStroke Swing(Avatar avatar, Type stateType, Item weapon)
+         {
++            bool spear = IsGungnir(weapon);
+             XNAnimation.Controllers.AnimationController controller = avatar.AnimationController;
+             if (sWeapon == null || avatar.WieldingGun || avatar.Dead || controller == null ||
+                 stateType == null || stateType != sNativeAttackStateType ||
+                 controller.AnimationClip == null || controller.CrossFadeEnabled)
+             {
+                 timedClip = null;
+-                return SwordStroke.Sample(0f,.4f);
++                return spear ? SwordStroke.Gungnir(0f,.4f) : SwordStroke.Sample(0f,.4f);
+             }
+             float duration = controller.AnimationClip.Duration;
+-            if (!(duration > .001f)) return SwordStroke.Sample(0f,.4f);
++            if (!(duration > .001f))
++                return spear ? SwordStroke.Gungnir(0f,.4f) : SwordStroke.Sample(0f,.4f);
+             float t = controller.Time / duration;
+             if (!Object.ReferenceEquals(timedClip,controller.AnimationClip) || t < lastClipTime - .15f)
+             {
+@@ -432,6 +440,7 @@
+                     }
+             }
+             lastClipTime = t;
++            if (spear) return SwordStroke.Gungnir(t,contactTime);
+             if (weapon != null && String.Equals(weapon.Name, "weapon_warhammer",
+                 StringComparison.OrdinalIgnoreCase))
+                 return SwordStroke.Hammer(t,contactTime);
+@@ -639,7 +648,9 @@
+                 float magnification = String.Equals(weapon.Name, "weapon_blade_of_surt",
+                     StringComparison.OrdinalIgnoreCase) ? 1.035f : 1.14f;
+                 weaponVisual = Matrix.CreateScale(WeaponVisualScale*magnification) *
+-                    AimAxis(axis,Vector3.Up) * grip;
++                    // Gungnir has its point on -Y and attach0 near the palm.
++                    (IsGungnir(weapon) ? Matrix.CreateRotationX(MathHelper.Pi) :
++                        AimAxis(axis,Vector3.Up)) * grip;
+             }
+             else
+             {
+@@ -792,7 +803,8 @@
+             // the private depth in the prepass and tests it in the colour pass.
+             if (sStaff != null && staff != null)
+                 sStaff.Draw(staffVisual, projection, visibility);
+-            if (sWeapon != null && weapon != null)
++            // Item hides Gungnir during the native missile's flight.
++            if (sWeapon != null && weapon != null && (!IsGungnir(weapon) || weapon.Visible))
+                 sWeapon.Draw(weaponVisual, projection, visibility);
+             sLeft.Draw(leftView, projection, visibility, true, sAnimationPose.CastAmount,
+                 sStaff != null && staff != null);

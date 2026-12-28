@@ -1,0 +1,87 @@
+--- a/src/CastleDungeon.cs
++++ b/src/CastleDungeon.cs
+@@ -2156,6 +2156,68 @@
+             public void DrawShadow(Effect effect, BoundingFrustum view) { native.DrawShadow(effect,view); }
+         }
+ 
++        // nh_s2, tree 0. The near bank has just the bevel of its cliff.
++        // Its 32 segments share stone00/cliff03 with the opposite bank.
++        // Reflect that last row downward in a private buffer. Anchor every
++        // bend to its actual lower edge, including the split vertex at X=31.42.
++        private VertexBuffer marketBank;
++        private static bool FoldMarketBank(float[] data)
++        {
++            if (data == null || data.Length != 517*20) return false;
++            int[] pairs = {
++                257,344, 258,321, 261,343, 262,340, 265,342, 266,335, 269,337,
++                270,308, 273,329, 274,311, 277,327, 278,328, 281,326, 282,314,
++                285,324, 286,325, 289,323, 290,317, 293,316, 294,318, 297,313,
++                298,315, 301,310, 302,312, 305,307, 306,309, 320,319, 330,331,
++                334,333, 339,338, 459,458, 467,469, 471,470, 476,478 };
++            for (int j=0; j<pairs.Length; j+=2)
++            {
++                int foot = pairs[j]*20, edge = pairs[j+1]*20;
++                if (!(data[foot+1] > -.40f && data[foot+1] < -.25f &&
++                      data[edge+1] > -1.24f && data[edge+1] < -1.17f)) return false;
++                Array.Copy(data,edge,data,foot,20);
++                // Match the opposite cliff's depth and 0.153 UV repeats per
++                // metre. On this bank the cliff atlas runs down negative U.
++                float drop = data[edge+1] + 88.07f;
++                data[foot+1] = -88.07f;
++                data[foot+6] += .105f*drop;
++                data[foot+7] -= .107f*drop;
++                data[foot+12] -= .153f*drop;
++                data[foot+11] = 1f;
++            }
++            return true;
++        }
++
++        private Surface[] MarketBank(GameScene scene)
++        {
++            BiTreeRootNode cliff = (BiTreeRootNode)scene.Model.Trees[0];
++            VertexBuffer source = cliff.VertexBuffer;
++            if (cliff.VertexStride != 80 || source.SizeInBytes != 517*80 ||
++                source.BufferUsage != BufferUsage.None) return new Surface[0];
++            VertexBuffer copy = null;
++            try
++            {
++                float[] data = new float[517*20];
++                source.GetData<float>(data);
++                if (!FoldMarketBank(data)) return new Surface[0];
++                int[] ranges = {
++                    359,2, 363,4, 369,4, 375,4, 381,4, 387,4, 393,4, 399,4, 405,4,
++                    411,4, 417,4, 423,4, 429,4, 435,2, 544,2, 570,2, 580,4, 590,2, 595,2 };
++                Surface wall = new Surface(cliff,ranges,Matrix.Identity,
++                    new BoundingBox(new Vector3(-64,-89,-59),new Vector3(70,-1,-30)),true);
++                copy = new VertexBuffer(source.GraphicsDevice,source.SizeInBytes,BufferUsage.None);
++                copy.SetData<float>(data);
++                wall.TunnelBuffer(copy,null);
++                marketBank = copy;
++                copy = null;
++                return new Surface[] { wall };
++            }
++            catch (InvalidOperationException) { }
++            catch (NotSupportedException) { }
++            finally { if (copy != null) copy.Dispose(); }
++            return new Surface[0];
++        }
++
+         private CastleDungeon(GameScene scene, string model)
+         {
+             if (model == NiflheimMarket)
+@@ -2163,6 +2225,7 @@
+                 surfaces = new Surface[0];
+                 if (scene.PlayState == null ||
+                     scene.PlayState.GameType != Magicka.GameLogic.GameStates.GameType.Campaign) return;
++                surfaces = MarketBank(scene);
+                 TunnelPart niches = new TunnelPart();
+                 try
+                 {
+@@ -2616,6 +2679,7 @@
+             if (alcoveOpening != null) { alcoveOpening.Dispose(); alcoveOpening = null; }
+             if (alcoveVertices != null) { alcoveVertices.Dispose(); alcoveVertices = null; }
+             if (stairWall != null) { stairWall.Dispose(); stairWall = null; }
++            if (marketBank != null) { marketBank.Dispose(); marketBank = null; }
+         }
+ 
+         private sealed class Surface : IRenderableObject

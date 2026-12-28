@@ -1,0 +1,20 @@
+--- a/src/SwordStroke.cs
++++ b/src/SwordStroke.cs
+@@ -162,7 +162,7 @@
+ 
+             // Continue the grip and the angular velocity through the marker.
+             float brake = Math.Min(.137f,swing*.84f);
+-            SwordStroke low = new SwordStroke(.013f,-.59f,-1.17f, -.52f,-.53f,-.67f, 2.95f,.84f);
++            SwordStroke low = new SwordStroke(.013f,-.564f,-1.17f, -.52f,-.53f,-.67f, 2.95f,.84f);
+             if (time < contact+brake)
+             {
+                 float k = brake/swing;
+@@ -174,7 +174,7 @@
+                 return Curve(hit,through,low,low,(time-contact)/brake);
+             }
+             float settle = Math.Min(.285f,1f-contact-brake);
+-            SwordStroke tuck = new SwordStroke(.75f,-.59f,-.985f, .43f,.12f,-.89f, 1.35f,.2f);
++            SwordStroke tuck = new SwordStroke(.75f,-.473f,-.985f, .43f,.12f,-.89f, 1.35f,.2f);
+             return Curve(low,low,tuck,guard,Ease((time-contact-brake)/settle));
+         }
+ 

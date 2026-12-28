@@ -1,0 +1,229 @@
+--- a/FirstPersonMod/src/RuntimeHooks.cs
++++ b/FirstPersonMod/src/RuntimeHooks.cs
+@@ -253,6 +253,85 @@
+ 
+         internal static int AimCursor { get { return sAimCursor; } }
+         private static bool sCombatHud = true;
++        // Immutable hit-time bearing. Keep no entity, origin, distance or target.
++        private static bool sDamageDirection = true;
++        private sealed class DamageCue
++        {
++            internal readonly int Tick;
++            internal readonly float Bearing;
++            internal DamageCue(int tick, float bearing) { Tick = tick; Bearing = bearing; }
++        }
++        private static DamageCue sDamageCue;
++
++        private static bool OutsideView(float angle, float fov, float aspect)
++        {
++            // Horizontal sector only. Looking down at a sword must not turn a
++            // frontal attack into a warning about someone behind the player.
++            return fov > 0f && fov < MathHelper.Pi && aspect > 0f &&
++                Math.Abs(angle) > Math.Atan(Math.Tan(fov * .5f) * aspect);
++        }
++
++        public static void DamageTaken(Avatar victim, Entity source, Vector3 origin,
++            float before, DamageResult result, Magicka.Network.NetworkState mode)
++        {
++            if (!sDamageDirection || !sCombatHud || victim == null ||
++                !Object.ReferenceEquals(victim,sAvatar) ||
++                (result & DamageResult.Damaged) == 0 || !(victim.HitPoints < before)) return;
++            // A confirmed new hit replaces the last one even if it is in view.
++            Interlocked.Exchange(ref sDamageCue,null);
++            try
++            {
++                Camera camera = sSavedCamera;
++                PlayState state = victim.PlayState;
++                if (mode != Magicka.Network.NetworkState.Offline || Game.Instance.PlayerCount != 1 ||
++                    !RenderActive || !sRemapped || !sDrawActive || !sHaveYaw || camera == null ||
++                    state == null || !state.Initialized || state.IsPaused || state.IsInCutscene ||
++                    victim.Dead || !(victim.HitPoints > 0f) ||
++                    !(source is Magicka.GameLogic.Entities.Character) || Object.ReferenceEquals(source,victim) ||
++                    origin == Vector3.Zero) return;
++                Vector3 offset = origin - victim.Position;
++                float flat = offset.X*offset.X + offset.Z*offset.Z;
++                if (!(flat > .01f) || float.IsInfinity(flat) ||
++                    float.IsNaN(origin.Y) || float.IsInfinity(origin.Y)) return;
++                float bearing = (float)Math.Atan2(offset.X,offset.Z);
++                if (!OutsideView(MathHelper.WrapAngle(sYaw-bearing),camera.Fov,camera.AspectRation)) return;
++                // At high pitch, even an impact at the player's feet may be visible.
++                Vector3 eye = origin-camera.Position;
++                float z = Vector3.Dot(eye,camera.Direction);
++                if (z > 0f)
++                {
++                    Vector3 right = Vector3.Normalize(Vector3.Cross(camera.Direction,Vector3.Up));
++                    float half = z*(float)Math.Tan(camera.Fov*.5f);
++                    if (Math.Abs(Vector3.Dot(eye,right)) <= half*camera.AspectRation &&
++                        Math.Abs(Vector3.Dot(eye,Vector3.Cross(right,camera.Direction))) <= half) return;
++                }
++                Interlocked.Exchange(ref sDamageCue,new DamageCue(Environment.TickCount,bearing));
++            }
++            catch (Exception error) { LogError(error); }
++        }
++
++        internal static bool DamageArrow(out float angle, out byte opacity)
++        {
++            angle=0f;
++            opacity=0;
++            DamageCue cue = sDamageCue;
++            if (cue == null) return false;
++            uint age = unchecked((uint)(Environment.TickCount-cue.Tick));
++            Camera camera = sSavedCamera;
++            Avatar actor = sAvatar;
++            PlayState state = actor == null ? null : actor.PlayState;
++            angle = MathHelper.WrapAngle(sYaw-cue.Bearing);
++            if (age >= 950u || camera == null || !RenderActive || !sRemapped || !sDrawActive ||
++                state == null || state.IsPaused || state.IsInCutscene ||
++                !OutsideView(angle,camera.Fov,camera.AspectRation))
++            {
++                Interlocked.CompareExchange(ref sDamageCue,null,cue);
++                return false;
++            }
++            opacity=(byte)Math.Ceiling(MathHelper.SmoothStep(222f,0f,(age-100f)/850f));
++            return true;
++        }
++
+         internal static Avatar HudAvatar
+         {
+             get { return sCombatHud && HudEnabled && sAvatar != null && !sAvatar.Dead ? sAvatar : null; }
+@@ -2071,6 +2150,8 @@
+                         (value == "1" || value.ToLowerInvariant() == "true");
+                     else if (key == "show_hands") sShowHands =
+                         (value == "1" || value.ToLowerInvariant() == "true");
++                    else if (key == "damage_direction") sDamageDirection =
++                        (value == "1" || value.ToLowerInvariant() == "true");
+                     else if (key == "combat_hud") sCombatHud =
+                         (value == "1" || value.ToLowerInvariant() == "true");
+                     else if (key == "double_sided_geometry") sTwoSidedGeometry =
+@@ -2274,6 +2355,7 @@
+ 
+         private static void RestoreBindings()
+         {
++            Interlocked.Exchange(ref sDamageCue,null);
+             if (sAvatar != null && sHaveYaw && sEnabled)
+             {
+                 PlayState ps = GameStateManager.Instance.CurrentState as PlayState;
+--- a/FirstPersonMod/src/CombatHud.cs
++++ b/FirstPersonMod/src/CombatHud.cs
+@@ -51,6 +51,25 @@
+             }
+         }
+ 
++        // A single outward chevron in the unused space beside the status labels.
++        private static void DamageGlyph(Gdi.Graphics g)
++        {
++            Gdi.Point[] shape = {
++                new Gdi.Point(175,117),new Gdi.Point(200,101),
++                new Gdi.Point(225,117),new Gdi.Point(200,111)
++            };
++            using (Gdi.Pen shade = new Gdi.Pen(Gdi.Color.FromArgb(245,36,13,9),3.6f))
++            using (Gdi.Brush fill = new Gdi.SolidBrush(Gdi.Color.FromArgb(236,57,38)))
++            using (Gdi.Pen rim = new Gdi.Pen(Gdi.Color.FromArgb(255,197,122),1.6f))
++            {
++                shade.LineJoin = Gdi2.LineJoin.Round;
++                g.DrawPolygon(shade,shape);
++                g.FillPolygon(fill,shape);
++                g.DrawLine(rim,shape[0],shape[1]);
++                g.DrawLine(rim,shape[1],shape[2]);
++            }
++        }
++
+         private static Texture2D MakeSheet(GraphicsDevice device)
+         {
+             using (Gdi.Bitmap image = new Gdi.Bitmap(512, 640))
+@@ -68,6 +87,7 @@
+                 center.FormatFlags = Gdi.StringFormatFlags.NoWrap;
+                 Frame(g, 0, false);
+                 Frame(g, 34, true);
++                DamageGlyph(g);
+                 for (int i=0; i<2; ++i)
+                 {
+                     int x = 224+i*14;
+@@ -163,6 +183,18 @@
+                         String.Equals(state.Level.CurrentScene.Name,"hl_s5bf",StringComparison.OrdinalIgnoreCase);
+                     hpY=Math.Max(hpY,(int)Math.Ceiling((houses ? 100f : 40f)/s));
+                 }
++                float angle;
++                byte opacity;
++                if (RuntimeHooks.DamageArrow(out angle,out opacity))
++                {
++                    float radius = device.Viewport.Height*.135f;
++                    Vector2 centre = new Vector2(device.Viewport.Width*.5f + radius*(float)Math.Sin(angle),
++                        device.Viewport.Height*.5f - radius*(float)Math.Cos(angle));
++                    Color tint = Color.White;
++                    tint.A = opacity;
++                    sprites.Draw(sheet,centre,new Rectangle(342,194,116,48),tint,angle,
++                        new Vector2(58,24),Math.Max(.21f,s*.5f),SpriteEffects.None,0f);
++                }
+                 Bar(sprites,s,hpY,avatar.HitPoints,avatar.MaxHitPoints,false);
+                 int y=hpY+35;
+                 if (avatar.IsSelfShielded)
+--- a/FirstPersonMod/MagickaFirstPerson.ini
++++ b/FirstPersonMod/MagickaFirstPerson.ini
+@@ -12,6 +12,8 @@
+ show_hands=true
+ ; Show your health, shield, status effects and queued spells in first person.
+ combat_hud=true
++; Brief arrow for confirmed hits outside the view in solo FPS. Requires combat_hud.
++damage_direction=true
+ double_sided_geometry=false
+ ; Mirror native masonry and tiles in the classroom and tutorial dungeon.
+ mirror_dungeon_walls=true
+--- a/FirstPersonMod/tools/PatchMagicka.cs
++++ b/FirstPersonMod/tools/PatchMagicka.cs
+@@ -390,6 +390,39 @@
+ 
+     // Branch only around the draw submission. In particular keep spell icon
+     // animation, tome changes, shield decay/removal and other players intact.
++    private static void InstallDamageCue(AssemblyDefinition game, AssemblyDefinition mod)
++    {
++        const string character = "Magicka.GameLogic.Entities.Character";
++        var m = GetMethod(game,"Magicka.GameLogic.Entities.Avatar","InternalDamage",5);
++        EnsureUnmodified(m);
++        m.Body.SimplifyMacros();
++        var hp = game.MainModule.GetType(character).Fields.Single(f => f.Name == "mHitPoints" &&
++            f.IsFamily && f.FieldType.MetadataType == MetadataType.Single);
++        var apply = m.Body.Instructions.Single(i => AimCall(i,character,"InternalDamage"));
++        var result = apply.Next.Operand as VariableDefinition;
++        if (m.Parameters[0].ParameterType.FullName != "Magicka.GameLogic.Damage" ||
++            m.Parameters[1].ParameterType.FullName != "Magicka.GameLogic.Entities.Entity" ||
++            m.Parameters[3].ParameterType.FullName != AimVec || apply.Next.OpCode != OpCodes.Stloc ||
++            result == null || result.VariableType.FullName != "Magicka.DamageResult")
++            throw new InvalidOperationException("Unexpected local damage site");
++        var before = new VariableDefinition(m.Module.TypeSystem.Single);
++        m.Body.Variables.Add(before);
++        var il = m.Body.GetILProcessor();
++        var entry = m.Body.Instructions.First();
++        il.InsertBefore(entry,il.Create(OpCodes.Ldarg_0));
++        il.InsertBefore(entry,il.Create(OpCodes.Ldfld,hp));
++        il.InsertBefore(entry,il.Create(OpCodes.Stloc,before));
++        var at = apply.Next.Next;
++        il.InsertBefore(at,il.Create(OpCodes.Ldarg_0));
++        il.InsertBefore(at,il.Create(OpCodes.Ldarg,m.Parameters[1]));
++        il.InsertBefore(at,il.Create(OpCodes.Ldarg,m.Parameters[3]));
++        il.InsertBefore(at,il.Create(OpCodes.Ldloc,before));
++        il.InsertBefore(at,il.Create(OpCodes.Ldloc,result));
++        AimMode(game,il,at);
++        il.InsertBefore(at,il.Create(OpCodes.Call,m.Module.ImportReference(GetHook(mod,"DamageTaken",6))));
++        m.Body.OptimizeMacros();
++    }
++
+     private static void InstallLocalWorldHud(AssemblyDefinition game, MethodReference hook)
+     {
+         const string bars = "Magicka.GameLogic.UI.Healthbars";
+@@ -1329,6 +1362,7 @@
+                 InstallAvatarOutlineHook(GetMethod(original,
+                     "Magicka.GameLogic.Entities.Avatar", "Update", 2), hideBody);
+                 InstallLocalWorldHud(original,original.MainModule.ImportReference(GetHook(mod,"HideLocalWorldHud",1)));
++                InstallDamageCue(original,mod);
+                 InstallItemWorldRenderHook(GetMethod(original,
+                     "Magicka.GameLogic.Entities.Items.Pickable", "Update", 2), hideItem);
+                 InstallSprayVisual(original,mod,true);
+@@ -1377,6 +1411,7 @@
+                     "Magicka.GameLogic.Entities.Items.Pickable", "Update", 2);
+                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","Update",2,"HideThirdPersonBody",1);
+                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","Update",2,"HideLocalWorldHud",1);
++                VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","InternalDamage",5,"DamageTaken",1);
+                 VerifyAim(verified,"Magicka.GameLogic.Entities.Character/SelfShield","Update",2,"HideLocalWorldHud",1);
+                 VerifyAim(verified,"Magicka.GameLogic.UI.IconRenderer","Update",2,"HideLocalWorldHud",1);
+                 VerifyAim(verified,AimRailType,"CastForce",3,"AimBeam",1);

@@ -1,0 +1,108 @@
+--- a/src/RuntimeHooks.cs
++++ b/src/RuntimeHooks.cs
+@@ -1776,6 +1776,42 @@
+             FirstPersonMod.Research.Hands.NativeHandsCandidate.Draw(Game.Instance, scene, channel);
+         }
+ 
++        // Render-only fill for the unlit Niflheim field. Reuse the direction
++        // of nh_s2, with no projected texture, specular or shadow pass.
++        private sealed class Moonlight : PolygonHead.Lights.DirectionalLight
++        {
++            internal Moonlight(GraphicsDevice device)
++                : base(device, new Vector3(-.6087598f, -.75568694f, -.24557865f), false)
++            {
++                AmbientColor = Vector3.Zero;
++                DiffuseColor = new Vector3(.150f, .184f, .230f);
++                SpecularAmount = 0f;
++                // This light never enters Scene.UpdateLights or its queues.
++                mIntensity = 1f;
++            }
++        }
++
++        private static Moonlight sMoon;
++        public static PolygonHead.Lights.Light NightLight(Scene scene, GraphicsDevice device)
++        {
++            PlayState state = sLocalLightPass ? WorldView(scene) : null;
++            if (state == null || device == null ||
++                !String.Equals(state.Level.CurrentScene.Name, "nh_s1", StringComparison.OrdinalIgnoreCase) ||
++                !SkyBackground.Niflheim(state.Level.CurrentScene, state.GameType))
++            {
++                sMoon = null;
++                return null;
++            }
++            try
++            {
++                if (sMoon == null || sMoon.VertexBuffer == null || sMoon.VertexBuffer.IsDisposed ||
++                    !Object.ReferenceEquals(sMoon.VertexBuffer.GraphicsDevice, device))
++                    sMoon = new Moonlight(device);
++                return sMoon;
++            }
++            catch (Exception error) { LogError(error); return null; }
++        }
++
+         // Fill only the deferred light texture, before the original lights
+         // blend in. Leave sky, UI, fog, menus and overhead rendering alone.
+         public static void ClearLightBuffer(GraphicsDevice device, ClearOptions options,
+--- a/tools/PatchPolygonHead.cs
++++ b/tools/PatchPolygonHead.cs
+@@ -58,6 +58,44 @@
+         }
+         method.Body.OptimizeMacros();
+         Console.WriteLine(name + ": render both faces when first-person enabled");
++    }
++
++    // The final outer loop tests i < count. On the first clean exhaustion
++    // (i == count), send one optional light through the stock effect pass.
++    // That pass advances i past count. Never mutate mLights or draw shadows.
++    private static void PatchNightLight(TypeDefinition scene, TypeDefinition hooks)
++    {
++        var draw = scene.Methods.Single(m => m.Name == "DrawLights" && m.Parameters.Count == 9);
++        var hook = hooks.Methods.Single(m => m.Name == "NightLight" && m.IsStatic &&
++            m.Parameters.Count == 2 && m.ReturnType.FullName == "PolygonHead.Lights.Light");
++        var device = scene.Fields.Single(f => f.Name == "mDevice");
++        draw.Body.SimplifyMacros();
++        var body = draw.Body.Instructions;
++        var loop = body.Last(i => i.OpCode == OpCodes.Blt);
++        var done = loop.Next;
++        var index = loop.Previous.Previous;
++        var count = loop.Previous;
++        var first = body.First(i => i.OpCode == OpCodes.Callvirt && i.Operand is MethodReference &&
++            ((MethodReference)i.Operand).Name == "ShouldDraw");
++        var light = first.Previous.Previous;
++        if (done.OpCode != OpCodes.Leave || index.OpCode != OpCodes.Ldloc ||
++            count.OpCode != OpCodes.Ldloc || light.OpCode != OpCodes.Ldloc ||
++            light.Previous.OpCode != OpCodes.Stloc || light.Previous.Operand != light.Operand ||
++            ((VariableDefinition)light.Operand).VariableType.FullName != hook.ReturnType.FullName ||
++            ((Instruction)loop.Operand).Next.Next.Operand != index.Operand)
++            throw new InvalidOperationException("Unexpected DrawLights iteration");
++        var il = draw.Body.GetILProcessor();
++        il.InsertBefore(done, il.Create(OpCodes.Ldloc, (VariableDefinition)index.Operand));
++        il.InsertBefore(done, il.Create(OpCodes.Ldloc, (VariableDefinition)count.Operand));
++        il.InsertBefore(done, il.Create(OpCodes.Bne_Un, done));
++        il.InsertBefore(done, il.Create(OpCodes.Ldarg_0));
++        il.InsertBefore(done, il.Create(OpCodes.Ldarg_0));
++        il.InsertBefore(done, il.Create(OpCodes.Ldfld, device));
++        il.InsertBefore(done, il.Create(OpCodes.Call, scene.Module.ImportReference(hook)));
++        il.InsertBefore(done, il.Create(OpCodes.Stloc, (VariableDefinition)light.Operand));
++        il.InsertBefore(done, il.Create(OpCodes.Ldloc, (VariableDefinition)light.Operand));
++        il.InsertBefore(done, il.Create(OpCodes.Brtrue, light));
++        draw.Body.OptimizeMacros();
+     }
+ 
+     private static void PatchLightVolume(AssemblyDefinition engine, TypeDefinition hooks, bool spot)
+@@ -217,6 +255,7 @@
+                 if (mod.MainModule.GetType("MagickaFirstPerson.LightingLab") != null)
+                     PatchLightVolume(engine, type, true);
+                 PatchIndoorFill(engine, type);
++                PatchNightLight(scene, type);
+                 PatchSkyBackground(scene, mod, engine);
+                 engine.Write(output);
+             }
+@@ -234,6 +273,7 @@
+                         throw new InvalidOperationException("Wrong depth reset placement in " + name);
+                 }
+                 VerifyCall(verified, "PolygonHead.Lights.PointLight", "Draw", "DrawLocalLight");
++                VerifyCall(verified, "PolygonHead.Scene", "DrawLights", "NightLight");
+                 VerifyCall(verified, "PolygonHead.RenderManager", "RenderScene", "ClearLightBuffer");
+                 VerifyCall(verified, "PolygonHead.RenderManager", "RenderScene", "DrawSlowViewmodel");
+                 VerifyCall(verified, "PolygonHead.RenderManager", "RenderScene", "DrawViewmodel");

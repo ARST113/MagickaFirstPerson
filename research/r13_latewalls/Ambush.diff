@@ -1,0 +1,61 @@
+--- a/FirstPersonMod/src/CastleDungeon.cs
++++ b/FirstPersonMod/src/CastleDungeon.cs
+@@ -42,6 +42,8 @@
+         private const string SiegeDigest = "4328FE4D86DB5D3A753C0C70EB0F934E5C9BDE68FB5F56B59F849828601B63DC";
+         private const string Scaffold = "Content/Levels/EndOfWorld/ew_s4.xnb";
+         private const string ScaffoldDigest = "3C9FB45883BEA313C930BC84098E444B02F721578D8FF8040EB8F1F080999174";
++        private const string MineAlcove = "Content/Levels/Mines/mi_s1.xnb";
++        private const string MineAlcoveDigest = "638178AA8E1ADE5943049F3F972A9AF3AAC21AFD578259F906F7AA3647392F6E";
+         private const string MineDrift = "Content/Levels/Mines/mi_s2.xnb";
+         private const string MineDriftDigest = "F99102BCC812CA9C472849BDBC59657A1E54E611B93F0B84F5688C54995B8122";
+         private const string MineShaft = "Content/Levels/Mines/mi_s3.xnb";
+@@ -147,6 +149,7 @@
+             new SceneLayout("havindr_s7BF",true,Palace,PalaceDigest),
+             new SceneLayout("bf_s4BF",true,Warlord,WarlordDigest),
+             new SceneLayout("ew_s4",false,Scaffold,ScaffoldDigest),
++            new SceneLayout("mi_s1",false,MineAlcove,MineAlcoveDigest),
+             new SceneLayout("mi_s2",true,MineDrift,MineDriftDigest),
+             new SceneLayout("mi_s3",true,MineShaft,MineShaftDigest),
+             new SceneLayout("mi_s4",true,MineBridge,MineBridgeDigest),
+@@ -1375,8 +1378,41 @@
+             return rock.Pieces.ToArray();
+         }
+ 
++        // The Thunders book and ambush spawns sit behind the original
++        // short lip. The collision cave is six metres deeper. Continue
++        // its arch inside the mountain, keeping the native lip intact.
++        private static Surface[] AmbushAlcove(GameScene scene)
++        {
++            BiTreeRootNode cliff = (BiTreeRootNode)scene.Model.Trees[5];
++            Matrix axis = Matrix.CreateRotationY(-.57595865f);
++            Matrix into = Matrix.CreateTranslation(22,0,-9) * axis;
++            Matrix back = Matrix.Transpose(axis) * Matrix.CreateTranslation(-22,0,9);
++            return new Surface[] {
++                // Extend the arched mouth into the physical alcove.
++                new Surface(cliff,new int[]{966,42},
++                    into * Matrix.CreateScale(new Vector3(3.35f,2.46f,4.61f)) *
++                    Matrix.CreateTranslation(new Vector3(-1.3f,0.14f,-8.97f)) * back,
++                    new BoundingBox(new Vector3(-30.8f,-1.8f,0.6f),new Vector3(-16.5f,5,11.8f))).WithoutVertexTint(),
++                // Keep the floor level with the item and ambush collision floor.
++                new Surface(cliff,new int[]{966,12},
++                    into * Matrix.CreateScale(new Vector3(4.1f,0.28f,4.55f)) *
++                    Matrix.CreateTranslation(new Vector3(-1.34f,-0.6f,-8.9f)) * back,
++                    new BoundingBox(new Vector3(-31.5f,-0.9f,0),new Vector3(-15.8f,-0.7f,12.2f))).WithoutVertexTint(),
++                // Reuse the original rock end behind the ambush.
++                new Surface(cliff,new int[]{890,6,909,1},
++                    into * Matrix.CreateScale(new Vector3(5.45f,3.8f,0.85f)) *
++                    Matrix.CreateTranslation(new Vector3(-0.98f,0.74f,-6.66f)) * back,
++                    new BoundingBox(new Vector3(-31.4f,-1.6f,-0.9f),new Vector3(-18.3f,6.7f,7.3f))).WithoutVertexTint()
++            };
++        }
++
+         private CastleDungeon(GameScene scene, string model)
+         {
++            if (model == MineAlcove)
++            {
++                surfaces = AmbushAlcove(scene);
++                return;
++            }
+             if (model == MineDrift)
+             {
+                 surfaces = RailDrift(scene);

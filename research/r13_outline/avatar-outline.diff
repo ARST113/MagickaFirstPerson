@@ -1,0 +1,54 @@
+--- a/tools/PatchMagicka.cs
++++ b/tools/PatchMagicka.cs
+@@ -323,6 +323,34 @@
+         processor.InsertBefore(baseUpdate[0], processor.Create(OpCodes.Call, hook));
+         method.Body.OptimizeMacros();
+         Console.WriteLine("MagickCamera.Update: first-person pose hook=1");
++    }
++
++    // Avatar.Update queues a second, depth-tested silhouette independently
++    // of Character.UpdateRenderData. Keep the targeting projection untouched.
++    private static void InstallAvatarOutlineHook(MethodDefinition method, MethodReference hideBody)
++    {
++        EnsureUnmodified(method);
++        method.Body.SimplifyMacros();
++        var projections = method.Body.Instructions.Where(i =>
++            AimCall(i,"PolygonHead.Scene","AddProjection")).ToArray();
++        var call = projections.Single(i => i.Previous.OpCode == OpCodes.Ldloc &&
++            ((VariableDefinition)i.Previous.Operand).VariableType.FullName ==
++                "Magicka.GameLogic.Entities.Avatar/OutlineRenderData");
++        var first = call.Previous.Previous.Previous.Previous.Previous;
++        if (projections.Length != 2 || first.OpCode != OpCodes.Ldarg ||
++            first.Operand != method.Body.ThisParameter ||
++            !AimField(first.Next,OpCodes.Ldfld,"mPlayState") ||
++            !AimCall(first.Next.Next,"Magicka.GameLogic.GameStates.GameState","get_Scene") ||
++            call.Previous.Previous.OpCode != OpCodes.Ldarg ||
++            call.Previous.Previous.Operand != method.Parameters[0])
++            throw new InvalidOperationException("Unexpected Avatar.Update projection layout");
++        // Both branch endpoints have an empty evaluation stack.
++        var il = method.Body.GetILProcessor();
++        il.InsertBefore(first,il.Create(OpCodes.Ldarg_0));
++        il.InsertBefore(first,il.Create(OpCodes.Call,hideBody));
++        il.InsertBefore(first,il.Create(OpCodes.Brtrue,call.Next));
++        method.Body.OptimizeMacros();
++        Console.WriteLine("Avatar.Update: local outline suppression=1, targeting unchanged");
+     }
+ 
+     private static void InstallBodyRenderHook(MethodDefinition method, MethodReference hook)
+@@ -1015,6 +1043,8 @@
+                     camera);
+                 InstallBodyRenderHook(GetMethod(original,
+                     "Magicka.GameLogic.Entities.Character", "UpdateRenderData", 3), hideBody);
++                InstallAvatarOutlineHook(GetMethod(original,
++                    "Magicka.GameLogic.Entities.Avatar", "Update", 2), hideBody);
+                 InstallItemWorldRenderHook(GetMethod(original,
+                     "Magicka.GameLogic.Entities.Items.Pickable", "Update", 2), hideItem);
+                 InstallSprayVisual(original,mod,true);
+@@ -1057,6 +1087,7 @@
+                     "Magicka.GameLogic.Entities.Character", "UpdateRenderData", 3);
+                 var pickable = GetMethod(verified,
+                     "Magicka.GameLogic.Entities.Items.Pickable", "Update", 2);
++                VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","Update",2,"HideThirdPersonBody",1);
+                 VerifyAim(verified,AimRailType,"CastForce",3,"AimBeam",1);
+                 VerifyAim(verified,AimRailType,"CastUpdate",3,"AimBeam",1);
+                 VerifyAim(verified,SprayType,"Execute",2,"AimSpray",1);

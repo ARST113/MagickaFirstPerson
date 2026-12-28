@@ -1,0 +1,130 @@
+--- a/src/RuntimeHooks.cs
++++ b/src/RuntimeHooks.cs
+@@ -1450,6 +1450,99 @@
+             return target.ArcIntersect(out hit,origin,direction,range,angle,height);
+         }
+ 
++        // A fully charged five-ice volley starts 15 identical additive trails
++        // in 0.35 s. Limit their overlap, not the room lighting or bloom.
++        public static void IceVolleyVisual(MissileEntity missile, int count,
++            Magicka.Network.NetworkState mode)
++        {
++            if (missile == null || count < 3 || count > 15 || count % 3 != 0 ||
++                mode != Magicka.Network.NetworkState.Offline || !RenderActive ||
++                !sRemapped || !sDrawActive || sSavedCamera == null || sAvatar == null ||
++                !Object.ReferenceEquals(missile.Owner, sAvatar) || sAvatar.Dead ||
++                sAvatar.CastType != Magicka.GameLogic.Spells.CastType.Force) return;
++            try
++            {
++                PlayState state = GameStateManager.Instance.CurrentState as PlayState;
++                if (state == null || !state.Initialized || state.IsPaused || state.IsInCutscene ||
++                    !Object.ReferenceEquals(state, sAvatar.PlayState)) return;
++                int local = 0;
++                foreach (Player p in Game.Instance.Players)
++                {
++                    if (p == null || !p.Playing) continue;
++                    if (!Object.ReferenceEquals(p.Avatar, sAvatar)) return;
++                    ++local;
++                }
++                if (local == 1) IceTrail.Bind(missile, count);
++            }
++            catch (Exception error) { LogError(error); }
++        }
++
++        private static class IceTrail
++        {
++            private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
++            private static readonly FieldInfo refs = typeof(MissileEntity).GetField("mEffectReferences", Hidden);
++            private static readonly FieldInfo effects = typeof(Magicka.Graphics.EffectManager).GetField("mEffects", Hidden);
++            private static readonly FieldInfo emitters = typeof(VisualEffect).GetField("mEmitters", Hidden);
++            private static readonly MethodInfo clone = typeof(object).GetMethod("MemberwiseClone", Hidden);
++            private static ParticleEmitterCollection original, scaled;
++            private static int volley;
++
++            // V1 emitters read AlphaMin/Max into Color.W, including the
++            // non-HSV pulse. Never edit shared keyed arrays or the template.
++            internal static ParticleEmitterCollection Scale(ParticleEmitterCollection source, int count)
++            {
++                if (source == null || source.Count != 3 || count < 3 || count > 15 || count % 3 != 0)
++                    return null;
++                if (Object.ReferenceEquals(original, source) && volley == count) return scaled;
++                ParticleEmitterCollection result = new ParticleEmitterCollection();
++                float gain = 1.5f / count;
++                for (int i = 0; i < 3; ++i)
++                {
++                    Type type = i == 0 ? typeof(ContinuousEmitter) : typeof(PulseEmitter);
++                    if (source[i] == null || source[i].GetType() != type ||
++                        (bool)type.GetField("mAlphaBlended", Hidden).GetValue(source[i]) ||
++                        (byte)type.GetField("mParticle", Hidden).GetValue(source[i]) != (i == 0 ? 194 : i == 1 ? 26 : 25) ||
++                        (i == 0 && !(bool)type.GetField("mHSV", Hidden).GetValue(source[i]))) return null;
++                    object copy = clone.Invoke(source[i], null);
++                    foreach (string key in new string[] { "mAlphaMin", "mAlphaMax" })
++                    {
++                        FieldInfo field = type.GetField(key, Hidden);
++                        if (i == 0)
++                        {
++                            KeyedValue[] keys = (KeyedValue[])((KeyedValue[])field.GetValue(copy)).Clone();
++                            for (int j = 0; j < keys.Length; ++j) keys[j].Value *= gain;
++                            field.SetValue(copy, keys);
++                        }
++                        else field.SetValue(copy, (float)field.GetValue(copy) * gain);
++                    }
++                    result.Add((IParticleEmitter)copy);
++                }
++                original = source;
++                volley = count;
++                return scaled = result;
++            }
++
++            internal static void Bind(MissileEntity missile, int count)
++            {
++                if (refs == null || effects == null || emitters == null) return;
++                int hash = Defines.PROJECTILE_TRAIL_SMALL[8]; // ice
++                var ids = refs.GetValue(missile) as System.Collections.Generic.Dictionary<int, Magicka.Graphics.VisualEffectReference>;
++                Magicka.Graphics.VisualEffectReference id;
++                if (ids == null || !ids.TryGetValue(hash, out id) || id.ID < 0 || id.Hash == 0) return;
++                Magicka.Graphics.EffectManager manager = Magicka.Graphics.EffectManager.Instance;
++                VisualEffect[] pool = effects.GetValue(manager) as VisualEffect[];
++                VisualEffect template;
++                if (pool == null || id.ID >= pool.Length || !manager.IsActive(ref id) ||
++                    !manager.TryGetEffect(hash, out template) ||
++                    !Object.ReferenceEquals(template.Emitters, pool[id.ID].Emitters)) return;
++                ParticleEmitterCollection local = Scale(template.Emitters, count);
++                if (local == null) return;
++                object copy = pool[id.ID];
++                emitters.SetValue(copy, local);
++                if (manager.IsActive(ref id)) pool[id.ID] = (VisualEffect)copy;
++            }
++        }
++
+         public static void AimMissile(ISpellCaster caster, Magicka.GameLogic.Spells.CastType type,
+             Vector3 source, ref Vector3 velocity, ref Magicka.GameLogic.Spells.Spell spell,
+             float splash, Magicka.Network.NetworkState mode)
+--- a/tools/PatchMagicka.cs
++++ b/tools/PatchMagicka.cs
+@@ -664,6 +664,17 @@
+         il.InsertBefore(at,il.Create(OpCodes.Ldfld,(FieldReference)args[8].Operand));
+         AimMode(game,il,at);
+         il.InsertBefore(at,il.Create(OpCodes.Call,m.Module.ImportReference(GetHook(mod,"AimMissile",7))));
++        // The native SpawnMissile has already populated the trail references.
++        // Never skip the spawn or touch its source, direction, or damage.
++        var after = call.Next;
++        var missile = (VariableDefinition)args[0].Operand;
++        if (missile.VariableType.FullName != "Magicka.GameLogic.Entities.MissileEntity")
++            throw new InvalidOperationException("Unexpected projectile reference");
++        il.InsertBefore(after,il.Create(OpCodes.Ldloc,missile));
++        il.InsertBefore(after,il.Create(OpCodes.Ldarg_0));
++        il.InsertBefore(after,il.Create(OpCodes.Ldfld,(FieldReference)args[10].Operand));
++        AimMode(game,il,after);
++        il.InsertBefore(after,il.Create(OpCodes.Call,m.Module.ImportReference(GetHook(mod,"IceVolleyVisual",3))));
+         m.Body.OptimizeMacros();
+     }
+ 
+@@ -1262,6 +1273,7 @@
+                 VerifyAim(verified,SprayType,"Execute",2,"AimSprayArc",2);
+                 VerifyAim(verified,SprayType,"CastUpdate",3,"AimSpray",1);
+                 VerifyAim(verified,AimProjectileType,"CastUpdate",3,"AimMissile",1);
++                VerifyAim(verified,AimProjectileType,"CastUpdate",3,"IceVolleyVisual",1);
+                 VerifyAim(verified,AimItemType,"Update",2,"AimSpacePistol",1);
+                 Console.WriteLine("Verified vertical aim: 8 hooks, 6 methods");
+                 if (GetMethod(verified,BoltType,"Cast",10).Body.Instructions.Count(i =>

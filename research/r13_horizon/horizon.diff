@@ -1,0 +1,32 @@
+--- a/src/SkyBackground.cs
++++ b/src/SkyBackground.cs
+@@ -41,7 +41,28 @@
+ float4 PS(VOut input) : COLOR0 {
+     float4 farPoint=mul(float4(input.UV.x*2-1,1-input.UV.y*2,1,1),InverseViewProjection);
+     float3 direction=normalize(farPoint.xyz/farPoint.w-CameraPosition);
+-    return float4(texCUBE(SkySampler,direction).rgb,1);
++    // The lower half of SkyCubeClouds_0 is a flat green field. Reuse its
++    // clouds above the horizon at the exposure of the deferred colour target.
++    float h = direction.y;
++    float3 clouds = texCUBE(SkySampler,direction).rgb * float3(.465,.485,.50);
++    float3 sky = lerp(float3(.365,.415,.452),clouds,smoothstep(.02,.34,h));
++
++    // World-space silhouettes stay fixed as the viewer turns. Use XZ directly
++    // so the pattern joins around the full circle without an azimuth seam.
++    float2 a = direction.xz * rsqrt(max(.0001,dot(direction.xz,direction.xz)));
++    float broad = sin(dot(a,float2(8,5))) + .46*sin(dot(a,float2(-13,19)));
++    float ridge = .105 + .032*broad - abs(.023*sin(dot(a,float2(34,-22)))
++                + .012*sin(dot(a,float2(52,71)))) + .005*sin(dot(a,float2(93,-136)));
++    float bank = .028 + .013*sin(dot(a,float2(-7,16)))
++               + .006*sin(dot(a,float2(27,44))) + .003*sin(dot(a,float2(126,-94)));
++    float edge = max(.0015,.65*fwidth(h));
++    float3 farHill = lerp(float3(.226,.289,.326),float3(.293,.350,.389),
++                          smoothstep(.01,.16,h));
++    sky = lerp(sky,farHill,smoothstep(-edge,edge,ridge-h));
++    float3 lowHill = lerp(float3(.095,.140,.158),float3(.165,.228,.244),
++                          smoothstep(-.036,.046,h));
++    sky = lerp(sky,lowHill,smoothstep(-edge,edge,bank-h));
++    return float4(sky,1);
+ }
+ technique Sky { pass P {
+     VertexShader=compile vs_3_0 VS(); PixelShader=compile ps_3_0 PS();

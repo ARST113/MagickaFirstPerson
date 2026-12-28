@@ -1,0 +1,39 @@
+*** Begin Patch
+*** Update File: /magicka/FirstPersonMod/src/RuntimeHooks.cs
+@@
+         private static void ChangeBinding(string action, Keys key)
+         {
+             object binding = Enum.Parse(sBindingType, action, false);
+             sSetKey.Invoke(sController, new object[] { binding, key });
+         }
++
++        // Original HUD caches its glyph Text objects during construction.
++        // The native keyboard settings menu calls exactly this API after
++        // updating bindings. Refresh only after a committed remap/restore.
++        private static void RefreshNativeElementKeyLabels()
++        {
++            try
++            {
++                // HasInstance avoids constructing the graphics HUD from input.
++                // A HUD constructed later reads the then-current bindings.
++                if (Magicka.Misc.Singleton<Magicka.CoreFramework.GameSystem.HUDCustomisation.HUDManager>.HasInstance)
++                    Magicka.Misc.Singleton<Magicka.CoreFramework.GameSystem.HUDCustomisation.HUDManager>
++                        .Instance.UpdateControls();
++            }
++            catch (Exception error) { LogError(error); }
++        }
++
+@@
+                 Array active = sBindingsField.GetValue(null) as Array;
+                 if (active != null && active.Length == sOriginalBindings.Length)
+-                    Array.Copy(sOriginalBindings, active, active.Length);
++                {
++                    Array.Copy(sOriginalBindings, active, active.Length);
++                    RefreshNativeElementKeyLabels();
++                }
+@@
+                 sRemapped = true;
++                RefreshNativeElementKeyLabels();
+             }
+             catch
+*** End Patch

@@ -1,0 +1,69 @@
+--- a/FirstPersonMod/src/NativeHandsCandidate.cs
++++ b/FirstPersonMod/src/NativeHandsCandidate.cs
+@@ -133,6 +133,7 @@
+         private static readonly FieldInfo damageEnd = typeof(AnimationAction).GetField(
+             "mEndTime",BindingFlags.Instance | BindingFlags.NonPublic);
+         private static object timedClip;
++        private static SwordStroke? recoilStart;
+         private static SwordCut cut;
+         private static float lastClipTime;
+         private static bool alternateSwing, swordHand;
+@@ -380,6 +381,7 @@
+         private static void ResetAnimationSample()
+         {
+             timedClip = null;
++            recoilStart = null;
+             alternateSwing = false;
+             sPreviousAnimationPosition = Vector3.Zero;
+             sPreviousAnimationTick = 0;
+@@ -452,12 +454,22 @@
+         {
+             bool spear = IsGungnir(weapon);
+             XNAnimation.Controllers.AnimationController controller = avatar.AnimationController;
+-            if (sWeapon == null || avatar.WieldingGun || avatar.Dead || controller == null ||
+-                stateType == null || stateType != sNativeAttackStateType ||
+-                controller.AnimationClip == null || controller.CrossFadeEnabled)
+-            {
+-                timedClip = null;
+-                return spear ? SwordStroke.Gungnir(0f,.4f) : BladeMotion(weapon,0f,.4f);
++            bool attack = sWeapon != null && !avatar.WieldingGun && !avatar.Dead && controller != null &&
++                stateType != null && stateType == sNativeAttackStateType && controller.AnimationClip != null;
++            bool recoil = attack && avatar.CurrentAnimation == Magicka.Animations.attack_recoil;
++            if (!recoil) recoilStart = null;
++            if (!attack || controller.CrossFadeEnabled || recoil)
++            {
++                // A deflection stays in AttackState. Recover from the visible hit
++                // through the stock blend and recoil instead of starting another cut.
++                if (recoil && timedClip != null) recoilStart = stroke;
++                timedClip = null;
++                SwordStroke ready = spear ? SwordStroke.Gungnir(0f,.4f) : BladeMotion(weapon,0f,.4f);
++                if (!recoilStart.HasValue) return ready;
++                float back = controller.CrossFadeEnabled
++                    ? .4f * controller.CrossFadeTime / Math.Max(.001f,controller.CrossFadeDuration)
++                    : .4f + .6f * controller.Time / Math.Max(.001f,controller.AnimationClip.Duration);
++                return SwordStroke.Recover(recoilStart.Value,ready,back);
+             }
+             float duration = controller.AnimationClip.Duration;
+             if (!(duration > .001f))
+@@ -1069,6 +1081,7 @@
+             sLeft = null;
+             sRight = null;
+             timedClip = null;
++            recoilStart = null;
+             lock (tipLock) { tipOwner = null; tipItem = null; }
+             sStaff = null;
+             sWeapon = null;
+--- a/FirstPersonMod/src/SwordStroke.cs
++++ b/FirstPersonMod/src/SwordStroke.cs
+@@ -138,6 +138,11 @@
+             return p;
+         }
+ 
++        internal static SwordStroke Recover(SwordStroke hit, SwordStroke ready, float time)
++        {
++            return Curve(hit,hit,ready,ready,MathHelper.Clamp(time,0f,1f));
++        }
++
+         // weapon_warhammer only. The flat face on the local -Z side
+         // leads this compact overhand blow.
+         internal static SwordStroke Hammer(float time, float contact)

@@ -1,0 +1,71 @@
+diff --git a/FirstPersonMod/src/CastleRuins.cs b/FirstPersonMod/src/CastleRuins.cs
+--- a/FirstPersonMod/src/CastleRuins.cs
++++ b/FirstPersonMod/src/CastleRuins.cs
+@@ -1,11 +1,25 @@
+ using Magicka.Levels;
+ using Microsoft.Xna.Framework;
++using PolygonHead.Models;
+ 
+ namespace MagickaFirstPerson
+ {
+     internal sealed partial class CastleDungeon
+     {
+         // MarshBand handles placement only. Every donor below is part of the current Ruins model.
++
++        // Reuse the masked faces themselves a few centimetres inside the original
++        // portal. Keep their UVs and vertex normals, and leave the source effect intact.
++        private static void RuinLining(GameScene scene, MarshBand band, float degrees,
++            int tree, int[] spans, Vector3 center, Vector3 scale, BoundingBox box)
++        {
++            Matrix axis = Matrix.CreateRotationY(MathHelper.ToRadians(degrees));
++            Matrix fit = Matrix.CreateTranslation(-center) * Matrix.CreateScale(scale)
++                * Matrix.CreateTranslation(center);
++            BiTreeRootNode donor = (BiTreeRootNode)scene.Model.Trees[tree];
++            band.Pieces.Add(new Surface(donor,spans,axis * fit * Matrix.Transpose(axis),
++                box).WithoutVertexTint());
++        }
+ 
+         private static Surface[] RuinsEntrance(GameScene scene)
+         {
+@@ -39,6 +53,13 @@
+             band.Deck(3.55f,-79.75f,7.76f,-71.86f,17.34f,1,1);
+             band.Deck(0.76f,-72.07f,53.94f,22.38f,38.19f,4,7);
+             band.Deck(53.76f,-50.08f,78.86f,22.43f,38.14f,2,5);
++            // Recover the original stone UVs where the lower tunnel and upper arrival arch fade to black.
++            RuinLining(scene,band,10,16,new int[]{398,7,487,3,639,1,648,1,679,3},
++                new Vector3(33.22f,7,-77.5f),new Vector3(0.995f,0.997f,0.9975f),
++                new BoundingBox(new Vector3(40,-1,-84),new Vector3(54,20,-69)));
++            RuinLining(scene,band,10,16,new int[]{550,2,669,1,672,2,676,1},
++                new Vector3(5.68f,12,-72),new Vector3(1,1,0.996f),
++                new BoundingBox(new Vector3(17,5,-78),new Vector3(22,18,-76)));
+             return band.Pieces.ToArray();
+         }
+ 
+@@ -86,6 +107,13 @@
+             band.Deck(72.28f,-81.26f,92.9f,-46.53f,20.55f,2,4);
+             band.Deck(27.45f,-24.73f,64.28f,-15.39f,20.52f,3,1);
+             band.Deck(41.77f,-15.5f,58.15f,11.44f,20.51f,2,3);
++            // The return arch and the secret alcove. Leave both lifting gate panels and their tracks alone.
++            RuinLining(scene,band,10,18,new int[]{59,6},
++                new Vector3(49.95f,6,-62),new Vector3(1,1,0.996f),
++                new BoundingBox(new Vector3(56,3,-61),new Vector3(66,18,-58)));
++            RuinLining(scene,band,10,20,new int[]{60,2,227,2,363,2,367,6},
++                new Vector3(6.11f,9,-72.64f),new Vector3(0.996f,1,0.996f),
++                new BoundingBox(new Vector3(9,2,-80),new Vector3(23,18,-66)));
+             return band.Pieces.ToArray();
+         }
+ 
+@@ -146,6 +174,13 @@
+             band.Deck(-12.28f,-33.28f,6.22f,-6.41f,18.39f,2,3);
+             band.Deck(-65.53f,-19.93f,-56.49f,-13.39f,18.4f,1,1);
+             band.Deck(-117.47f,-4.47f,-85.61f,4.82f,17.92f,3,1);
++            // Original side walls, floor and the runner beyond the army gate carry near-zero vertex RGB.
++            RuinLining(scene,band,45,0,new int[]{692,22},
++                new Vector3(-92.5f,7,0.18f),new Vector3(1,0.997f,0.994f),
++                new BoundingBox(new Vector3(-87,-1,-87),new Vector3(-62,19,-61)));
++            RuinLining(scene,band,45,15,new int[]{124,4,130,2,134,4},
++                new Vector3(-92.5f,-1.6f,0.15f),new Vector3(1,1.008f,1.004f),
++                new BoundingBox(new Vector3(-84,0,-84),new Vector3(-59,1,-59)));
+             return band.Pieces.ToArray();
+         }
+ 

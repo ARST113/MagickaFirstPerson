@@ -1,0 +1,105 @@
+--- a/FirstPersonMod/tools/magicka_mcp_bridge/bridge.ps1
++++ b/FirstPersonMod/tools/magicka_mcp_bridge/bridge.ps1
+@@ -81,6 +81,25 @@
+     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
++    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hWnd);
++
++    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr data);
++    [DllImport("user32.dll", SetLastError = true)]
++    private static extern bool EnumWindows(EnumWindowsProc visit, IntPtr data);
++    public static IntPtr[] TopLevelWindowsOf(uint processId)
++    {
++        if (processId == 0) throw new ArgumentOutOfRangeException("processId");
++        var windows = new System.Collections.Generic.List<IntPtr>();
++        // Do not fetch any title, class or other attributes of unrelated windows.
++        bool ok = EnumWindows(delegate(IntPtr hWnd, IntPtr unused) {
++            uint owner;
++            if (GetWindowThreadProcessId(hWnd, out owner) != 0 && owner == processId)
++                windows.Add(hWnd);
++            return true;
++        }, IntPtr.Zero);
++        if (!ok) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
++        return windows.ToArray();
++    }
+     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int command);
+     [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint command);
+     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+@@ -1018,6 +1037,8 @@
+         pid = $ProcessId
+         owner_hwnd = $(if ($owner -ne [IntPtr]::Zero) { $owner.ToInt64() } else { $null })
+         visible = [bool][MagickaMCPNative]::IsWindowVisible($Hwnd)
++        enabled = [bool][MagickaMCPNative]::IsWindowEnabled($Hwnd)
++        minimized = [bool][MagickaMCPNative]::IsIconic($Hwnd)
+         responding = (-not [bool][MagickaMCPNative]::IsHungAppWindow($Hwnd))
+         rect = [ordered]@{ left = $rect.Left; top = $rect.Top; right = $rect.Right; bottom = $rect.Bottom; width = $rect.Right - $rect.Left; height = $rect.Bottom - $rect.Top }
+         client_size = [ordered]@{ width = $client.Right - $client.Left; height = $client.Bottom - $client.Top }
+@@ -1029,33 +1050,8 @@
+ 
+ function Find-AllowedWindows {
+     param([System.Diagnostics.Process]$Process)
+-    $windows = New-Object 'System.Collections.Generic.List[System.IntPtr]'
+-    $topLevel = New-Object 'System.Collections.Generic.List[System.IntPtr]'
+-    $candidate = [MagickaMCPNative]::GetWindow([IntPtr]::Zero, 0)
+-    $guard = 0
+-    while ($candidate -ne [IntPtr]::Zero -and $guard -lt 4096) {
+-        $guard++
+-        $topLevel.Add($candidate)
+-        if ((Get-WindowProcessId -Hwnd $candidate) -eq $Process.Id) { $windows.Add($candidate) }
+-        $candidate = [MagickaMCPNative]::GetWindow($candidate, 0)
+-    }
+-    $main = $Process.MainWindowHandle
+-    if ($main -ne [IntPtr]::Zero -and [MagickaMCPNative]::IsWindow($main) -and
+-        (Get-WindowProcessId -Hwnd $main) -eq $Process.Id -and -not $windows.Contains($main)) { $windows.Add($main) }
+-    $index = 0
+-    while ($index -lt $topLevel.Count -and $windows.Count -lt 4096) {
+-        $owner = [MagickaMCPNative]::GetWindow($topLevel[$index], 4)
+-        $ownerGuard = 0
+-        while ($owner -ne [IntPtr]::Zero -and $ownerGuard -lt 64) {
+-            $ownerGuard++
+-            if ((Get-WindowProcessId -Hwnd $owner) -eq $Process.Id -and -not $windows.Contains($owner)) {
+-                $windows.Add($owner)
+-            }
+-            $owner = [MagickaMCPNative]::GetWindow($owner, 4)
+-        }
+-        $index++
+-    }
+-    return @($windows.ToArray())
++    # Invoke-Windows and Get-MainGameWindow revalidate each candidate's PID.
++    return [MagickaMCPNative]::TopLevelWindowsOf([uint32]$Process.Id)
+ }
+ 
+ function Get-MainGameWindow {
+@@ -1066,7 +1062,8 @@
+         (Get-WindowProcessId -Hwnd $main) -eq $Process.Id) { return $main }
+     $windows = @(Find-AllowedWindows -Process $Process)
+     foreach ($window in $windows) {
+-        if ([MagickaMCPNative]::IsWindowVisible($window) -and
++        if ((Get-WindowProcessId -Hwnd $window) -eq $Process.Id -and
++            [MagickaMCPNative]::IsWindowVisible($window) -and
+             [MagickaMCPNative]::GetWindow($window, 4) -eq [IntPtr]::Zero) { return $window }
+     }
+     return [IntPtr]::Zero
+@@ -1132,6 +1129,12 @@
+ function Invoke-FocusWindow {
+     param([IntPtr]$Hwnd, [long]$ProcessId, [int]$TimeoutMs = 1800)
+     $process = Assert-AllowedWindow -Hwnd $Hwnd -ExpectedPid $ProcessId
++    if (-not [MagickaMCPNative]::IsWindowEnabled($Hwnd)) {
++        return [ordered]@{
++            ok = $false; code = 'WINDOW_DISABLED'; hwnd = $Hwnd.ToInt64(); pid = $process.Id; foreground = $false
++            message = 'The window is disabled. Check game_windows for a modal dialog before retrying.'
++        }
++    }
+     if ([MagickaMCPNative]::IsIconic($Hwnd)) { [void][MagickaMCPNative]::ShowWindow($Hwnd, 9) }
+     $deadline = [Diagnostics.Stopwatch]::StartNew()
+     do {
+@@ -1286,6 +1289,8 @@
+         $status.dpi = $info.dpi
+         $status.foreground = $info.foreground
+         $status.window_responding = $info.responding
++        $status.window_enabled = $info.enabled
++        $status.minimized = $info.minimized
+     } else {
+         $status.title = $null; $status.rect = $null; $status.client_size = $null
+         $status.dpi = $null; $status.foreground = $false; $status.window_responding = $null

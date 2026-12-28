@@ -1,0 +1,137 @@
+diff --git a/FirstPersonMod/src/RuntimeHooks.cs b/FirstPersonMod/src/RuntimeHooks.cs
+--- a/FirstPersonMod/src/RuntimeHooks.cs
++++ b/FirstPersonMod/src/RuntimeHooks.cs
+@@ -389,4 +389,36 @@
+         {
+             return sRenderActive && sRemapped && owner != null && Object.ReferenceEquals(owner, HudAvatar);
++        }
++
++        // Native bars and floating numbers project their anchors even when W is
++        // negative. Filter only this draw's scratch batch. Retain the source
++        // channel so turning around or leaving FPS can reveal it immediately.
++        public static int VisibleWorldIndicators(ref Matrix viewProjection, int requested,
++            int first, int total, Vector3[] world, Vector3[] scales, Vector4[] colors,
++            Vector2[] details, Vector3[] bars, Vector2[] numbers)
++        {
++            if (!RenderActive || !sRemapped || (viewProjection.M14 == 0f &&
++                viewProjection.M24 == 0f && viewProjection.M34 == 0f)) return requested;
++
++            // The native last batch can copy inactive slots past the live count.
++            int count = Math.Min(requested, total - first);
++            int visible = 0;
++            for (int i = 0; i < count; ++i)
++            {
++                Vector4 clip;
++                Vector4.Transform(ref world[first + i], ref viewProjection, out clip);
++                // XNA depth is [0, W]. Keep labels that straddle a screen edge.
++                if (!(clip.W > 0f && clip.Z >= 0f && clip.Z <= clip.W)) continue;
++                if (visible != i)
++                {
++                    if (bars != null) bars[visible] = bars[i];
++                    else numbers[visible] = numbers[i];
++                    scales[visible] = scales[i];
++                    colors[visible] = colors[i];
++                    details[visible] = details[i];
++                }
++                ++visible;
++            }
++            return visible;
+         }
+ 
+diff --git a/FirstPersonMod/tools/PatchMagicka.cs b/FirstPersonMod/tools/PatchMagicka.cs
+--- a/FirstPersonMod/tools/PatchMagicka.cs
++++ b/FirstPersonMod/tools/PatchMagicka.cs
+@@ -422,4 +422,80 @@
+         il.InsertBefore(at,il.Create(OpCodes.Call,m.Module.ImportReference(GetHook(mod,"DamageTaken",6))));
+         m.Body.OptimizeMacros();
++    }
++
++    private const string WorldBars = "Magicka.GameLogic.UI.Healthbars/RenderData";
++    private const string WorldNumbers = "Magicka.GameLogic.UI.FloatingTextManager/RenderData";
++
++    private static void InstallWorldIndicators(AssemblyDefinition game, AssemblyDefinition mod)
++    {
++        var hook = game.MainModule.ImportReference(GetHook(mod,"VisibleWorldIndicators",10));
++        foreach (string type in new[] { WorldBars, WorldNumbers })
++        {
++            bool bars = type == WorldBars;
++            var prepare = GetMethod(game,type,"PreRenderUpdate",5);
++            var draw = GetMethod(game,type,"Draw",1);
++            EnsureUnmodified(prepare);
++            EnsureUnmodified(draw);
++            var owner = draw.DeclaringType;
++            var vp = prepare.Parameters[2];
++            if (vp.ParameterType.FullName != "Microsoft.Xna.Framework.Matrix&" ||
++                owner.Fields.Any(f => f.Name == "mFpsIndicatorProjection"))
++                throw new InvalidOperationException("Unexpected indicator projection in " + type);
++
++            // Each render-data channel owns its own camera matrix. Do not query
++            // the next logic frame's camera or read back an EffectParameter.
++            var matrix = new FieldDefinition("mFpsIndicatorProjection", FieldAttributes.Private,
++                ((ByReferenceType)vp.ParameterType).ElementType);
++            owner.Fields.Add(matrix);
++            var save = prepare.Body.GetILProcessor();
++            var entry = prepare.Body.Instructions.First();
++            save.InsertBefore(entry,save.Create(OpCodes.Ldarg_0));
++            save.InsertBefore(entry,save.Create(OpCodes.Ldarg,vp));
++            save.InsertBefore(entry,save.Create(OpCodes.Ldobj,matrix.FieldType));
++            save.InsertBefore(entry,save.Create(OpCodes.Stfld,matrix));
++
++            draw.Body.SimplifyMacros();
++            var il = draw.Body.GetILProcessor();
++            var code = draw.Body.Instructions;
++            var index = draw.Body.Variables[0];
++            var count = draw.Body.Variables[1];
++            var copies = code.Where(i => AimCall(i,"System.Array","Copy")).ToArray();
++            var advance = code.Single(i => i.OpCode == OpCodes.Ldloc && i.Operand == index &&
++                i.Next.OpCode == OpCodes.Ldc_I4 && (int)i.Next.Operand == 40 &&
++                i.Next.Next.OpCode == OpCodes.Add && i.Next.Next.Next.OpCode == OpCodes.Stloc &&
++                i.Next.Next.Next.Operand == index);
++            if (copies.Length != 4 || copies.Any(i => i.Previous.OpCode != OpCodes.Ldloc ||
++                i.Previous.Operand != count) || copies[3].Offset >= advance.Offset ||
++                !AimField(copies[3].Next.Next,OpCodes.Ldfld,"mEffect") ||
++                count.VariableType.MetadataType != MetadataType.Int32 ||
++                index.VariableType.MetadataType != MetadataType.Int32)
++                throw new InvalidOperationException("Unexpected indicator batch in " + type);
++
++            // Compact the four temporary arrays after Array.Copy and before
++            // uploading the effect. Skip empty batches via the native increment.
++            var at = copies[3].Next;
++            il.InsertBefore(at,il.Create(OpCodes.Ldarg_0));
++            il.InsertBefore(at,il.Create(OpCodes.Ldflda,matrix));
++            il.InsertBefore(at,il.Create(OpCodes.Ldloc,count));
++            il.InsertBefore(at,il.Create(OpCodes.Ldloc,index));
++            string[] fields = { bars ? "mHealthbarsToDraw" : "mNrOfNumbers",
++                "mWorldPositions","mBatchScales","mBatchColors",
++                bars ? "mBatchOffsets" : "mBatchValues",
++                bars ? "mBatchPositions" : null, bars ? null : "mBatchPositions" };
++            for (int j = 0; j < fields.Length; ++j)
++            {
++                if (fields[j] == null) { il.InsertBefore(at,il.Create(OpCodes.Ldnull)); continue; }
++                var field = owner.Fields.Single(f => f.Name == fields[j]);
++                if (field.FieldType.FullName != hook.Parameters[j + 3].ParameterType.FullName)
++                    throw new InvalidOperationException("Unexpected indicator field " + field.FullName);
++                il.InsertBefore(at,il.Create(OpCodes.Ldarg_0));
++                il.InsertBefore(at,il.Create(OpCodes.Ldfld,field));
++            }
++            il.InsertBefore(at,il.Create(OpCodes.Call,hook));
++            il.InsertBefore(at,il.Create(OpCodes.Stloc,count));
++            il.InsertBefore(at,il.Create(OpCodes.Ldloc,count));
++            il.InsertBefore(at,il.Create(OpCodes.Brfalse,advance));
++            draw.Body.OptimizeMacros();
++        }
+     }
+ 
+@@ -1461,4 +1537,5 @@
+                     "Magicka.GameLogic.Entities.Avatar", "Update", 2), hideBody);
+                 InstallLocalWorldHud(original,original.MainModule.ImportReference(GetHook(mod,"HideLocalWorldHud",1)));
++                InstallWorldIndicators(original,mod);
+                 InstallDamageCue(original,mod);
+                 InstallItemWorldRenderHook(GetMethod(original,
+@@ -1513,4 +1590,6 @@
+                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","InternalDamage",5,"DamageTaken",1);
+                 VerifyAim(verified,"Magicka.GameLogic.Entities.Character/SelfShield","Update",2,"HideLocalWorldHud",1);
++                VerifyAim(verified,WorldBars,"Draw",1,"VisibleWorldIndicators",1);
++                VerifyAim(verified,WorldNumbers,"Draw",1,"VisibleWorldIndicators",1);
+                 VerifyAim(verified,"Magicka.GameLogic.UI.IconRenderer","Update",2,"HideLocalWorldHud",1);
+                 VerifyAim(verified,"Magicka.GameLogic.Spells.Railgun","Update",2,"BeginRailContact",1);

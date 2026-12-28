@@ -1,0 +1,202 @@
+--- a/FirstPersonMod/src/CastleDungeon.cs
++++ b/FirstPersonMod/src/CastleDungeon.cs
+@@ -40,6 +40,8 @@
+         private const string WarlordDigest = "6AED9CBDC1CA542FF7E133F6B2611582897031FFBB55CF12C0371C4676188143";
+         private const string Siege = "Content/Levels/Havindr/havindr_s6.xnb";
+         private const string SiegeDigest = "4328FE4D86DB5D3A753C0C70EB0F934E5C9BDE68FB5F56B59F849828601B63DC";
++        private const string Scaffold = "Content/Levels/EndOfWorld/ew_s4.xnb";
++        private const string ScaffoldDigest = "3C9FB45883BEA313C930BC84098E444B02F721578D8FF8040EB8F1F080999174";
+         private static readonly int[] Wall = {14,2, 28,2, 98,4, 407,4, 623,6};
+         private static readonly int[] EntryWall = {14,2, 98,2, 407,2, 623,6};
+         private static readonly int[] EndBay = {28,2, 100,2, 409,2};
+@@ -107,51 +109,67 @@
+                 new BoundingBox(Vector3.Min(p,q)-pad,Vector3.Max(p,q)+pad));
+         }
+ 
++        // Keep the XML name distinct from the model path. Several campaign
++        // scenes can refer to one XNB, with different geometry active in each.
++        private sealed class SceneLayout
++        {
++            internal readonly string Name, Model, Sha256;
++            internal readonly bool Indoors;
++
++            internal SceneLayout(string name, bool indoors, string model, string sha256)
++            {
++                Name = name;
++                Indoors = indoors;
++                Model = model;
++                Sha256 = sha256;
++            }
++        }
++
++        private static readonly SceneLayout[] Layouts = {
++            new SceneLayout("wc_s1",true,Classroom,ClassroomDigest),
++            new SceneLayout("wc_s2",true,Hall,HallDigest),
++            new SceneLayout("wc_s3",true,Source,Digest),
++            new SceneLayout("md_s5s",true,Hideout,HideoutDigest),
++            new SceneLayout("havindr_s1",false,Gate,GateDigest),
++            new SceneLayout("havindr_s2",true,Inn,InnDigest),
++            new SceneLayout("havindr_s3",false,Square,SquareDigest),
++            new SceneLayout("havindr_s4",false,Block,BlockDigest),
++            new SceneLayout("havindr_s5",true,House,HouseDigest),
++            new SceneLayout("havindr_s6",false,Siege,SiegeDigest),
++            new SceneLayout("havindr_s7BF",true,Palace,PalaceDigest),
++            new SceneLayout("bf_s4BF",true,Warlord,WarlordDigest),
++            new SceneLayout("ew_s4",false,Scaffold,ScaffoldDigest)
++        };
++
++        private static SceneLayout FindLayout(GameScene scene)
++        {
++            if (scene == null) return null;
++            foreach (SceneLayout entry in Layouts)
++                if (entry.Indoors == scene.Indoors &&
++                    String.Equals(scene.Name,entry.Name,StringComparison.OrdinalIgnoreCase))
++                    return entry;
++            return null;
++        }
++
+         internal static bool Matches(GameScene scene)
+         {
+-            if (scene == null) return false;
+-            if (!scene.Indoors)
+-                return String.Equals(scene.Name, "havindr_s1", StringComparison.OrdinalIgnoreCase) ||
+-                    String.Equals(scene.Name, "havindr_s3", StringComparison.OrdinalIgnoreCase) ||
+-                    String.Equals(scene.Name, "havindr_s4", StringComparison.OrdinalIgnoreCase) ||
+-                    String.Equals(scene.Name, "havindr_s6", StringComparison.OrdinalIgnoreCase);
+-            return
+-                (String.Equals(scene.Name, "wc_s3", StringComparison.OrdinalIgnoreCase) ||
+-                 String.Equals(scene.Name, "wc_s2", StringComparison.OrdinalIgnoreCase) ||
+-                 String.Equals(scene.Name, "wc_s1", StringComparison.OrdinalIgnoreCase) ||
+-                 String.Equals(scene.Name, "md_s5s", StringComparison.OrdinalIgnoreCase) ||
+-                 String.Equals(scene.Name, "havindr_s2", StringComparison.OrdinalIgnoreCase) ||
+-                 String.Equals(scene.Name, "havindr_s5", StringComparison.OrdinalIgnoreCase) ||
+-                 String.Equals(scene.Name, "havindr_s7BF", StringComparison.OrdinalIgnoreCase) ||
+-                 String.Equals(scene.Name, "bf_s4BF", StringComparison.OrdinalIgnoreCase));
++            return FindLayout(scene) != null;
+         }
+ 
+         internal static CastleDungeon Create(GameScene scene)
+         {
++            SceneLayout layout = FindLayout(scene);
+             string root = AppDomain.CurrentDomain.BaseDirectory;
+-            bool classroom = String.Equals(scene.Name, "wc_s1", StringComparison.OrdinalIgnoreCase);
+-            bool hall = String.Equals(scene.Name, "wc_s2", StringComparison.OrdinalIgnoreCase);
+-            bool cave = String.Equals(scene.Name, "md_s5s", StringComparison.OrdinalIgnoreCase);
+-            bool inn = String.Equals(scene.Name, "havindr_s2", StringComparison.OrdinalIgnoreCase);
+-            bool gate = String.Equals(scene.Name, "havindr_s1", StringComparison.OrdinalIgnoreCase);
+-            bool house = String.Equals(scene.Name, "havindr_s5", StringComparison.OrdinalIgnoreCase);
+-            bool palace = String.Equals(scene.Name, "havindr_s7BF", StringComparison.OrdinalIgnoreCase);
+-            bool square = String.Equals(scene.Name, "havindr_s3", StringComparison.OrdinalIgnoreCase);
+-            bool block = String.Equals(scene.Name, "havindr_s4", StringComparison.OrdinalIgnoreCase);
+-            bool warlord = String.Equals(scene.Name, "bf_s4BF", StringComparison.OrdinalIgnoreCase);
+-            bool siege = String.Equals(scene.Name, "havindr_s6", StringComparison.OrdinalIgnoreCase);
+-            string source = siege ? Siege : warlord ? Warlord : block ? Block : square ? Square : palace ? Palace : house ? House : gate ? Gate : inn ? Inn : cave ? Hideout : classroom ? Classroom : hall ? Hall : Source;
+             FieldInfo field = typeof(GameScene).GetField("mModelName", BindingFlags.Instance | BindingFlags.NonPublic);
+-            if (!Matches(scene) || field == null || !SceneEnclosureSource.Matches(root,
+-                scene.Content.RootDirectory, field.GetValue(scene) as string, source))
++            if (layout == null || field == null || !SceneEnclosureSource.Matches(root,
++                scene.Content.RootDirectory, field.GetValue(scene) as string, layout.Model))
+                 throw new InvalidDataException("Unexpected scene model path");
+             using (SHA256 hash = SHA256.Create())
+-            using (Stream stream = File.OpenRead(Path.Combine(root, source)))
+-                if (BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "") !=
+-                    (siege ? SiegeDigest : warlord ? WarlordDigest : block ? BlockDigest : square ? SquareDigest : palace ? PalaceDigest : house ? HouseDigest : gate ? GateDigest : inn ? InnDigest : cave ? HideoutDigest : classroom ? ClassroomDigest : hall ? HallDigest : Digest))
++            using (Stream stream = File.OpenRead(Path.Combine(root,layout.Model)))
++                if (BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "") != layout.Sha256)
+                     throw new InvalidDataException("Unexpected scene model version");
+-            if (gate) return new CastleDungeon(scene);
+-            return new CastleDungeon(scene, classroom, hall, cave, inn, house, palace, square, block, warlord, siege);
++            if (layout.Model == Gate) return new CastleDungeon(scene);
++            return new CastleDungeon(scene,layout.Model);
+         }
+ 
+         // Only the hash-checked havindr_s1 model reaches this constructor. Node 35
+@@ -1191,49 +1209,60 @@
+             return pieces.ToArray();
+         }
+ 
+-        private CastleDungeon(GameScene scene, bool classroom, bool hall, bool cave, bool inn, bool house, bool palace, bool square, bool block, bool warlord, bool siege)
+-        {
+-            if (block)
++        private CastleDungeon(GameScene scene, string model)
++        {
++            if (model == Scaffold)
++            {
++                // startd3 is over the open slot between planks on arena D.
++                // Keep the existing collision deck and the gaps at its edges.
++                surfaces = new Surface[] {
++                    new Surface((BiTreeRootNode)scene.Model.Trees[55],new int[]{180,12},
++                        Matrix.CreateTranslation(0,0,-1.74f),new BoundingBox(
++                        new Vector3(19.95f,.24f,-13.84f),new Vector3(24.50f,.40f,-12.56f)),true)
++                };
++                return;
++            }
++            if (model == Block)
+             {
+                 surfaces = BlockShell(scene);
+                 return;
+             }
+-            if (square)
++            if (model == Square)
+             {
+                 surfaces = SquareShell(scene);
+                 return;
+             }
+-            if (palace)
++            if (model == Palace)
+             {
+                 surfaces = PalaceShell(scene);
+                 return;
+             }
+-            if (house)
++            if (model == House)
+             {
+                 surfaces = HouseShell(scene);
+                 return;
+             }
+-            if (inn)
++            if (model == Inn)
+             {
+                 surfaces = InnShell(scene);
+                 return;
+             }
+-            if (cave)
++            if (model == Hideout)
+             {
+                 surfaces = MountainVault(scene);
+                 return;
+             }
+-            if (siege)
++            if (model == Siege)
+             {
+                 surfaces = SiegeShell(scene);
+                 return;
+             }
+-            if (warlord)
++            if (model == Warlord)
+             {
+                 surfaces = new WarlordHall(scene).Build();
+                 return;
+             }
+-            if (hall)
++            if (model == Hall)
+             {
+                 BiTreeRootNode wood = (BiTreeRootNode)scene.Model.Trees[43];
+                 System.Collections.Generic.List<Surface> parts = new System.Collections.Generic.List<Surface>();
+@@ -1245,7 +1274,7 @@
+                 surfaces = parts.ToArray();
+                 return;
+             }
+-            if (classroom)
++            if (model == Classroom)
+             {
+                 BiTreeRootNode masonry = (BiTreeRootNode)scene.Model.Trees[51];
+                 BiTreeRootNode marble = (BiTreeRootNode)scene.Model.Trees[81];
+@@ -1284,6 +1313,7 @@
+                 surfaces = lecture.ToArray();
+                 return;
+             }
++            if (model != Source) throw new InvalidDataException("Unknown surface layout");
+             BiTreeRootNode wall = (BiTreeRootNode)scene.Model.Trees[43];
+             BiTreeRootNode tile = (BiTreeRootNode)scene.Model.Trees[32];
+             // Local U=(x+z)/sqrt(2), V=(z-x)/sqrt(2). Reflect V=-7 onto V=9.

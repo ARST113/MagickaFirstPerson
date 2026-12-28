@@ -1,0 +1,92 @@
+--- a/src/NativeStaffTrial.cs
++++ b/src/NativeStaffTrial.cs
+@@ -16,6 +16,7 @@
+             internal ModelMesh Mesh;
+             internal ModelMeshPart MeshPart;
+             internal BasicEffect Effect;
++            internal bool LeafCutout;
+             public void Dispose()
+             {
+                 BasicEffect effect = Effect;
+@@ -35,6 +36,19 @@
+             originalModel = original;
+         }
+ 
++        // The life staff uses a binary DXT5 alpha channel even though the
++        // deferred material's AlphaMask0Enabled flag is false. Other items
++        // may store material data in alpha, including textures of this size.
++        private static bool NeedsLeafCutout(string itemName, RenderDeferredEffect source)
++        {
++            if (!String.Equals(itemName, "staff_of_life", StringComparison.OrdinalIgnoreCase))
++                return false;
++            Texture2D map = source.DiffuseTexture0;
++            return map != null && map.Width == 64 && map.Height == 128 &&
++                map.Format == SurfaceFormat.Dxt5 && !source.DiffuseTexture0AlphaDisabled &&
++                source.DiffuseTexture1 == null;
++        }
++
+         // When avatar.Equipment[1].Item is a staff, use it; [0] is weapon.
+         // The source game's Model/VertexBuffers/Textures remain shared and
+         // must not be disposed by this diagnostic.
+@@ -116,6 +130,7 @@
+                         Part part = new Part();
+                         part.Mesh = mesh;
+                         part.MeshPart = meshPart;
++                        part.LeafCutout = NeedsLeafCutout(originalItem.Name, sourceEffect);
+                         trial.parts.Add(part);
+                         part.Effect = new BasicEffect(graphics, null);
+                         part.Effect.LightingEnabled = false;
+@@ -185,9 +200,7 @@
+                         pass.Begin();
+                         try
+                         {
+-                            device.DrawIndexedPrimitives(PrimitiveType.TriangleList,
+-                                part.MeshPart.BaseVertex, 0, part.MeshPart.NumVertices,
+-                                part.MeshPart.StartIndex, part.MeshPart.PrimitiveCount);
++                            DrawPart(part, visibility);
+                         }
+                         finally { pass.End(); }
+                     }
+@@ -196,6 +209,42 @@
+             }
+         }
+ 
++        // Apply the same coverage in the private depth and colour passes.
++        // Set this after pass.Begin and restore it before the next mesh.
++        private void DrawPart(Part part, float visibility)
++        {
++            if (!part.LeafCutout)
++            {
++                SubmitPart(part);
++                return;
++            }
++            RenderState state = device.RenderState;
++            bool oldTest = state.AlphaTestEnable;
++            CompareFunction oldFunction = state.AlphaFunction;
++            int oldReference = state.ReferenceAlpha;
++            try
++            {
++                // BasicEffect multiplies texture alpha by visibility.
++                state.AlphaFunction = CompareFunction.Greater;
++                state.ReferenceAlpha = (int)(127f * visibility);
++                state.AlphaTestEnable = true;
++                SubmitPart(part);
++            }
++            finally
++            {
++                state.AlphaTestEnable = oldTest;
++                state.ReferenceAlpha = oldReference;
++                state.AlphaFunction = oldFunction;
++            }
++        }
++
++        private void SubmitPart(Part part)
++        {
++            device.DrawIndexedPrimitives(PrimitiveType.TriangleList,
++                part.MeshPart.BaseVertex, 0, part.MeshPart.NumVertices,
++                part.MeshPart.StartIndex, part.MeshPart.PrimitiveCount);
++        }
++
+         public void Dispose()
+         {
+             if (disposed) return;

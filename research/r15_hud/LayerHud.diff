@@ -1,0 +1,101 @@
+diff --git a/FirstPersonMod/src/RuntimeHooks.cs b/FirstPersonMod/src/RuntimeHooks.cs
+--- a/FirstPersonMod/src/RuntimeHooks.cs
++++ b/FirstPersonMod/src/RuntimeHooks.cs
+@@ -389,4 +389,33 @@
+         {
+             return sRenderActive && sRemapped && owner != null && Object.ReferenceEquals(owner, HudAvatar);
++        }
++
++        // Snapshot once for the eight native draws so a Shift edge cannot
++        // change labels half way through a frame on another render channel.
++        public static bool ShowUpperElementKeys()
++        {
++            return HudEnabled && sRemapped && LayeredSpells && SecondSpellLayer;
++        }
++
++        public static Vector4 ElementKeyColor(Vector4 color, int icon, bool upper, out int glyph)
++        {
++            glyph = icon;
++            if (!upper) return color;
++            // HUD atlas indices differ from KeyboardBindings. Borrow the
++            // existing Q E R F texts below, leaving both rows of icons intact.
++            switch (icon)
++            {
++                case 1: glyph = 4; break; // Water     <- Lightning
++                case 6: glyph = 5; break; // Life      <- Arcane
++                case 7: glyph = 0; break; // Shield    <- Earth
++                case 2: glyph = 3; break; // Cold      <- Fire
++                case 4: case 5: case 0: case 3: break;
++                default: return color;
++            }
++            float gain = glyph == icon ? .50f : 1.12f;
++            color.X *= gain;
++            color.Y *= gain;
++            color.Z *= gain;
++            return color;
+         }
+ 
+diff --git a/FirstPersonMod/tools/PatchMagicka.cs b/FirstPersonMod/tools/PatchMagicka.cs
+--- a/FirstPersonMod/tools/PatchMagicka.cs
++++ b/FirstPersonMod/tools/PatchMagicka.cs
+@@ -462,4 +462,47 @@
+         il.InsertBefore(at,il.Create(OpCodes.Call,m.Module.ImportReference(GetHook(mod,"DamageTaken",6))));
+         m.Body.OptimizeMacros();
++    }
++
++    private const string ElementHud = "Magicka.GameLogic.UI.KeyboardHUD/RenderData";
++
++    private static void InstallElementKeys(AssemblyDefinition game, AssemblyDefinition mod)
++    {
++        var draw = GetMethod(game,ElementHud,"Draw",1);
++        var icon = GetMethod(game,ElementHud,"DrawIcon",4);
++        EnsureUnmodified(draw);
++        EnsureUnmodified(icon);
++        icon.Body.SimplifyMacros();
++        var code = icon.Body.Instructions;
++        var color = code.Single(i => AimCall(i,"PolygonHead.Effects.GUIBasicEffect","set_Color"));
++        var glyph = code.Single(i => AimField(i,OpCodes.Ldfld,"mKeyTexts")).Next;
++        if (draw.Body.Instructions.Count(i => AimCall(i,ElementHud,"DrawIcon")) != 8 ||
++            icon.Parameters[1].ParameterType.MetadataType != MetadataType.Int32 ||
++            color.Previous.OpCode != OpCodes.Newobj || color.Offset >= glyph.Offset ||
++            ((MethodReference)color.Previous.Operand).DeclaringType.FullName != "Microsoft.Xna.Framework.Vector4" ||
++            glyph.OpCode != OpCodes.Ldarg || glyph.Operand != icon.Parameters[1] ||
++            glyph.Next.OpCode != OpCodes.Ldelem_Ref)
++            throw new InvalidOperationException("Unexpected keyboard element HUD");
++
++        var layer = new FieldDefinition("mFpsUpperKeys",FieldAttributes.Private,game.MainModule.TypeSystem.Boolean);
++        draw.DeclaringType.Fields.Add(layer);
++        var pre = draw.Body.GetILProcessor();
++        var at = draw.Body.Instructions.First();
++        pre.InsertBefore(at,pre.Create(OpCodes.Ldarg_0));
++        pre.InsertBefore(at,pre.Create(OpCodes.Call,game.MainModule.ImportReference(GetHook(mod,"ShowUpperElementKeys",0))));
++        pre.InsertBefore(at,pre.Create(OpCodes.Stfld,layer));
++
++        // Keep the original icon, texture and cooldown indices. Only change
++        // the transient RGB and the final lookup into the native text cache.
++        var text = new VariableDefinition(game.MainModule.TypeSystem.Int32);
++        icon.Body.Variables.Add(text);
++        var il = icon.Body.GetILProcessor();
++        il.InsertBefore(color,il.Create(OpCodes.Ldarg,icon.Parameters[1]));
++        il.InsertBefore(color,il.Create(OpCodes.Ldarg_0));
++        il.InsertBefore(color,il.Create(OpCodes.Ldfld,layer));
++        il.InsertBefore(color,il.Create(OpCodes.Ldloca,text));
++        il.InsertBefore(color,il.Create(OpCodes.Call,game.MainModule.ImportReference(GetHook(mod,"ElementKeyColor",4))));
++        glyph.OpCode = OpCodes.Ldloc;
++        glyph.Operand = text;
++        icon.Body.OptimizeMacros();
+     }
+ 
+@@ -1577,4 +1620,5 @@
+                     "Magicka.GameLogic.Entities.Avatar", "Update", 2), hideBody);
+                 InstallLocalWorldHud(original,original.MainModule.ImportReference(GetHook(mod,"HideLocalWorldHud",1)));
++                InstallElementKeys(original,mod);
+                 InstallWorldIndicators(original,mod);
+                 InstallDamageCue(original,mod);
+@@ -1633,4 +1677,6 @@
+                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","InternalDamage",5,"DamageTaken",1);
+                 VerifyAim(verified,"Magicka.GameLogic.Entities.Character/SelfShield","Update",2,"HideLocalWorldHud",1);
++                VerifyAim(verified,ElementHud,"Draw",1,"ShowUpperElementKeys",1);
++                VerifyAim(verified,ElementHud,"DrawIcon",4,"ElementKeyColor",1);
+                 VerifyAim(verified,WorldBars,"Draw",1,"VisibleWorldIndicators",1);
+                 VerifyAim(verified,WorldNumbers,"Draw",1,"VisibleWorldIndicators",1);

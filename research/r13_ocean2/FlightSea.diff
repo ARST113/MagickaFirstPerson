@@ -1,0 +1,192 @@
+--- a/FirstPersonMod/src/SkyBackground.cs
++++ b/FirstPersonMod/src/SkyBackground.cs
+@@ -27,38 +27,78 @@
+         private VertexDeclaration declaration;
+         private readonly TextureCube cube; // borrowed from scene.Content
+ 
+-        // Only the static coast in hl_s1 has been fitted. Other water can
+-        // move with a level part or be a ford, a pond, or an indoor pool.
++        // Only the original Highlands coast and the two moving airship
++        // water panels have been fitted. Leave ponds and fords untouched.
+         private const string CoastModel = "Content/Levels/Highlands/hl_s1.xnb";
+         private const string CoastHash = "61F1416490655361698E12375F47775C936F8FC9352310D5B725233E4AF73147";
+         private static readonly FieldInfo WaterTime = typeof(Water).GetField("mTime",
+             BindingFlags.Instance | BindingFlags.NonPublic);
+         private readonly Water ocean;
+ 
+-        private static Water Coast(GameScene scene, out Texture2D normal)
++        private const string FlightModel = "Content/Levels/Highlands/hl_s2.xnb";
++        private const string FlightHash = "891E2E42AF3EEB85D1083CC7936ABCEDFDE7D48DFE1CE60552DDB1BE5454F7FC";
++        private static readonly FieldInfo WaterFrames = typeof(Water).GetField("mRenderData",
++            BindingFlags.Instance | BindingFlags.NonPublic);
++        private static readonly Type FrameType = WaterFrames == null ? null : WaterFrames.FieldType.GetElementType();
++        private static readonly FieldInfo FrameMaterial = FrameType == null ? null : FrameType.GetField("mMaterial");
++        private static readonly FieldInfo FrameTime = FrameType == null ? null : FrameType.GetField("mTime");
++        private readonly Water secondPanel;
++
++        // The two animated land strips leapfrog each other. Use the one
++        // nearest the airship, in the same queued channel as the native draw.
++        private static void FlightPanel(Water panel, DataChannel channel, Vector3 eye,
++            ref float nearest, ref Matrix inverse, ref float waveTime)
++        {
++            Array frames = WaterFrames.GetValue(panel) as Array;
++            int index = (int)channel;
++            if (frames == null || index < 0 || index >= frames.Length) return;
++            object frame = frames.GetValue(index);
++            if (frame == null) return;
++            Matrix world = ((RenderDeferredLiquidMaterial)FrameMaterial.GetValue(frame)).WorldTransform;
++            if (Math.Abs(world.Determinant()) < .01f) return;
++            Matrix local = Matrix.Invert(world);
++            Vector3 offset = Vector3.Transform(eye,local) - new Vector3(25,-70,500);
++            float distance = offset.LengthSquared();
++            if (distance < nearest)
++            {
++                nearest = distance;
++                inverse = local;
++                waveTime = (float)FrameTime.GetValue(frame);
++            }
++        }
++
++        private static Water Coast(GameScene scene, out Texture2D normal, out Water second)
+         {
+             normal = null;
+-            if (!String.Equals(scene.Name, "hl_s1", StringComparison.OrdinalIgnoreCase) ||
++            second = null;
++            bool flight = String.Equals(scene.Name, "hl_s2", StringComparison.OrdinalIgnoreCase);
++            if ((!flight && !String.Equals(scene.Name, "hl_s1", StringComparison.OrdinalIgnoreCase)) ||
+                 WaterTime == null || WaterTime.FieldType != typeof(float) || scene.LevelModel == null)
+                 return null;
+-            Liquid[] waters = scene.LevelModel.Waters;
+-            if (waters == null || waters.Length != 1) return null;
++            string asset = flight ? FlightModel : CoastModel;
++            Liquid[] waters = flight ? scene.Liquids : scene.LevelModel.Waters;
++            if (waters == null || waters.Length != (flight ? 2 : 1)) return null;
+             Water water = waters[0] as Water;
+-            if (water == null || water.Parent != null) return null;
++            if (water == null || (water.Parent != null) != flight) return null;
++            if (flight && (!(waters[1] is Water) || waters[1].Parent == null ||
++                FrameMaterial == null || FrameMaterial.FieldType != typeof(RenderDeferredLiquidMaterial) ||
++                FrameTime == null || FrameTime.FieldType != typeof(float))) return null;
+             FieldInfo model = typeof(GameScene).GetField("mModelName", BindingFlags.Instance | BindingFlags.NonPublic);
+             FieldInfo source = typeof(Liquid).GetField("effect", BindingFlags.Instance | BindingFlags.NonPublic);
+             string root = AppDomain.CurrentDomain.BaseDirectory;
+             if (source == null || model == null || !SceneEnclosureSource.Matches(root,
+-                scene.Content.RootDirectory, model.GetValue(scene) as string, CoastModel)) return null;
+-            string path = Path.Combine(root, CoastModel);
++                scene.Content.RootDirectory, model.GetValue(scene) as string, asset)) return null;
++            string path = Path.Combine(root, asset);
+             if (!File.Exists(path)) return null;
+             using (SHA256 hash = SHA256.Create())
+             using (Stream stream = File.OpenRead(path))
+-                if (BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "") != CoastHash) return null;
++                if (BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "") != (flight ? FlightHash : CoastHash)) return null;
+             RenderDeferredLiquidEffect liquid = source.GetValue(water) as RenderDeferredLiquidEffect;
+             if (liquid == null || liquid.IsDisposed) return null;
+             normal = liquid.WaterNormalMap;
+-            return normal != null && !normal.IsDisposed ? water : null;
++            if (normal == null || normal.IsDisposed) return null;
++            if (flight) second = (Water)waters[1];
++            return water;
+         }
+ 
+         internal const string Shader = @"
+@@ -77,6 +117,28 @@
+     Texture = <WaterNormals>; MinFilter = Linear; MagFilter = Linear; MipFilter = Linear;
+     AddressU = Wrap; AddressV = Wrap;
+ };
++#ifdef HIGHLANDS_AIRSHIP
++float4x4 WorldToWater;
++float3 ViewForward;
++float3 FlightSea(float3 direction, float3 localRay) {
++    // Each XNB panel is 1000 m long. Its own -70 plane tilts and moves
++    // with crash/land. Wrap local Z where the next panel takes over.
++    float3 eye = mul(float4(CameraPosition,1),WorldToWater).xyz;
++    float distance = max(.01,eye.y+70) / max(.012,-localRay.y);
++    float2 q = eye.xz + distance*localRay.xz;
++    q.y = frac(q.y*.001)*1000;
++    float2 uv = float2(2.404675,43.11741)-q*.08523482;
++    float2 ripple = tex2D(WaveSampler,uv + float2(-.77931,.29752)*WaveTime).rg - .5;
++    float2 swell = tex2D(WaveSampler,uv*.22 + float2(.462069,-.364)*WaveTime).rg - .5;
++    float glint = dot(ripple + .65*swell,float2(.017,.012));
++    float3 sea = float3(.104,.211,.268) + glint*float3(.74,1,1.08);
++    // hl_s2.xml uses camera-depth fog from 230 to 480 m.
++    float depth = distance*dot(direction,ViewForward);
++    float fog = saturate((depth-230)/250);
++    sea = lerp(sea,float3(.305,.315,.462),fog);
++    return lerp(sea,float3(.333,.397,.443),smoothstep(455,830,depth));
++}
++#else
+ float3 Offshore(float3 ray) {
+     // Intersect the actual XNB water level. Clamp only within the haze.
+     float distance = max(.01,CameraPosition.y + 20.16378) / max(.012,-ray.y);
+@@ -91,8 +153,14 @@
+     float3 sea = lerp(float3(.272,.372,.433),float3(.233,.331,.386),
+                       smoothstep(.205,.585,-ray.y));
+     sea += glint*float3(.83,1,1.14)*smoothstep(.028,.16,-ray.y);
+-    return lerp(float3(.333,.397,.443),sea,smoothstep(.0,.175,-ray.y));
+-}
++    // Along the long eastern rim the original water's Color0 weight
++    // drops northwards. Match it locally, keeping the open sea unchanged.
++    float shelf = smoothstep(0,179,-q.y)*(1-smoothstep(170,205,-q.y));
++    shelf *= 1-smoothstep(0,60,abs(q.x+.3421*q.y-98.78));
++    sea = lerp(float3(.333,.397,.443),sea,smoothstep(.0,.175,-ray.y));
++    return sea*(1-shelf*float3(.112,.110,.113));
++}
++#endif
+ #endif
+ struct VOut { float4 Position : POSITION0; float2 UV : TEXCOORD0; };
+ VOut VS(float3 position : POSITION0, float2 uv : TEXCOORD0) {
+@@ -107,6 +175,11 @@
+     float3 clouds = texCUBE(SkySampler,direction).rgb * float3(.465,.485,.50);
+     float3 sky = lerp(float3(.365,.415,.452),clouds,smoothstep(.02,.34,h));
+ 
++#ifdef HIGHLANDS_AIRSHIP
++    float3 localRay = mul(float4(direction,0),WorldToWater).xyz;
++    float edge = max(.0015,.65*fwidth(localRay.y));
++    sky = lerp(sky,FlightSea(direction,localRay),smoothstep(-edge,edge,-localRay.y));
++#else
+     // World-space silhouettes stay fixed as the viewer turns. Use XZ directly
+     // so the pattern joins around the full circle without an azimuth seam.
+     float2 a = direction.xz * rsqrt(max(.0001,dot(direction.xz,direction.xz)));
+@@ -134,6 +207,7 @@
+ #ifdef HIGHLANDS_COAST
+     sky = lerp(sky,Offshore(direction),coast*smoothstep(-edge,edge,-h));
+ #endif
++#endif
+     return float4(sky,1);
+ }
+ technique Sky { pass P {
+@@ -155,8 +229,9 @@
+             try
+             {
+                 Texture2D normal;
+-                ocean = Coast(scene, out normal);
++                ocean = Coast(scene, out normal, out secondPanel);
+                 string source = ocean == null ? Shader : "#define HIGHLANDS_COAST 1\n" + Shader;
++                if (secondPanel != null) source = "#define HIGHLANDS_AIRSHIP 1\n" + source;
+                 CompiledEffect compiled = Effect.CompileEffectFromSource(source, null, null,
+                     CompilerOptions.None, TargetPlatform.Windows);
+                 if (!compiled.Success) throw new InvalidOperationException(compiled.ErrorsAndWarnings);
+@@ -214,7 +289,21 @@
+             effect.Parameters["InverseViewProjection"].SetValue(Matrix.Invert(view * projection));
+             effect.Parameters["CameraPosition"].SetValue(Matrix.Invert(view).Translation);
+             effect.Parameters["HalfPixel"].SetValue(new Vector2(-1f/graphics.Viewport.Width, 1f/graphics.Viewport.Height));
+-            if (ocean != null) effect.Parameters["WaveTime"].SetValue((float)WaterTime.GetValue(ocean));
++            if (ocean != null)
++            {
++                float waveTime = (float)WaterTime.GetValue(ocean);
++                if (secondPanel != null)
++                {
++                    Matrix world = Matrix.Invert(view);
++                    Matrix local = Matrix.Identity;
++                    float nearest = float.MaxValue;
++                    FlightPanel(ocean,channel,world.Translation,ref nearest,ref local,ref waveTime);
++                    FlightPanel(secondPanel,channel,world.Translation,ref nearest,ref local,ref waveTime);
++                    effect.Parameters["WorldToWater"].SetValue(local);
++                    effect.Parameters["ViewForward"].SetValue(world.Forward);
++                }
++                effect.Parameters["WaveTime"].SetValue(waveTime);
++            }
+             VertexDeclaration previous = graphics.VertexDeclaration;
+             // XNA 3.1 SaveStateMode does not restore bound textures; leaving the
+             // sky cube on sampler 0 tints later additive billboards (quest "!").

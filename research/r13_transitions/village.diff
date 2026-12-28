@@ -1,0 +1,85 @@
+diff --git a/src/RuntimeHooks.cs b/src/RuntimeHooks.cs
+index 866ad04..a718873 100644
+--- a/src/RuntimeHooks.cs
++++ b/src/RuntimeHooks.cs
+@@ -327,6 +327,42 @@ namespace MagickaFirstPerson
+             return IsCastleReturn(scene.Name,condition.Name,scene.Level.NextSceneSpawnPoint,mode) ? 1 : value;
+         }
+ 
++        // md_s2 permits leaving before its own EndCutscene and EnableInput.
++        // Leave the native exit unconsumed so it can be evaluated next frame.
++        public static bool DeferVillageExit(string trigger, Magicka.Levels.GameScene scene,
++            bool forced, Magicka.Network.NetworkState mode)
++        {
++            if (!sEnabled || forced || mode != Magicka.Network.NetworkState.Offline ||
++                trigger != "nextscene" || scene == null ||
++                !String.Equals(scene.Name, "md_s2", StringComparison.OrdinalIgnoreCase) ||
++                scene.Level == null || scene.Level.CurrentScene != scene) return false;
++            PlayState state = scene.PlayState;
++            if (state == null || state.Level != scene.Level) return false;
++            if (state.IsInCutscene) return true;
++            try
++            {
++                Assembly game = typeof(PlayState).Assembly;
++                const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
++                const BindingFlags singleton = BindingFlags.Static | BindingFlags.NonPublic;
++                // DisableInput uses the Level as its lock owner. EndCutscene
++                // precedes EnableInput by 0.5 seconds, or 1 second after skip.
++                Type controls = game.GetType("Magicka.GameLogic.Controls.ControlManager");
++                object manager = controls.GetField("mSingelton", singleton).GetValue(null);
++                if (manager != null && ((System.Collections.IList)controls.GetField(
++                    "mLimitInput", instance).GetValue(manager)).Contains(scene.Level)) return true;
++
++                // HideAll leaves persistent hints intact. Only retire this
++                // encounter's reminder, never a new hint queued in its place.
++                Type tutorial = game.GetType("Magicka.Graphics.TutorialManager");
++                object hud = tutorial.GetField("mSingelton", singleton).GetValue(null);
++                const int bombers = -967865222; // native hash of #tu_text_hint_bombers
++                if (hud != null && (int)tutorial.GetField("mNewHint", instance).GetValue(hud) == bombers)
++                    tutorial.GetMethod("RemoveHint").Invoke(hud, null);
++            }
++            catch (Exception error) { LogError(error); }
++            return false;
++        }
++
+         // The tutorial atlas has fixed shift+click, space and primary mouse
+         // sprites. Retain the native element sequence, wheel and gamepad hints.
+         // Only omit the conflicting icons when their labels carry the new key.
+diff --git a/tools/PatchMagicka.cs b/tools/PatchMagicka.cs
+index 6facd0c..98372e2 100644
+--- a/tools/PatchMagicka.cs
++++ b/tools/PatchMagicka.cs
+@@ -1020,6 +1020,33 @@ internal static class PatchMagicka
+                 counterIl.InsertBefore(saveValue,counterIl.Create(OpCodes.Call,
+                     original.MainModule.ImportReference(GetHook(mod,"TutorialProgress",3))));
+                 Console.WriteLine("Counter.InternalMet: offline castle return guard=1");
++                // After conditions pass, before mHasTriggered and the repeat timer.
++                var execute = GetMethod(original,"Magicka.Levels.Triggers.Trigger","Execute",2);
++                EnsureUnmodified(execute);
++                execute.Body.SimplifyMacros();
++                var commit = execute.Body.Instructions.Single(i => i.OpCode == OpCodes.Stfld &&
++                    ((FieldReference)i.Operand).Name == "mHasTriggered").Previous.Previous;
++                var reject = commit.Previous.Operand as Instruction;
++                if (commit.OpCode != OpCodes.Ldarg || commit.Operand != execute.Body.ThisParameter ||
++                    commit.Previous.OpCode != OpCodes.Brfalse || reject == null || reject.OpCode != OpCodes.Ret)
++                    throw new InvalidOperationException("Unexpected Trigger.Execute commit point");
++                var exitIL = execute.Body.GetILProcessor();
++                exitIL.InsertBefore(commit, exitIL.Create(OpCodes.Ldarg_0));
++                exitIL.InsertBefore(commit, exitIL.Create(OpCodes.Ldfld,
++                    execute.DeclaringType.Fields.Single(f => f.Name == "mIDString")));
++                exitIL.InsertBefore(commit, exitIL.Create(OpCodes.Ldarg_0));
++                exitIL.InsertBefore(commit, exitIL.Create(OpCodes.Ldfld,
++                    execute.DeclaringType.Fields.Single(f => f.Name == "mGameScene")));
++                exitIL.InsertBefore(commit, exitIL.Create(OpCodes.Ldarg_2));
++                exitIL.InsertBefore(commit, exitIL.Create(OpCodes.Call,
++                    GetMethod(original,"Magicka.Network.NetworkManager","get_Instance",0)));
++                exitIL.InsertBefore(commit, exitIL.Create(OpCodes.Callvirt,
++                    GetMethod(original,"Magicka.Network.NetworkManager","get_State",0)));
++                exitIL.InsertBefore(commit, exitIL.Create(OpCodes.Call,
++                    original.MainModule.ImportReference(GetHook(mod,"DeferVillageExit",4))));
++                exitIL.InsertBefore(commit, exitIL.Create(OpCodes.Brtrue, reject));
++                execute.Body.OptimizeMacros();
++                Console.WriteLine("Trigger.Execute: offline village exit guard=1");
+                 // Only BottomRight uses a 5% vertical margin. Change its shared
+                 // centre before the native frame, text and key glyph read it.
+                 var hintDraw = GetMethod(original, "Magicka.Graphics.TutorialManager/HintRenderData", "Draw", 1);

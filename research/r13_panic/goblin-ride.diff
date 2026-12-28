@@ -1,0 +1,42 @@
+--- a/src/RuntimeHooks.cs
++++ b/src/RuntimeHooks.cs
+@@ -513,7 +513,38 @@
+         // from fighting FPS WASD and relative look.
+         public static void NativeMouseDirection(Avatar avatar, Vector2 value, bool inverted)
+         {
+-            if (sEnabled && sRemapped && Object.ReferenceEquals(avatar, sAvatar) && !NativeOwnsLocomotion(avatar)) return;
++            if (sEnabled && sRemapped && Object.ReferenceEquals(avatar, sAvatar))
++            {
++                if (!NativeOwnsLocomotion(avatar))
++                {
++                    // Input lock sends an explicit zero. This also stops a ride
++                    // that ended inside a cutscene, after FPS gave up the body.
++                    if (!sInputAllowedAtStart && value == Vector2.Zero)
++                        avatar.UpdateMouseDirection(Vector2.Zero, false);
++                    return;
++                }
++                if (avatar.IsStumbling && !avatar.IsInAEvent && !avatar.IsHypnotized &&
++                    !avatar.IsPanicing && !avatar.IsFeared && !avatar.IsCharmed)
++                {
++                    // The FPS pick ray always points ahead. During a goblin
++                    // ride vanilla interprets it as movement even with Move up.
++                    // Use the native stick response so a neutral keyboard leaves
++                    // PanicState's forced movement intact. G/Boost stays native.
++                    Vector2 stick = Vector2.Zero;
++                    if (sInputAllowedAtStart)
++                    {
++                        KeyboardState k = Game.Instance.KeyboardState;
++                        float f = (k.IsKeyDown(Keys.W) ? 1f : 0f) - (k.IsKeyDown(Keys.S) ? 1f : 0f);
++                        float r = (k.IsKeyDown(Keys.D) ? 1f : 0f) - (k.IsKeyDown(Keys.A) ? 1f : 0f);
++                        float sin = (float)Math.Sin(sYaw), cos = (float)Math.Cos(sYaw);
++                        // UpdatePadDirection maps stick Y to negative world Z.
++                        stick = new Vector2(sin * f - cos * r, -cos * f - sin * r);
++                        if (stick.LengthSquared() > 1f) stick.Normalize();
++                    }
++                    avatar.UpdatePadDirection(stick, inverted);
++                    return;
++                }
++            }
+             avatar.UpdateMouseDirection(value, inverted);
+         }
+ 

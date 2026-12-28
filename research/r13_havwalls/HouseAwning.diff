@@ -1,0 +1,26 @@
+--- a/FirstPersonMod/src/CastleDungeon.cs
++++ b/FirstPersonMod/src/CastleDungeon.cs
+@@ -479,8 +479,8 @@
+             internal Surface[] Build()
+             {
+                 Wall(-27.75f,8.63f,-27.75f,-9.99f,-.05f,8.74f);
+-                Wall(-21.03f,8.60f,-27.77f,8.60f,0,8.74f);
+-                Wall(-10.18f,8.60f,-16.90f,8.60f,0,8.74f);
++                Wall(-21.03f,8.60f,-27.77f,8.60f,-.05f,8.74f);
++                Wall(-10.18f,8.60f,-16.90f,8.60f,-.05f,8.74f);
+                 Passage(-21.03f,-16.90f,-20.31f,-17.61f);
+                 Wall(18.83f,8.60f,3.376f,8.60f,0,8.74f);
+                 Wall(29.59f,8.60f,22.95f,8.60f,0,8.74f);
+@@ -506,6 +506,12 @@
+                 Wall(-27.75f,-27.30f,-8.65f,-27.30f,-.5f,8.75f);
+                 Wall(-8.65f,-27.30f,10.45f,-27.30f,-.5f,8.75f);
+                 Wall(10.45f,-27.30f,29.55f,-27.30f,-.5f,8.75f);
++                // The original black overhead cutouts behind both doors are
++                // visible when looking up from their thresholds.
++                Roof(-27.76f,-27.32f,-10.18f,-9.965f,8.729f);
++                Roof(-10.18f,-27.32f,3.376f,-12.874f,8.729f);
++                Roof(3.376f,-27.32f,16.47f,-9.965f,8.729f);
++                Roof(16.47f,-27.32f,29.56f,-9.965f,8.729f);
+                 return pieces.ToArray();
+             }
+         }

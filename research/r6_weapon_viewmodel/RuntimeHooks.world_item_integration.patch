@@ -1,0 +1,49 @@
+diff --git a/FirstPersonMod/src/RuntimeHooks.cs b/FirstPersonMod/src/RuntimeHooks.cs
+index 79eb20c..8d0f174 100644
+--- a/FirstPersonMod/src/RuntimeHooks.cs
++++ b/FirstPersonMod/src/RuntimeHooks.cs
+@@ -419,6 +419,12 @@ namespace MagickaFirstPerson
+             }
+         }
+ 
++        // Integration adapter: no native world-item suppression until the
++        // original-mesh viewmodel explicitly validates itself.
++        public static bool HideEquippedWorldItem(object item)
++        {
++            return FirstPersonMod.Research.WeaponViewmodel.WeaponWorldRenderGate.SuppressWorldMesh(item);
++        }
+         // Suppress only the local avatar's original third-person mesh while
+         // the FPS camera is active. Other characters and their render data
+         // continue down the original path.
+@@ -827,6 +833,11 @@ namespace MagickaFirstPerson
+                 LoadConfig();
+                 object controller = source;
+                 PlayState current = GameStateManager.Instance.CurrentState as PlayState;
++                // The current scene identity owns any retained death render gate.
++                object itemScene = current == null || current.Level == null
++                    ? null : (object)current.Level.CurrentScene;
++                FirstPersonMod.Research.WeaponViewmodel.WeaponWorldRenderGate.ObserveFrame(
++                    itemScene, null, sEnabled);
+                 // TryGetPlayer deliberately rejects cutscenes. Do not treat that
+                 // temporary rejection as loss of the player: RestoreBindings and
+                 // StopMovement would cancel scripted movement and FPS camera.
+@@ -870,6 +881,10 @@ namespace MagickaFirstPerson
+                     sShowHands = !sShowHands;
+                 sHandsTogglePressed = handsToggle;
+                 if (!sEnabled)
++                {
++                    FirstPersonMod.Research.WeaponViewmodel.WeaponWorldRenderGate.Reset();
++                }
++                if (!sEnabled)
+                 {
+                     sDrawActive = false;
+                     if (sRemapped)
+@@ -883,6 +898,8 @@ namespace MagickaFirstPerson
+ 
+                 RemapBindings(controller);
+                 sAvatar = avatar;
++                FirstPersonMod.Research.WeaponViewmodel.WeaponWorldRenderGate.ObserveFrame(
++                    itemScene, avatar, sEnabled);
+                 if (IsGameplayInputBlocked(avatar))
+                 {
+                     sAuthorityBody = null;

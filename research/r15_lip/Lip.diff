@@ -1,0 +1,108 @@
+diff --git a/FirstPersonMod/src/CastleDungeon.cs b/FirstPersonMod/src/CastleDungeon.cs
+--- a/FirstPersonMod/src/CastleDungeon.cs
++++ b/FirstPersonMod/src/CastleDungeon.cs
+@@ -1599,12 +1599,13 @@
+                 {
+                     float[] data = new float[source.SizeInBytes / 4];
+                     source.GetData<float>(data);
++                    float[] lip = (float[])data.Clone();
+                     TileAlcove(data);
+                     copy = new VertexBuffer(source.GraphicsDevice,source.SizeInBytes,BufferUsage.None);
+                     copy.SetData<float>(data);
+                     alcoveVertices = copy;
+                     copy = null;
+-                    PrepareOpening(scene,cliff,data);
++                    PrepareOpening(scene,cliff,data,lip);
+                 }
+                 catch (InvalidOperationException) { }
+                 catch (NotSupportedException) { }
+@@ -1619,18 +1620,18 @@
+ 
+         // A seven-triangle cap in the stock cliff hides the space behind
+         // the book. Leave the native tree, its buffers and collision alone.
+-        // The per-channel adapter only substitutes indices on this FPS frame.
++        // The per-channel adapter supplies the open indices and lip tint on this FPS frame.
+         private GameScene alcoveOwner;
+         private IndexBuffer alcoveOpening;
+         private AlcoveDraw[] alcoveDraws;
+-        private VertexBuffer alcoveRim;
++        private VertexBuffer alcoveRim, alcoveLip;
+         private Surface alcoveCollar;
+ 
+-        private void PrepareOpening(GameScene scene, BiTreeRootNode cliff, float[] data)
++        private void PrepareOpening(GameScene scene, BiTreeRootNode cliff, float[] data, float[] lip)
+         {
+             IndexBuffer opening = AlcoveDraw.Open(cliff.IndexBuffer);
+             if (opening == null) return;
+-            VertexBuffer lining = null;
++            VertexBuffer lining = null, mouth = null;
+             try
+             {
+                 // Refit the same 42 mouth triangles between their original
+@@ -1641,6 +1642,23 @@
+                 for (int i=0; i<data.Length; i+=20)
+                 {
+                     Vector3 p = Vector3.Transform(new Vector3(data[i],data[i+1],data[i+2]),into);
++                    // The original mouth fades to zero against the removed cap.
++                    // Keep the outside ring intact. Fade warm soil into stone
++                    // and moss along the two inside rings of the same mesh.
++                    if (p.X> -1.22f && p.X<2.1f && p.Y> -.8f && p.Y<1.9f && p.Z>0 && p.Z<1.4f)
++                    {
++                        float light = .69f + .055f*p.Z;
++                        float soil = MathHelper.Clamp((-p.Y-.25f)*3,0,1) *
++                            MathHelper.Clamp((1.85f-p.Z)*.77f,0,1);
++                        lip[i+8] = light + .16f*soil;
++                        lip[i+9] = light - .085f*soil;
++                        lip[i+10] = light - .30f*soil;
++                        lip[i+11] *= .40f + .27f*p.Z;
++                        // The collar folds down by the book. Tint that strip
++                        // as well, or the raw cliff forms a grey line here.
++                        data[i+9] *= 1-.27f*soil;
++                        data[i+10] *= 1-.51f*soil;
++                    }
+                     if (p.Z < .7f) continue;
+                     Vector3 q = new Vector3(p.X*3.35f-1.3f,p.Y*2.46f+.14f,p.Z*4.61f-8.97f);
+                     if (p.Z <= 1.7f)
+@@ -1651,6 +1669,8 @@
+                     q = Vector3.Transform(q,back);
+                     data[i] = q.X; data[i+1] = q.Y; data[i+2] = q.Z;
+                 }
++                mouth = new VertexBuffer(cliff.VertexBuffer.GraphicsDevice,lip.Length*4,BufferUsage.None);
++                mouth.SetData<float>(lip);
+                 lining = new VertexBuffer(cliff.VertexBuffer.GraphicsDevice,data.Length*4,BufferUsage.None);
+                 lining.SetData<float>(data);
+                 alcoveCollar = new Surface(cliff,new int[]{966,42},Matrix.Identity,
+@@ -1658,6 +1678,8 @@
+                 alcoveCollar.AlcoveMaterial(lining,null);
+                 alcoveOwner = scene;
+                 alcoveDraws = new AlcoveDraw[3];
++                alcoveLip = mouth;
++                mouth = null;
+                 alcoveRim = lining;
+                 alcoveOpening = opening;
+                 lining = null;
+@@ -1665,6 +1687,7 @@
+             }
+             finally
+             {
++                if (mouth != null) mouth.Dispose();
+                 if (lining != null) lining.Dispose();
+                 if (opening != null) opening.Dispose();
+             }
+@@ -1915,7 +1938,7 @@
+             {
+                 get
+                 {
+-                    VertexBuffer copy = part == null ? null : part.Tint;
++                    VertexBuffer copy = part == null ? room.alcoveLip : part.Tint;
+                     return copy != null && !copy.IsDisposed && RuntimeHooks.RenderActive &&
+                         LevelGeometryOverlay.HasRoom(room.alcoveOwner,channel) ? copy : native.Vertices;
+                 }
+@@ -2324,6 +2347,7 @@
+             tunnelVisible = false;
+             if (mineTint != null) { foreach (TunnelPart part in mineTint) part.Release(); mineTint = null; }
+             if (tunnel != null) { foreach (TunnelPart part in tunnel) part.Release(); tunnel = null; }
++            if (alcoveLip != null) { alcoveLip.Dispose(); alcoveLip = null; }
+             if (alcoveRim != null) { alcoveRim.Dispose(); alcoveRim = null; }
+             if (alcoveOpening != null) { alcoveOpening.Dispose(); alcoveOpening = null; }
+             if (alcoveVertices != null) { alcoveVertices.Dispose(); alcoveVertices = null; }

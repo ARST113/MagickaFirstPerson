@@ -1,0 +1,30 @@
+--- a/FirstPersonMod/src/NativeHandsCandidate.cs
++++ b/FirstPersonMod/src/NativeHandsCandidate.cs
+@@ -616,6 +616,19 @@
+                 Matrix.CreateTranslation(anchor + pose.Translation);
+         }
+ 
++        // Native scythe_of_maleviolence_0 is nearly edge-on in the left hand.
++        // Roll the model about the moving shaft, preserving the grip and attach0.
++        // Allow less roll when a narrow projection brings the tip to the left edge.
++        private static Matrix OrientScythe(string itemName, Matrix visual, Matrix grip, float projectionX)
++        {
++            if (!String.Equals(itemName, "staff_scythe", StringComparison.OrdinalIgnoreCase))
++                return visual;
++            float roll = MathHelper.Clamp(45f - 55f * (projectionX - .84f), 18f, 45f);
++            visual *= Matrix.CreateFromAxisAngle(Vector3.Normalize(grip.Up), MathHelper.ToRadians(roll));
++            visual.Translation = grip.Translation;
++            return visual;
++        }
++
+         private static Matrix HeldItem(Item item, Vector3 anchor, Vector3 target,
+             NativeFirstPersonAnimationTransform pose, float scale)
+         {
+@@ -674,6 +687,7 @@
+                     AimAxis(Vector3.Up,staffAxis) *
+                     NativeFirstPersonAnimation.CameraRotation(sAnimationPose.Staff.Rotation);
+                 grip.Translation = staffVisual.Translation;
++                staffVisual = OrientScythe(staff.Name, staffVisual, grip, projection.M11);
+                 leftView = sLeft.GripSpace * grip;
+                 RememberTip(avatar,staff,staffVisual,projection);
+             }

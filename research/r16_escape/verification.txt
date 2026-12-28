@@ -1,0 +1,16 @@
+Base copy D:\SteamLibrary\steamapps\common\Magicka\FirstPersonMod\research\r13_run\R15z-sources
+PASS source copy, patch application, CLR 2 x86, stock game/XNA 3.1 references
+PASS B23 frozen, shield, no grip, empty queue, Fire and Self allowed
+PASS B24 frozen, shield, no grip, empty queue, Fire and Self allowed
+row 800x450 @ 272,306 size 263x23
+row 1280x720 @ 429,489 size 421x37
+row 1920x1080 @ 644,734 size 631x55
+row 800x450 @ 294,306 size 211x23
+row 1280x720 @ 471,489 size 338x37
+row 1920x1080 @ 706,734 size 507x55
+PASS 55 checks on extracted Thaw, tutorial, R15z buttons, dial, layout
+BreakFree from AIStateBreakFree.OnExecute, Avatar.Boost, BreakFree.InternalExecute, Character.NetworkAction, NonPlayerCharacter.BreakFree
+mBreakFreeCounter from Avatar.Attack, Character.BreakFree, Character.GripCharacter, Character.NetworkAction, Character.ReleaseAttachedCharacter
+mStunTimer from Character.Initialize, Character.InternalDamage, Character.Stun, Character.Unstun, Character.Update
+Unstun from Amalgameddon.Update
+PASS 58 stock IL checks, mod Thaw has only property, status and availability reads

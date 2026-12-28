@@ -1,0 +1,842 @@
+using System;
+using System.IO;
+using System.Reflection;
+using System.Security.Cryptography;
+using Magicka.Levels;
+using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
+using PolygonHead;
+using PolygonHead.Effects;
+using PolygonHead.Models;
+
+namespace MagickaFirstPerson
+{
+    // Reuse the level's own buffers. Draw only selected environment ranges, never
+    // shelves, props, triggers or collision. Ranges are relative to startIndex=0
+    // and only valid for the original models identified below.
+    internal sealed partial class CastleDungeon : IDisposable
+    {
+        private const string Source = "Content/Levels/WizardCastle/wc_s3.xnb";
+        private const string Digest = "16C51CDAFC242F130899C353A8835CC13585528B5868C5DEA1DDD7122AF97FC8";
+        private const string Classroom = "Content/Levels/WizardCastle/wc_s1.xnb";
+        private const string ClassroomDigest = "68E8024872ECEC93353E63788BA239CD3F54E565DE5A3151EC34F0EDE76E3D50";
+        private const string Hall = "Content/Levels/WizardCastle/wc_s2.xnb";
+        private const string HallDigest = "729FC76991481D14234DBFED4984E39C4FB85C35380BB741EF443233BDE41CC8";
+        private const string Hideout = "Content/Levels/MountainDale/md_s5S.xnb";
+        private const string HideoutDigest = "2B8877C3AEA0A2C1D1583D455F66B28698FE016E3F868C5DDFCCC4F4F2F190CD";
+        private const string Gate = "Content/Levels/Havindr/havindr_s1.xnb";
+        private const string GateDigest = "0CC1FE202B7CBB954F09DEEC0F92939C7AA9C1563B834BEBC40600430489C207";
+        private const string Inn = "Content/Levels/Havindr/havindr_s2.xnb";
+        private const string InnDigest = "F3405642FE6F9A0AC9CAFBA3F79750BC164D3C88D7E2C3FF27A68B79FB9F83FB";
+        private const string House = "Content/Levels/Havindr/havindr_s5.xnb";
+        private const string HouseDigest = "A6748D782E8615F59EC341AE9C7E6472D5DA6A819D9D666A3FD1A823BA9DD9E3";
+        private static readonly int[] Wall = {14,2, 28,2, 98,4, 407,4, 623,6};
+        private static readonly int[] EntryWall = {14,2, 98,2, 407,2, 623,6};
+        private static readonly int[] EndBay = {28,2, 100,2, 409,2};
+        private static readonly int[] FurnaceSide = {244,4,550,2};
+        private static readonly int[] StorePost = {601,2, 605,2, 609,2};
+        private static readonly int[] BossJamb = {76,2, 114,2, 429,2};
+        private static readonly int[] ExitWalls = {70,2, 102,2, 397,8, 411,6};
+        private static readonly int[] TwoTreads = {2,8};
+        private static readonly int[] LastTread = {2,2};
+        private static readonly int[] Tiles = {34,2};
+        // Complete strip from the earthen tunnel, including its bottom lip.
+        private static readonly int[] Earth = {600,2,633,2,135,2,149,2,243,2};
+        private readonly Surface[] surfaces;
+        private static readonly Matrix Local = Matrix.CreateRotationY(MathHelper.PiOver4);
+        private static readonly Matrix World = Matrix.Transpose(Local);
+
+        // Put the first corner of a wall section at (u,v). Only its length
+        // changes, preserving the original five-unit height and grout lines.
+        private static Matrix Place(float u, float v, float scale, bool turn, bool mirror)
+        {
+            return Local * Matrix.CreateTranslation(20,0,7) *
+                Matrix.CreateScale(scale, 1, mirror ? -1 : 1) *
+                (turn ? Matrix.CreateRotationY(-MathHelper.PiOver2) : Matrix.Identity) *
+                Matrix.CreateTranslation(u,0,v) * World;
+        }
+
+        // Reflect the exposed side of a post onto its black reverse, using
+        // its own trim and scale. The small overlap hides seams at the ends.
+        private static Surface BackFace(BiTreeRootNode wall, int[] spans,
+            float sourceU, float sourceV, float u, float v, float length)
+        {
+            Matrix transform = Local * Matrix.CreateTranslation(-sourceU,0,-sourceV)
+                * Matrix.CreateScale(-1,1,1+.06f/length)
+                * Matrix.CreateTranslation(u,0,v-.03f) * World;
+            Vector3 a = Vector3.Transform(new Vector3(u,0,v),World);
+            Vector3 b = Vector3.Transform(new Vector3(u,5,v+length),World);
+            Vector3 pad = new Vector3(.12f);
+            return new Surface(wall,spans,transform,
+                new BoundingBox(Vector3.Min(a,b)-pad,Vector3.Max(a,b)+pad));
+        }
+
+        private static Surface TunnelSide(BiTreeRootNode earth, Vector2 a, Vector2 b)
+        {
+            // The opposite panel goes from (-55.72,19.23) to (-47.43,17.89).
+            // Undo the slope in plan, then reflect its uneven face across
+            // the path. Extend both ends slightly behind adjacent panels.
+            Vector2 tangent = b-a;
+            float span = tangent.Length();
+            tangent /= span;
+            Vector2 inward = new Vector2(tangent.Y,-tangent.X);
+            Matrix unskew = Matrix.Identity;
+            unskew.M13 = 1.34f/8.29f;
+            Matrix basis = Matrix.Identity;
+            basis.Right = new Vector3(tangent.X,0,tangent.Y)*((span+.40f)/8.29f);
+            basis.Up = Vector3.Up*1.09f;
+            basis.Backward = new Vector3(inward.X,0,inward.Y)*.19f;
+            Vector2 corner = a - tangent*.20f + inward*.13f;
+            basis.Translation = new Vector3(corner.X,-.04f,corner.Y);
+            Matrix transform = Local * Matrix.CreateTranslation(55.72f,0,-19.23f)
+                * unskew * basis * World;
+            Vector3 p = Vector3.Transform(new Vector3(a.X,0,a.Y),World);
+            Vector3 q = Vector3.Transform(new Vector3(b.X,5.5f,b.Y),World);
+            Vector3 pad = new Vector3(.52f);
+            return new Surface(earth,Earth,transform,
+                new BoundingBox(Vector3.Min(p,q)-pad,Vector3.Max(p,q)+pad));
+        }
+
+        internal static bool Matches(GameScene scene)
+        {
+            if (scene != null && !scene.Indoors &&
+                String.Equals(scene.Name, "havindr_s1", StringComparison.OrdinalIgnoreCase)) return true;
+            return scene != null && scene.Indoors &&
+                (String.Equals(scene.Name, "wc_s3", StringComparison.OrdinalIgnoreCase) ||
+                 String.Equals(scene.Name, "wc_s2", StringComparison.OrdinalIgnoreCase) ||
+                 String.Equals(scene.Name, "wc_s1", StringComparison.OrdinalIgnoreCase) ||
+                 String.Equals(scene.Name, "md_s5s", StringComparison.OrdinalIgnoreCase) ||
+                 String.Equals(scene.Name, "havindr_s2", StringComparison.OrdinalIgnoreCase) ||
+                 String.Equals(scene.Name, "havindr_s5", StringComparison.OrdinalIgnoreCase));
+        }
+
+        internal static CastleDungeon Create(GameScene scene)
+        {
+            string root = AppDomain.CurrentDomain.BaseDirectory;
+            bool classroom = String.Equals(scene.Name, "wc_s1", StringComparison.OrdinalIgnoreCase);
+            bool hall = String.Equals(scene.Name, "wc_s2", StringComparison.OrdinalIgnoreCase);
+            bool cave = String.Equals(scene.Name, "md_s5s", StringComparison.OrdinalIgnoreCase);
+            bool inn = String.Equals(scene.Name, "havindr_s2", StringComparison.OrdinalIgnoreCase);
+            bool gate = String.Equals(scene.Name, "havindr_s1", StringComparison.OrdinalIgnoreCase);
+            bool house = String.Equals(scene.Name, "havindr_s5", StringComparison.OrdinalIgnoreCase);
+            string source = house ? House : gate ? Gate : inn ? Inn : cave ? Hideout : classroom ? Classroom : hall ? Hall : Source;
+            FieldInfo field = typeof(GameScene).GetField("mModelName", BindingFlags.Instance | BindingFlags.NonPublic);
+            if (!Matches(scene) || field == null || !SceneEnclosureSource.Matches(root,
+                scene.Content.RootDirectory, field.GetValue(scene) as string, source))
+                throw new InvalidDataException("Unexpected scene model path");
+            using (SHA256 hash = SHA256.Create())
+            using (Stream stream = File.OpenRead(Path.Combine(root, source)))
+                if (BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "") !=
+                    (house ? HouseDigest : gate ? GateDigest : inn ? InnDigest : cave ? HideoutDigest : classroom ? ClassroomDigest : hall ? HallDigest : Digest))
+                    throw new InvalidDataException("Unexpected scene model version");
+            if (gate) return new CastleDungeon(scene);
+            return new CastleDungeon(scene, classroom, hall, cave, inn, house);
+        }
+
+        // Only the hash-checked havindr_s1 model reaches this constructor. Node 35
+        // extends 14.44 m past the palisade. Repeat the last 15 m bay of 71,
+        // then turn the same two-sided section across the far end of the lane.
+        private CastleDungeon(GameScene scene)
+        {
+            BiTreeRootNode timber = (BiTreeRootNode)scene.Model.Trees[71];
+            int[] bay = {2331,519};
+            surfaces = new Surface[] {
+                new Surface(timber,bay,Matrix.CreateTranslation(14.772116f,0,2.604723f),
+                    new BoundingBox(new Vector3(44,-2,-42),new Vector3(61,14,-35)),true),
+                new Surface(timber,bay,Matrix.CreateRotationY(MathHelper.PiOver2) *
+                    Matrix.CreateTranslation(85.73842f,0,-10.57230f),
+                    new BoundingBox(new Vector3(41,-2,-57),new Vector3(48,14,-40)),true)
+            };
+        }
+
+        // The classroom has stepped seating. Follow the height of the
+        // continuous molding on the right, with a slope over the benches.
+        private static Matrix Roof(float start, float end, float low, float high)
+        {
+            Matrix fit = Matrix.Identity;
+            fit.M11 = (end - start) / 7.24f;
+            fit.M12 = (high - low) / 7.24f;
+            fit.M22 = -1;
+            fit.M33 = 19.55f / 19.23f;
+            return Local * Matrix.CreateTranslation(-7.77f, 4.19f, -18.7f) *
+                fit * Matrix.CreateTranslation(start, low, 18.55f) * World;
+        }
+
+        // wc_s1 uses the same local axes as the classroom. Keep separate
+        // culling boxes because the spiral is outside the classroom bounds.
+        private static BoundingBox LectureBounds(float u, float v, float end, float far,
+            float bottom, float top)
+        {
+            Vector3 center = Vector3.Transform(new Vector3((u+end)*.5f,
+                (bottom+top)*.5f,(v+far)*.5f),World);
+            float radius = (end-u+far-v)*.353554f+.15f;
+            Vector3 half = new Vector3(radius,(top-bottom)*.5f+.15f,radius);
+            return new BoundingBox(center-half,center+half);
+        }
+
+        private static void AddLectureAnnex(GameScene scene, BiTreeRootNode marble, int[] floor,
+            System.Collections.Generic.List<Surface> parts)
+        {
+            // Continue the classroom's marble strips over the red carpet,
+            // both landings and the passage under the second pair of arches.
+            // Alternate the height slightly to avoid coplanar edge overlap.
+            float[] edges = { 7.8f,16.75f,25.62f,32.66f,40.54f,48.36f,56.25f };
+            for (int i=0; i<edges.Length-1; ++i)
+            {
+                float u = edges[i], end = edges[i+1];
+                float v = i == 2 ? -19.86f : i > 3 ? -19.62f : -17.90f;
+                float y = (i&1) == 0 ? 3.34f : 3.36f;
+                parts.Add(new Surface(marble,floor,Roof(u,end+.11f,y,y) *
+                    Local * Matrix.CreateTranslation(0,0,v-18.55f) * World,
+                    LectureBounds(u,v,end+.11f,v+19.55f,y,y)));
+            }
+            // The second arch frames the far cornice. Keep the ceiling
+            // continuous all the way to that wall, beyond the arch.
+            Matrix shortStrip = Local * Matrix.CreateTranslation(0,0,-18.55f) *
+                Matrix.CreateScale(1,1,13.95f/19.55f);
+            parts.Add(new Surface(marble,floor,Roof(25.55f,32.75f,3.32f,3.32f) *
+                shortStrip * Matrix.CreateTranslation(0,0,-33.63f) * World,
+                LectureBounds(25.55f,-33.63f,32.75f,-19.68f,3.32f,3.32f)));
+            for (int row=0; row<2; ++row)
+            {
+                float v = -59.55f+13.82f*row;
+                for (int i=0; i<4; ++i)
+                {
+                    float u = 13.70f+7.32f*i;
+                    float y = ((row+i)&1) == 0 ? 3.34f : 3.36f;
+                    parts.Add(new Surface(marble,floor,Roof(u,u+7.43f,y,y) *
+                        shortStrip * Matrix.CreateTranslation(0,0,v) * World,
+                        LectureBounds(u,v,u+7.43f,v+13.95f,y,y)));
+                }
+            }
+
+            BiTreeRootNode wall = (BiTreeRootNode)scene.Model.Trees[50];
+            BiTreeRootNode stairs = (BiTreeRootNode)scene.Model.Trees[52];
+            BiTreeRootNode pillars = (BiTreeRootNode)scene.Model.Trees[77];
+            // Keep the arch openings, continuing just the right side of the
+            // opposite passage up to the edge of the far room.
+            Matrix side = Matrix.CreateReflection(new Plane(Vector3.UnitX,-29.12f));
+            parts.Add(new Surface(wall,new int[]{18,2},Local * side * World,
+                LectureBounds(32.46f,-28.65f,32.55f,-18.80f,-2.73f,3.43f)));
+            parts.Add(new Surface(wall,new int[]{18,2},Local *
+                Matrix.CreateTranslation(-25.75f,0,18.84f) *
+                Matrix.CreateScale(-1,1,5.63f/9.80f) *
+                Matrix.CreateTranslation(32.49f,0,-29.15f) * World,
+                LectureBounds(32.46f,-34.80f,32.55f,-29.13f,-2.73f,3.43f)));
+
+            // Return the pilasters and their matching wall infill together.
+            // The short jamb stops at the near side of the red carpet.
+            Matrix mirror = Local * Matrix.CreateReflection(new Plane(Vector3.UnitZ,6.77f)) * World;
+            BoundingBox bay = LectureBounds(32.45f,-2.19f,40.94f,1.52f,-2.74f,3.43f);
+            parts.Add(new Surface(wall,new int[]{76,7,85,14},mirror,bay));
+            parts.Add(new Surface(pillars,new int[]{0,60},mirror,bay));
+            parts.Add(new Surface(wall,new int[]{0,2},Local *
+                Matrix.CreateTranslation(0,0,11.41f) * Matrix.CreateScale(1,1,-.88f) *
+                Matrix.CreateTranslation(0,0,-2.10f) * World,
+                LectureBounds(40.82f,-4.24f,40.90f,-2.07f,-2.73f,3.43f)));
+            parts.Add(new Surface(wall,new int[]{4,4},Local *
+                Matrix.CreateTranslation(-40.97f,0,9.08f) *
+                Matrix.CreateScale(8.26f/6.56f,1,-.44f) *
+                Matrix.CreateTranslation(40.80f,0,-4.08f) * World,
+                LectureBounds(40.78f,-4.17f,49.12f,-3.92f,-2.73f,3.43f)));
+
+            // Three turns of the original four-facet section complete the
+            // outside of the spiral. Overlap one facet at the join.
+            // Neither the stair treads nor the exit trigger are replaced.
+            int[] arc = {78,6,89,6};
+            BoundingBox spiral = LectureBounds(48.70f,-15.86f,56.00f,-3.85f,-6.58f,4.02f);
+            for (int i=0; i<3; ++i)
+            {
+                Matrix turn = Matrix.CreateTranslation(-48.3642f,0,11.4332f) *
+                    Matrix.CreateScale(.986f,1,.986f) *
+                    Matrix.CreateRotationY(MathHelper.ToRadians(-160f+i*40f)) *
+                    Matrix.CreateTranslation(48.3642f,0,-11.4332f);
+                parts.Add(new Surface(stairs,arc,Local * turn * World,spiral));
+            }
+        }
+
+        private static Surface Riser(BiTreeRootNode step, float u, float y, float v)
+        {
+            // Same vertical stone face as the central steps, aligned with
+            // the black vertical cutaways under the two rows of benches.
+            Matrix fit = Matrix.CreateTranslation(-23.91f,3.15f,-25.22f) *
+                Matrix.CreateScale(1,4.14f, v < 20f ? 1.04f : 1.02f) *
+                Matrix.CreateTranslation(u-.028f,y,v);
+            return new Surface(step,new int[]{2,2},Local * fit * World);
+        }
+
+        private static Surface StepSide(BiTreeRootNode step, float start, float end, float y, float v)
+        {
+            // The end grain is invisible from above. Rotate the same stone
+            // riser to close the two aisle-facing ends of a seating tier.
+            Matrix fit = Matrix.CreateTranslation(-23.91f,3.15f,-25.22f) *
+                Matrix.CreateScale(1f,4.14f,(end-start)/6.33f) *
+                Matrix.CreateRotationY(MathHelper.PiOver2) *
+                Matrix.CreateTranslation(start,y,v);
+            return new Surface(step,new int[]{2,2},Local * fit * World);
+        }
+
+        // Rotate the hall's two courses of wood panelling into the ceiling
+        // plane. Reflect alternating strips so that adjacent boards meet
+        // along their original UV edges, also on the sloping stair soffit.
+        private static void HallRoof(System.Collections.Generic.List<Surface> parts,
+            BiTreeRootNode wood, float u, float end, float v, float far,
+            float low, float high, int strips)
+        {
+            Matrix world = HallWallWorld;
+            float span = (end-u)/strips;
+            int[] pair = {0,2,10,2};
+            for (int i=0; i<strips; ++i)
+            {
+                bool flip = (i&1)!=0;
+                float a = u+i*span;
+                Matrix fit = Matrix.Identity;
+                fit.Right = Vector3.Down;
+                fit.Up = Vector3.UnitX*((flip ? -span : span)/2.38063f);
+                fit.Backward = new Vector3(0,high-low,far-v)/24.3944f;
+                Matrix mapping = HallWallLocal * Matrix.CreateTranslation(4.6938f,0,6.0041f) *
+                    fit * Matrix.CreateTranslation(flip ? a+span : a,low,v) * world;
+                BoundingBox bounds = HallWallBounds(new Vector2(a,v),new Vector2(a+span,far),low,high);
+                parts.Add(new Surface(wood,pair,mapping,bounds).WithoutVertexTint());
+            }
+        }
+
+        // md_s5s. Follow the axis of trigger_goback from the fridge to
+        // the passage. The low bank of rock ends well below the high wall.
+        // Fold the high wall's cliff03 / stone01 strip over the two banks.
+        // Both wings extend through the ridge so their open edges stay buried.
+        private static Surface[] MountainVault(GameScene scene)
+        {
+            BiTreeRootNode cliff = (BiTreeRootNode)scene.Model.Trees[1];
+            int[] rock = {92,77,211,62};
+            Matrix axis = Matrix.CreateRotationY(.5378122f);
+            Matrix into = Matrix.CreateTranslation(-2.2545f,0,23.4698f) * axis;
+            Matrix back = Matrix.Transpose(axis) * Matrix.CreateTranslation(2.2545f,0,-23.4698f);
+            // Remove the long diagonal drift of the donor, keeping its relief.
+            Matrix align = Matrix.Identity;
+            align.M13 = -.145f;
+            align.M43 = 3.33f;
+            Matrix stone = into * align;
+            Matrix span = stone * Matrix.CreateScale(2.35f,1,1) * Matrix.CreateTranslation(33.5f,0,0);
+            return new Surface[]{
+                new Surface(cliff,rock,span * new Matrix(
+                    1,0,0,0, 0,.22f,1.56f,0, 0,-1.10f,0,0, 0,8.85f,-16.5f,1) * back,
+                    new BoundingBox(new Vector3(-48,7,-59),new Vector3(22,15,-6))).WithoutVertexTint(),
+                new Surface(cliff,rock,span * new Matrix(
+                    1,0,-.12f,0, 0,-.55f,1.29f,0, 0,-1.04f,-.32f,0, 0,16.95f,-4.1f,1) * back,
+                    new BoundingBox(new Vector3(-55,7,-44),new Vector3(17,17,-1))).WithoutVertexTint(),
+                // Follow the receding low ledge until it meets the vault.
+                new Surface(cliff,rock,span * new Matrix(
+                    1,0,-.323f,0, 0,.88f,-.227f,0, 0,0,-.78f,0, 0,1.7f,9.40f,1) * back,
+                    new BoundingBox(new Vector3(-56,2,-30),new Vector3(15,17,-12))).WithoutVertexTint(),
+                // The native tunnel stops just beyond the shafts of light.
+                // Turn the rock there, past both trigger_goback and exit.
+                new Surface(cliff,rock,stone * new Matrix(
+                    -.094f,0,1.17f,0, 0,1.15f,0,0, -.68f,0,0,0, 5.96f,-2.85f,24.57f,1) * back,
+                    new BoundingBox(new Vector3(-1,-2,-35),new Vector3(21,17,-5))).WithoutVertexTint()
+            };
+        }
+
+        // Havindr inn, authored on axes rotated by 15 degrees. Only the
+        // undamaged wall between the beds is copied. Its normals face +X.
+        private static void InnWall(System.Collections.Generic.List<Surface> result,
+            BiTreeRootNode wall, BiTreeRootNode trim, Matrix axis, BoundingBox box,
+            float x, float z, float endX, float endZ)
+        {
+            Vector3 delta = new Vector3(endX-x,0,endZ-z);
+            float length = delta.Length();
+            int halves = length > 9 ? 2 : 1;
+            Matrix fit = Matrix.Identity;
+            fit.Right = new Vector3(delta.Z,0,-delta.X)/length;
+            Matrix back = Matrix.Transpose(axis);
+            // Mirror the second half about the meeting edge to continue the UVs.
+            for (int i=0; i<halves; i++)
+            {
+                fit.Backward = delta * ((i==0 ? 1f : -1f)/(7.205249f*halves));
+                fit.Translation = i==0 ? new Vector3(x,0,z) : new Vector3(endX,0,endZ);
+                result.Add(new Surface(wall,new int[]{72,24},
+                    axis * Matrix.CreateTranslation(5.733336f,0,-9.189986f) * fit * back,box));
+            }
+            if (trim != null)
+            {
+                fit.Backward = delta/12.20f;
+                fit.Translation = new Vector3(x,0,z);
+                result.Add(new Surface(trim,new int[]{24,4,32,12},
+                    axis * Matrix.CreateTranslation(5.733336f,0,-4.90f) * fit * back,box));
+            }
+        }
+
+        private static Surface[] InnShell(GameScene scene)
+        {
+            BiTreeRootNode wall = (BiTreeRootNode)scene.Model.Trees[6];
+            BiTreeRootNode trim = (BiTreeRootNode)scene.Model.Trees[5];
+            BiTreeRootNode boards = (BiTreeRootNode)scene.Model.Trees[10];
+            Matrix axis = Matrix.CreateRotationY(MathHelper.ToRadians(15f));
+            Matrix back = Matrix.Transpose(axis);
+            BoundingBox box = new BoundingBox(new Vector3(-19,-.1f,-4.6f),new Vector3(4.5f,5.5f,18.3f));
+            System.Collections.Generic.List<Surface> pieces = new System.Collections.Generic.List<Surface>();
+            // Bedroom: leave the scripted catapult breach, loose boards and
+            // the view down through the hole exactly as authored.
+            InnWall(pieces,wall,trim,axis,box,5.235f,17.085f,5.235f,4.79f);
+            InnWall(pieces,wall,trim,axis,box,-5.736f,17.069f,5.25f,17.069f);
+            // Exit landing. Cover the blank exterior of node 13 only up to
+            // the two jambs. The transition and its exit point are inside.
+            InnWall(pieces,wall,null,axis,box,-14.904f,-.51f,-14.904f,15.674f);
+            InnWall(pieces,wall,null,axis,box,-6.135f,-.49f,-14.92f,-.49f);
+            InnWall(pieces,wall,null,axis,box,-14.92f,15.65f,-6.135f,15.65f);
+            InnWall(pieces,wall,null,axis,box,-6.157f,6.439f,-6.157f,-.51f);
+            InnWall(pieces,wall,null,axis,box,-6.157f,15.674f,-6.157f,9.189f);
+            pieces.Add(new Surface(wall,new int[]{3,2},axis * Matrix.CreateScale(-1,1,1) *
+                Matrix.CreateTranslation(-11.890336f,-.027f,0) * back,box));
+            pieces.Add(new Surface(wall,new int[]{15,2},axis * Matrix.CreateScale(1.15f,1,-1) *
+                Matrix.CreateTranslation(.89f,0,15.621f) * back,box));
+            pieces.Add(new Surface(boards,new int[]{2,2,31,2,38,2},axis * Matrix.CreateScale(1.15f,-1,1) *
+                Matrix.CreateTranslation(.89f,3.136f,0) * back,box));
+            // The unbroken landing floor is one continuous board field.
+            // Turn it over just below the blank cutaway cap at Y=5.37.
+            int[] wood = {4,7,33,4,40,1};
+            pieces.Add(new Surface(boards,wood,Matrix.CreateScale(1,-1,1) *
+                Matrix.CreateTranslation(0,5.34f,0),box));
+            pieces.Add(new Surface(boards,wood,axis * Matrix.CreateTranslation(14.918721f,0,.509184f) *
+                Matrix.CreateScale(1.254f,-1,.761f) * Matrix.CreateTranslation(-5.742f,5.34f,4.787f) * back,box));
+            return pieces.ToArray();
+        }
+
+        // The burning house has a raised central bay, two low wings and
+        // narrow passages to the start/exit points. Work on its native axes.
+        private sealed class HousePanels
+        {
+            private readonly BiTreeRootNode wood;
+            private readonly Matrix axis = Matrix.CreateRotationY(MathHelper.ToRadians(-9.5f));
+            private readonly Matrix back;
+            private readonly System.Collections.Generic.List<Surface> pieces =
+                new System.Collections.Generic.List<Surface>();
+
+            internal HousePanels(GameScene scene)
+            {
+                wood = (BiTreeRootNode)scene.Model.Trees[1];
+                back = Matrix.Transpose(axis);
+                // The stock floor stops 1.7 m short of the end of both paths.
+                pieces.Add(new Surface((BiTreeRootNode)scene.Model.Trees[0],new int[]{85,8},
+                    axis * Matrix.CreateTranslation(.01f,-.015f,2.67f) * back,
+                    new BoundingBox(new Vector3(-19,-.1f,10),new Vector3(26,.1f,22))));
+            }
+
+            private void Panel(Vector3 start, Vector3 along, Vector3 up)
+            {
+                // Intact woodboards02 from the right wall with its own UVs.
+                Matrix fit = Matrix.Identity;
+                fit.Right = Vector3.Normalize(Vector3.Cross(up,along));
+                fit.Up = up / 8.74513f;
+                fit.Backward = along / 12.41451f;
+                fit.Translation = start;
+                Vector3 p = Vector3.Transform(start+(along+up)*.5f,back);
+                Vector3 a = Vector3.TransformNormal(along,back);
+                Vector3 b = Vector3.TransformNormal(up,back);
+                Vector3 half = Vector3.Max(Vector3.Max(a+b,-a-b),Vector3.Max(a-b,b-a))*.5f+new Vector3(.06f);
+                pieces.Add(new Surface(wood,new int[]{16,4},
+                    axis * Matrix.CreateTranslation(-29.55717f,0,9.96707f) * fit * back,
+                    new BoundingBox(p-half,p+half)));
+            }
+
+            private void Wall(float x, float z, float toX, float toZ, float low, float high)
+            {
+                Panel(new Vector3(x,low,z),new Vector3(toX-x,0,toZ-z),new Vector3(0,high-low,0));
+            }
+
+            private void Roof(float x, float z, float toX, float toZ, float y)
+            {
+                Panel(new Vector3(x,y,z),new Vector3(toX-x,0,0),new Vector3(0,0,toZ-z));
+            }
+
+            private void Passage(float a, float b, float left, float right)
+            {
+                Wall(b,8.60f,a,8.60f,4.25f,8.74f);
+                Wall(left,9.82f,a,8.60f,-.05f,4.28f);
+                Wall(b,8.60f,right,9.82f,-.05f,4.28f);
+                Wall(left,17.81f,left,9.82f,-.05f,4.28f);
+                Wall(right,9.82f,right,17.81f,-.05f,4.28f);
+                Wall(right,17.81f,left,17.81f,-.05f,4.28f);
+                Roof(a,8.60f,b,17.82f,4.27f);
+            }
+
+            internal Surface[] Build()
+            {
+                Wall(-27.75f,8.63f,-27.75f,-9.99f,-.05f,8.74f);
+                Wall(-21.03f,8.60f,-27.77f,8.60f,0,8.74f);
+                Wall(-10.18f,8.60f,-16.90f,8.60f,0,8.74f);
+                Passage(-21.03f,-16.90f,-20.31f,-17.61f);
+                Wall(18.83f,8.60f,3.376f,8.60f,0,8.74f);
+                Wall(29.59f,8.60f,22.95f,8.60f,0,8.74f);
+                Passage(18.83f,22.95f,19.59f,22.21f);
+                Roof(-27.76f,-9.98f,-10.18f,8.62f,8.71f);
+                Roof(3.376f,-9.98f,16.47f,8.62f,8.71f);
+                Roof(16.47f,-9.98f,29.58f,8.62f,8.71f);
+
+                // Keep the taller beams clear of the lower ceilings.
+                Wall(-10.18f,12.86f,-10.18f,8.59f,0,8.73f);
+                Wall(3.376f,8.59f,3.376f,12.86f,0,8.73f);
+                Wall(3.376f,12.85f,-10.18f,12.85f,0,12.22f);
+                Wall(-10.18f,12.86f,-10.18f,-12.90f,8.70f,12.22f);
+                Wall(3.376f,-12.90f,3.376f,12.86f,8.70f,12.22f);
+                Wall(-10.19f,-12.875f,3.38f,-12.875f,8.70f,12.22f);
+                Roof(-10.19f,-12.89f,3.38f,0,12.19f);
+                Roof(-10.19f,0,3.38f,12.86f,12.19f);
+
+                // Continue the far edge of the snow-covered street. Leave the
+                // two animated gates and the three enemy starts unobstructed.
+                Wall(-27.75f,-9.99f,-27.75f,-27.30f,-.5f,8.75f);
+                Wall(29.55f,-27.30f,29.55f,-9.97f,-.5f,8.75f);
+                Wall(-27.75f,-27.30f,-8.65f,-27.30f,-.5f,8.75f);
+                Wall(-8.65f,-27.30f,10.45f,-27.30f,-.5f,8.75f);
+                Wall(10.45f,-27.30f,29.55f,-27.30f,-.5f,8.75f);
+                return pieces.ToArray();
+            }
+        }
+
+        private static Surface[] HouseShell(GameScene scene)
+        {
+            return new HousePanels(scene).Build();
+        }
+
+        private CastleDungeon(GameScene scene, bool classroom, bool hall, bool cave, bool inn, bool house)
+        {
+            if (house)
+            {
+                surfaces = HouseShell(scene);
+                return;
+            }
+            if (inn)
+            {
+                surfaces = InnShell(scene);
+                return;
+            }
+            if (cave)
+            {
+                surfaces = MountainVault(scene);
+                return;
+            }
+            if (hall)
+            {
+                BiTreeRootNode wood = (BiTreeRootNode)scene.Model.Trees[43];
+                System.Collections.Generic.List<Surface> parts = new System.Collections.Generic.List<Surface>();
+                AddHallWalls(scene,parts);
+                HallRoof(parts,wood,-4.78f,20.31f,-7.12f,18.48f,8.20f,8.20f,10);
+                HallRoof(parts,wood,3.72f,9.58f,18.4799f,31.54f,8.20f,8.20f,2);
+                HallRoof(parts,wood,12.67f,27.56f,-14.97f,-7.015f,6.99f,6.99f,6);
+                HallRoof(parts,wood,-6.98f,3.17f,-15.49f,-7.015f,2.65f,4.64f,4);
+                surfaces = parts.ToArray();
+                return;
+            }
+            if (classroom)
+            {
+                BiTreeRootNode masonry = (BiTreeRootNode)scene.Model.Trees[51];
+                BiTreeRootNode marble = (BiTreeRootNode)scene.Model.Trees[81];
+                BiTreeRootNode step = (BiTreeRootNode)scene.Model.Trees[86];
+                int[] panel = {0,2};
+                int[] floor = {25,3, 131,5};
+                // U 7.76..32.55 and V 18.74..37.93. Preserve the entrance
+                // to the stair corridor at V=18.74, U>25.75.
+                Matrix opposite = Matrix.CreateReflection(new Plane(Vector3.UnitZ,-28.315f));
+                Matrix rear = Matrix.CreateReflection(new Plane(Vector3.UnitX,-20.16f));
+                Matrix corner = Matrix.CreateTranslation(-7.8f,4.23f,-18.85f) *
+                    Matrix.CreateScale(1,1.04f,7.23f/19.08f) *
+                    Matrix.CreateRotationY(MathHelper.PiOver2) *
+                    Matrix.CreateTranslation(25.46f,-2.91f,37.91f);
+                System.Collections.Generic.List<Surface> lecture = new System.Collections.Generic.List<Surface>();
+                lecture.AddRange(new Surface[] {
+                    new Surface(masonry, new int[] {10,2,14,2}, Local * opposite * World),
+                    new Surface(masonry, panel, Local * rear *
+                        Matrix.CreateTranslation(0,1.46f,0) * World),
+                    new Surface(masonry, panel, Local * rear *
+                        Matrix.CreateTranslation(0,1.46f,-19.02f) * World),
+                    new Surface(masonry, panel, Local * corner * World),
+                    new Surface(marble, floor, Roof(7.61f,16.46f,1.83f,1.87f)),
+                    new Surface(marble, floor, Roof(16.43f,25.58f,1.87f,3.32f)),
+                    new Surface(marble, floor, Roof(25.55f,32.72f,3.32f,3.32f)),
+                    new Surface(marble, floor, Roof(25.55f,32.72f,3.32f,3.32f) *
+                        Local * Matrix.CreateTranslation(0,0,-19.43f) * World),
+                    Riser(step,15.92f,-4.194f,18.66f), Riser(step,15.92f,-4.194f,31.51f),
+                    Riser(step,19.35f,-3.708f,18.66f), Riser(step,19.35f,-3.708f,31.51f),
+                    Riser(step,22.50f,-3.245f,18.66f), Riser(step,22.50f,-3.245f,31.51f),
+                    StepSide(step,15.89f,18.47f,-4.194f,25.26f), StepSide(step,15.89f,18.47f,-4.194f,31.49f),
+                    StepSide(step,19.32f,22.03f,-3.708f,25.26f), StepSide(step,19.32f,22.03f,-3.708f,31.49f),
+                    StepSide(step,22.47f,24.84f,-3.245f,25.26f), StepSide(step,22.47f,24.84f,-3.245f,31.49f)
+                });
+                AddLectureAnnex(scene,marble,floor,lecture);
+                surfaces = lecture.ToArray();
+                return;
+            }
+            BiTreeRootNode wall = (BiTreeRootNode)scene.Model.Trees[43];
+            BiTreeRootNode tile = (BiTreeRootNode)scene.Model.Trees[32];
+            // Local U=(x+z)/sqrt(2), V=(z-x)/sqrt(2). Reflect V=-7 onto V=9.
+            // Stop at U=-14.46. The last bay of the source wall would extend
+            // another 5.54 units across the walkable floor of the boss arena.
+            Matrix reflect = Matrix.CreateReflection(new Plane(Vector3.UnitZ, -1f));
+            System.Collections.Generic.List<Surface> room = new System.Collections.Generic.List<Surface>();
+            room.AddRange(new Surface[] {
+                new Surface(wall, EntryWall, Local * reflect * World),
+                // Reuse the last full bay behind the shelves for U=5..14.
+                new Surface(wall, EndBay, Place(5,9,9.03f/5.54f,false,true)),
+                new Surface(wall, Wall, Place(14,-7,16f/25,true,false)),
+                // Follow the three returns where floor 32 meets the cutaway.
+                // Leave U=5..9 at V=-7 and V=-17.5 clear for the rope passage.
+                new Surface(wall, EndBay, Place(9,-7,5.02f/5.54f,false,false)),
+                new Surface(wall, Wall, Place(9,-17.5f,10.5f/25,true,false)),
+                new Surface(wall, EndBay, Place(9,-17.5f,5.02f/5.54f,false,true)),
+                new Surface(wall, Wall, Place(14,-34,16.5f/25,true,false)),
+                // Close the other side of the rope corridor in the Earth room.
+                new Surface(wall, EndBay, Place(-7.02f,-17.5f,6.03f/5.54f,false,true)),
+                new Surface(wall, EndBay, Place(-1.01f,-17.5f,6.03f/5.54f,false,true)),
+                // Narrow return next to the first fire bowl. Stop at the
+                // broken planks, leaving the full recess accessible.
+                new Surface(wall, EndBay, Place(9.475f,-36.48f,2.50f/5.54f,true,false)),
+                // Close the north bank, keeping the bridge and water open.
+                new Surface(wall, EndBay, Place(-6.98f,-26.54f,2.88f/5.54f,true,true)),
+                new Surface(wall, Wall, Place(-28.02f,-26.53f,21.04f/25,false,true)),
+                // Room 3. The arch jamb ends at V=-51.24. Extend it along
+                // the right bank through the corridor and all the way to
+                // the grate. Keep U=-17..-13 open at the door.
+                new Surface(wall, Wall, Place(-13.02f,-74.03f,22.83f/25,true,false)),
+                // Cover the overhead black cutout behind the water channel.
+                // Its native cap is on V=-55, so sit 3 cm inside to avoid Z fights.
+                new Surface(wall, Wall, Place(-34.03f,-55.03f,17.05f/25,false,true)),
+                // Continue the bottom course down to the water. Only reflect
+                // the bay at the channel, stopping short of the arch.
+                new Surface(wall, EndBay, Place(-23.83f,-55.03f,4.93f/5.54f,false,true)
+                    * Matrix.CreateScale(1,-1,1)),
+                // Room 4. Trace the pit perimeter behind the far generator.
+                // Keep the entire firing lane and the drop in front of it.
+                new Surface(wall, Wall, Place(-35.17f,-66.01f,15.06f/25,true,false)),
+                new Surface(wall, Wall, Place(-53.38f,-51.10f,18.25f/25,false,true)),
+                new Surface(wall, Wall, Place(-35.17f,-66.01f,15.06f/25,true,false)
+                    * Matrix.CreateScale(1,-.8f,1)),
+                // The sloped black backing ends at V=-51.06 and Y=-4.
+                new Surface(wall, Wall, Place(-47.78f,-51.10f,12.65f/25,false,true)
+                    * Matrix.CreateScale(1,-.8f,1)),
+                // Beyond the gate the walkway turns through two right angles.
+                new Surface(wall, Wall, Place(-67.03f,-65.98f,12.82f/25,false,true)),
+                new Surface(wall, EndBay, Place(-67.03f,-66.01f,4.58f/5.54f,true,false)),
+                new Surface(wall, EndBay, Place(-67.05f,-61.44f,5.34f/5.54f,false,false)),
+                // Room 5. The wine, railings, casks and steps are original.
+                new Surface(wall, Wall, Place(-61.78f,-61.48f,19.07f/25,true,false)),
+                new Surface(wall, EndBay, Place(-66.30f,-42.47f,4.56f/5.54f,false,true)),
+                // Room 6. Leave all three furnace mouths open. Root 20
+                // has two black reveals at the ends of the grated floor.
+                // Mirror the opposite side up to the edge of each opening.
+                BackFace(wall,FurnaceSide,-75.26184f,-17.10993f,-72.038f,-35.824f,1.318f),
+                BackFace(wall,FurnaceSide,-75.26184f,-17.10993f,-72.038f,-17.11f,1.318f),
+                // Extend the lip of the first jamb by 27 mm to meet its side.
+                // Keep its own UVs and the full-height stone courses.
+                new Surface(wall,new int[]{276,2,280,2,522,2},Local *
+                    Matrix.CreateTranslation(72.01343f,0,0) *
+                    Matrix.CreateScale(1.022f,1,1) *
+                    Matrix.CreateTranslation(-72.041f,0,.022f) * World,
+                    new BoundingBox(new Vector3(-26.8f,-.1f,-75.5f),new Vector3(-25.5f,5.1f,-74.2f))),
+                // The final reveal also has a black face towards the grate.
+                // Reflect the jamb at V=-20.728 onto that return.
+                new Surface(wall,new int[]{292,2,300,2,532,2},Local *
+                    Matrix.CreateTranslation(72.01343f,0,20.72814f) *
+                    Matrix.CreateScale(1.022f,1,-1) *
+                    Matrix.CreateTranslation(-72.041f,0,-17.135f) * World,
+                    new BoundingBox(new Vector3(-39,-.1f,-63.2f),new Vector3(-37.7f,5.1f,-61.9f))),
+                new Surface(wall, Wall, Place(-66.28f,-42.49f,16.49f/25,true,false)),
+                new Surface(wall, Wall, Place(-66.28f,-26.02f,16.55f/25,true,false)),
+                // Room 7. The crusher and its approach span V=-9.52..17.
+                // Preserve both transverse openings and all moving parts.
+                new Surface(wall, Wall, Place(-66.28f,-9.48f,13.27f/25,true,false)),
+                new Surface(wall, Wall, Place(-66.28f,3.78f,13.23f/25,true,false)),
+                // Room 9. Native timber floor (36) ends at V=26 and
+                // U=-16. Reuse the short bay so the brick size matches
+                // the originals. Leave the gate at V=15, U=-24..-20 open.
+                new Surface(wall, EndBay, Place(-35.04f,25.97f,6.08f/5.54f,false,true)),
+                new Surface(wall, EndBay, Place(-28.03f,25.97f,6.06f/5.54f,false,true)),
+                new Surface(wall, EndBay, Place(-22.01f,25.97f,6.04f/5.54f,false,true)),
+                new Surface(wall, EndBay, Place(-16.03f,14.97f,5.55f/5.54f,true,false)),
+                new Surface(wall, EndBay, Place(-16.03f,20.49f,5.54f/5.54f,true,false)),
+                // Both posts at the store approach face the tunnel. Keep
+                // the entire arch at V=19..23 between their inside edges.
+                BackFace(wall, StorePost, -28,23, -29.03f,16,3),
+                BackFace(wall, StorePost, -28,23, -29.03f,23,3),
+                // This gate return is already modeled, but the torch leaves
+                // part of it completely black. Give the same six triangles
+                // the same minimum lighting as the adjoining mirrored wall.
+                new Surface(wall, new int[] {646,6}, Local *
+                    Matrix.CreateTranslation(-.026f,0,.024f) * World,
+                    new BoundingBox(new Vector3(-25,-.1f,-3.8f),new Vector3(-21.8f,5.1f,-.5f)))
+                    .WithoutVertexTint(),
+                // Room 10. Follow black backing 20/22 up to the native
+                // gate. Keep the four arched cells at V=-7..9 visible.
+                BackFace(wall, BossJamb, -24,14, -20.11f,14,1),
+                new Surface(wall, EndBay, Place(-20.12f,13.97f,5.69f/5.54f,false,true)),
+                new Surface(wall, EndBay, Place(-14.49f,8.97f,5.06f/5.54f,true,false))
+            });
+            BoundingBox exitBounds = new BoundingBox(new Vector3(-12.3f,-.1f,-25.6f),
+                new Vector3(-2.8f,5.1f,-18.9f));
+            // Root 43 already has three walls around the stairs. Its vertex
+            // tint falls to zero at V=-12. Draw those same faces just inside
+            // the originals. The exit trigger spans V=-7.402 to -10.074.
+            Matrix exitWallFit = Local * Matrix.CreateTranslation(22,0,7) *
+                Matrix.CreateScale(.989f,1,.995f) * Matrix.CreateTranslation(-22,0,-7) * World;
+            room.Add(new Surface(wall,ExitWalls,exitWallFit,exitBounds).WithoutVertexTint());
+            // The exit alcove's cap (21) lies exactly on the ceiling at Y=5.
+            // Match the fall of the wall tops from Y=5 to 4.875 at V=-12.
+            Matrix exitFit = Matrix.CreateScale(4.06f/7.5f,-1,5.06f/7.5f);
+            exitFit.M32 = .126f/7.5f;
+            room.Add(new Surface(tile,Tiles,Local * Matrix.CreateTranslation(-2,0,34) *
+                exitFit * Matrix.CreateTranslation(-24.03f,4.85f,-12.03f) * World,exitBounds));
+            // Only the first two treads were modeled. Collision slot 0
+            // retains all seven. This affine step maps each carpet and
+            // stone tread to the next one in that original curved stair.
+            BiTreeRootNode carpet = (BiTreeRootNode)scene.Model.Trees[61];
+            BiTreeRootNode stone = (BiTreeRootNode)scene.Model.Trees[63];
+            Matrix rise = Matrix.Identity;
+            rise.M11 = .9856546f;
+            rise.M31 = -.1785179f;
+            rise.M13 = .1689151f;
+            rise.M33 = .9839615f;
+            rise.Translation = new Vector3(-1.66033f,.18161694f,2.696753f);
+            Matrix pair = rise * rise;
+            Matrix stairs = Local;
+            for (int index=2; index<=6; index+=2)
+            {
+                stairs *= pair;
+                int[] spans = index == 6 ? LastTread : TwoTreads;
+                room.Add(new Surface(stone,spans,stairs*World,exitBounds));
+                room.Add(new Surface(carpet,spans,stairs*World,exitBounds));
+            }
+            // Follow the boundary between the native tunnel floor (trees
+            // 32 and 36) and the black ground plane (20). Keep both the
+            // crusher exit and gate at U=-36, V=19..21 unobstructed.
+            Vector2[] mineEdge = {
+                new Vector2(-74.26f,27.63f), new Vector2(-70.54f,30.24f),
+                new Vector2(-69.40f,28.89f), new Vector2(-68.41f,28.21f),
+                new Vector2(-65.96f,28.26f), new Vector2(-62.22f,27.34f),
+                new Vector2(-60.02f,26.79f), new Vector2(-52.54f,26.18f),
+                new Vector2(-46.99f,27.60f), new Vector2(-43.37f,26.55f),
+                new Vector2(-36.00f,26.09f)
+            };
+            for (int i=1;i<mineEdge.Length;++i)
+                room.Add(TunnelSide(tile,mineEdge[i-1],mineEdge[i]));
+            // The authored floor stops at the holes, moving bridges and water.
+            // Reuse a complete 7.5 x 7.5 tile patch across those gaps, up at
+            // the 5-unit wall cap. Per-patch bounds keep invisible draws out.
+            Matrix invert = Matrix.CreateReflection(new Plane(Vector3.Up,-2.5f));
+            for (int u=-13; u<=1; ++u)
+                for (int v=-6; v<=9; ++v)
+                {
+                    Matrix position = Local * Matrix.CreateTranslation(u*7.5f,0,v*7.5f) * World;
+                    Vector3 middle = Vector3.Transform(
+                        new Vector3(5.75f+7.5f*u,5f,-30.25f+7.5f*v), World);
+                    Vector3 extent = new Vector3(5.34f,.06f,5.34f);
+                    room.Add(new Surface(tile,Tiles,invert * position,
+                        new BoundingBox(middle-extent,middle+extent)));
+                }
+            surfaces = room.ToArray();
+        }
+
+        internal void Queue(Scene scene, DataChannel channel)
+        {
+            foreach (Surface surface in surfaces) scene.AddRenderableObject(channel, surface);
+        }
+
+        // All graphics resources are borrowed from the native level.
+        public void Dispose() { }
+
+        private sealed class Surface : IRenderableObject
+        {
+            private readonly BiTreeRootNode root;
+            private readonly int[] ranges;
+            private RenderDeferredMaterial material;
+            private readonly BoundingBox bounds;
+            internal Surface(BiTreeRootNode source, int[] spans, Matrix transform)
+                : this(source,spans,transform,BoundsFor(spans,transform)) { }
+
+            private static BoundingBox BoundsFor(int[] spans, Matrix transform)
+            {
+                if (!Object.ReferenceEquals(spans,Wall) && !Object.ReferenceEquals(spans,EndBay)
+                    && !Object.ReferenceEquals(spans,EntryWall))
+                    return Room;
+                // In the second room the reflected wall reaches Z=-38.56,
+                // well outside the old shared box. Use its transformed ends
+                // and pad for the actual stone trim and rounded coordinates.
+                Matrix placed = World * transform;
+                float start = Object.ReferenceEquals(spans,EntryWall) ? -14.46f : -20f;
+                float end = Object.ReferenceEquals(spans,EndBay) ? -14.46f : 5f;
+                Vector3 a = Vector3.Transform(new Vector3(start,0f,-7f),placed);
+                Vector3 b = Vector3.Transform(new Vector3(end,5f,-7f),placed);
+                Vector3 pad = new Vector3(.12f);
+                return new BoundingBox(Vector3.Min(a,b)-pad,Vector3.Max(a,b)+pad);
+            }
+            internal Surface(BiTreeRootNode source, int[] spans, Matrix transform, BoundingBox box)
+                : this(source,spans,transform,box,false) { }
+
+            internal Surface(BiTreeRootNode source, int[] spans, Matrix transform, BoundingBox box, bool nativeLight)
+            {
+                bounds = box;
+                root = source;
+                ranges = spans;
+                RenderDeferredEffect effect = source.Effect as RenderDeferredEffect;
+                if (effect == null || effect.DiffuseTexture0 == null || !source.Visible)
+                    throw new InvalidDataException("Missing native surface material");
+                material.FetchFromEffect(effect);
+                material.WorldTransform = transform;
+                if (nativeLight) return;
+                material.EmissiveAmount0 = Math.Max(material.EmissiveAmount0,
+                    Math.Min(RuntimeHooks.EnclosureEmissive, .075f));
+            }
+            internal Surface WithoutVertexTint()
+            {
+                // This material is a local value copy. Keep the game's
+                // source effect and the tint on all other faces untouched.
+                material.VertexColorEnabled = false;
+                return this;
+            }
+            public int Effect { get { return typeof(RenderDeferredEffect).GetHashCode(); } }
+            public int Technique { get { return material.DiffuseTexture1 == null ? 0 : 1; } }
+            public int DepthTechnique { get { return 4; } }
+            public int ShadowTechnique { get { return -1; } }
+            public VertexBuffer Vertices { get { return root.VertexBuffer; } }
+            public IndexBuffer Indices { get { return root.IndexBuffer; } }
+            public VertexDeclaration VertexDeclaration { get { return root.VertexDeclaration; } }
+            public int VertexStride { get { return root.VertexStride; } }
+            public int VerticesHashCode { get { return Vertices.GetHashCode(); } }
+            private static readonly BoundingBox Room = new BoundingBox(
+                new Vector3(-22f,-4.5f,-28f), new Vector3(35f,5.1f,51f));
+            public bool Cull(BoundingFrustum frustum)
+            {
+                return frustum.Contains(bounds) == ContainmentType.Disjoint;
+            }
+            public void Draw(Effect effect, BoundingFrustum frustum) { DrawRanges((RenderDeferredEffect)effect,false); }
+            public void DrawShadow(Effect effect, BoundingFrustum frustum) { DrawRanges((RenderDeferredEffect)effect,true); }
+            private void DrawRanges(RenderDeferredEffect effect, bool depth)
+            {
+                GraphicsDevice device = effect.GraphicsDevice;
+                CullMode cull = device.RenderState.CullMode;
+                int stencil = device.RenderState.ReferenceStencil;
+                try
+                {
+                    if (depth) material.AssignOpacityToEffect(effect);
+                    else
+                    {
+                        material.AssignToEffect(effect);
+                        device.RenderState.ReferenceStencil = 1;
+                    }
+                    effect.SwayEnabled = false;
+                    effect.CommitChanges();
+                    // A reflection reverses winding. Limit this change to these
+                    // draws, including the matching depth prepass.
+                    device.RenderState.CullMode = CullMode.None;
+                    for (int i=0; i<ranges.Length; i+=2)
+                        device.DrawIndexedPrimitives(PrimitiveType.TriangleList,0,0,
+                            Vertices.SizeInBytes / VertexStride,3*ranges[i],ranges[i+1]);
+                }
+                finally
+                {
+                    device.RenderState.CullMode = cull;
+                    device.RenderState.ReferenceStencil = stencil;
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,111 @@
+--- a/FirstPersonMod/src/RuntimeHooks.cs
++++ b/FirstPersonMod/src/RuntimeHooks.cs
+@@ -1597,6 +1597,57 @@
+             return target.ArcIntersect(out hit,origin,direction,range,angle,height);
+         }
+ 
++        // Only Blizzard.RenderData.Draw uses this call. PolygonHead's post
++        // quad is at z=w=1. The FPS opaque pass leaves empty sky at 1.
++        public static void DrawBlizzardFog(GraphicsDevice device,
++            Microsoft.Xna.Framework.Graphics.PrimitiveType primitive, int start, int count,
++            PolygonHead.Effects.FogEffect fog)
++        {
++            PlayState state = RenderActive ? GameStateManager.Instance.CurrentState as PlayState : null;
++            if (state == null || !state.Initialized || state.IsPaused || state.IsInCutscene ||
++                device.DepthStencilBuffer == null || fog == null || !(fog.Alpha > 0f))
++            {
++                device.DrawPrimitives(primitive, start, count);
++                return;
++            }
++
++            float alpha = fog.Alpha;
++            bool enabled = device.RenderState.DepthBufferEnable;
++            bool write = device.RenderState.DepthBufferWriteEnable;
++            CompareFunction compare = device.RenderState.DepthBufferFunction;
++            try
++            {
++                // All opaque world pixels retain the native 180..240 fog.
++                device.RenderState.DepthBufferWriteEnable = false;
++                device.RenderState.DepthBufferEnable = true;
++                device.RenderState.DepthBufferFunction = CompareFunction.NotEqual;
++                device.DrawPrimitives(primitive, start, count);
++
++                // Reuse the two drifting snow samples and the unmodified
++                // fade envelope. Reduce only their peak over the sky.
++                try
++                {
++                    fog.Alpha = alpha * .42f;
++                    fog.CommitChanges();
++                    device.RenderState.DepthBufferWriteEnable = false;
++                    device.RenderState.DepthBufferEnable = true;
++                    device.RenderState.DepthBufferFunction = CompareFunction.Equal;
++                    device.DrawPrimitives(primitive, start, count);
++                }
++                finally
++                {
++                    fog.Alpha = alpha;
++                    fog.CommitChanges();
++                }
++            }
++            finally
++            {
++                device.RenderState.DepthBufferFunction = compare;
++                device.RenderState.DepthBufferEnable = enabled;
++                device.RenderState.DepthBufferWriteEnable = write;
++            }
++        }
++
+         // cast_magick_direct starts magick_generic_2 on the hips half a
+         // second before the strike. Two late white emitters cross the eye.
+         // Leave the runes, other animations, target hit and lights alone.
+--- a/FirstPersonMod/tools/PatchMagicka.cs
++++ b/FirstPersonMod/tools/PatchMagicka.cs
+@@ -827,6 +827,32 @@
+         Console.WriteLine("SpraySpell." + m.Name + " particle anchor=1");
+     }
+ 
++    private const string BlizzardDrawType = "Magicka.GameLogic.Entities.Abilities.SpecialAbilities.Blizzard/RenderData";
++    private static void InstallBlizzardSky(AssemblyDefinition game, AssemblyDefinition mod)
++    {
++        var m = GetMethod(game,BlizzardDrawType,"Draw",7);
++        EnsureUnmodified(m);
++        m.Body.SimplifyMacros();
++        var fog = m.DeclaringType.Fields.Single(f => f.Name == "mEffect" &&
++            f.FieldType.FullName == "PolygonHead.Effects.FogEffect");
++        var draw = m.Body.Instructions.Single(i => AimCall(i,
++            "Microsoft.Xna.Framework.Graphics.GraphicsDevice","DrawPrimitives"));
++        var get = draw.Previous.Previous.Previous.Previous;
++        if (!AimCall(get,"Microsoft.Xna.Framework.Graphics.Effect","get_GraphicsDevice") ||
++            !AimField(get.Previous,OpCodes.Ldfld,"mEffect") ||
++            draw.OpCode != OpCodes.Callvirt || draw.Previous.OpCode != OpCodes.Ldc_I4 ||
++            (int)draw.Previous.Operand != 2 || draw.Previous.Previous.OpCode != OpCodes.Ldc_I4 ||
++            (int)draw.Previous.Previous.Operand != 0 ||
++            !AimCall(get.Previous.Previous.Previous,"Microsoft.Xna.Framework.Graphics.EffectPass","Begin"))
++            throw new InvalidOperationException("Unexpected Blizzard pass layout");
++        var il = m.Body.GetILProcessor();
++        il.InsertBefore(draw,il.Create(OpCodes.Ldarg_0));
++        il.InsertBefore(draw,il.Create(OpCodes.Ldfld,fog));
++        draw.OpCode = OpCodes.Call;
++        draw.Operand = m.Module.ImportReference(GetHook(mod,"DrawBlizzardFog",5));
++        m.Body.OptimizeMacros();
++    }
++
+     private const string CastEffectType = "Magicka.GameLogic.Entities.AnimationActions.PlayEffect";
+     private static void InstallThunderCast(AssemblyDefinition game, AssemblyDefinition mod)
+     {
+@@ -1443,6 +1469,7 @@
+         InstallBeamVisual(original,mod);
+                 InstallNearArcane(original,mod);
+                 InstallThunderPulse(original,mod);
++                InstallBlizzardSky(original,mod);
+                 InstallThunderCast(original,mod);
+                 InstallBeamAim(original,mod);
+                 InstallSprayAim(original,mod);
+@@ -1495,6 +1522,7 @@
+                     throw new InvalidOperationException("Missing primary arcane impact guard");
+                 VerifyAim(verified,AimRailType,"CastUpdate",3,"AimBeam",1);
+                 VerifyAim(verified,ThunderType,"Execute",3,"ThunderPulse",1);
++                VerifyAim(verified,BlizzardDrawType,"Draw",7,"DrawBlizzardFog",1);
+                 VerifyAim(verified,CastEffectType,"InternalExecute",2,"ThunderCastVisual",1);
+                 VerifyAim(verified,SprayType,"Execute",2,"AimSpray",1);
+                 VerifyAim(verified,SprayType,"Execute",2,"AimSprayArc",2);

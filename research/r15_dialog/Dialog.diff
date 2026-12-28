@@ -1,0 +1,95 @@
+--- a/src/RuntimeHooks.cs
++++ b/src/RuntimeHooks.cs
+@@ -391,6 +391,38 @@
+         public static bool HideLocalWorldHud(object owner)
+         {
+             return sRenderActive && sRemapped && owner != null && Object.ReferenceEquals(owner, HudAvatar);
++        }
++
++        // A self-owned speech bubble projects the wizard's head from inside
++        // the FPS camera. Anchor only its render copy, keeping the native box,
++        // font, typing, growth and lifetime. NPCs and CutsceneText stay native.
++        public static void PositionLocalDialog(Magicka.Graphics.TextBox box, Vector2 size,
++            ref Vector3 position, ref bool screen, ref bool force)
++        {
++            if (!RenderActive || !sRemapped || screen || !force || sAvatar == null ||
++                box.GetType() != typeof(Magicka.Graphics.TextBox) ||
++                !Object.ReferenceEquals(box.Owner, sAvatar)) return;
++            Point view = RenderManager.Instance.ScreenSize;
++            if (view.X <= 0 || view.Y <= 0) return;
++
++            // Native KeyboardHUD ends at x=265, starts at h-152. Include
++            // the 16px dialog edge and a gap. Use full size during growth.
++            float halfW = size.X * .5f + 16f, halfH = size.Y * .5f + 16f;
++            float x = Math.Max(view.X * .5f, 278f + halfW);
++            float bottom = view.Y - Math.Min((float)Math.Floor(view.Y * .05f),
++                Math.Max(6f, view.Y * .18f - 2f * halfH - 6f));
++            if (x + halfW > view.X - 6f)
++            {
++                x = view.X * .5f;
++                bottom = view.Y - 164f;
++            }
++            float y = Math.Max(halfH, bottom - halfH);
++            // PreRenderUpdate floors normalized screen coordinates. Avoid
++            // its extra 5% clamp pushing a wide line back over the keys.
++            position = new Vector3((x + .25f) * 2f / view.X - 1f,
++                (y + .25f) * 2f / view.Y - 1f, 0f);
++            screen = true;
++            force = false;
+         }
+ 
+         // Snapshot once for the eight native draws so a Shift edge cannot
+--- a/tools/PatchMagicka.cs
++++ b/tools/PatchMagicka.cs
+@@ -599,6 +599,35 @@
+             il.InsertBefore(at,il.Create(OpCodes.Brfalse,advance));
+             draw.Body.OptimizeMacros();
+         }
++    }
++
++    private static void InstallLocalDialog(AssemblyDefinition game, AssemblyDefinition mod)
++    {
++        var update = GetMethod(game,"Magicka.Graphics.TextBox","Update",3);
++        EnsureUnmodified(update);
++        update.Body.SimplifyMacros();
++        var il = update.Body.GetILProcessor();
++        var submit = update.Body.Instructions.Single(i =>
++            AimCall(i,"PolygonHead.Scene","AddRenderableGUIObject"));
++        var data = submit.Previous.Operand as VariableDefinition;
++        var at = submit.Previous.Previous.Previous.Previous;
++        if (submit.Previous.OpCode != OpCodes.Ldloc || data == null ||
++            data.VariableType.FullName != "Magicka.Graphics.TextBox/RenderData" ||
++            at.OpCode != OpCodes.Ldarg || at.Operand != update.Body.ThisParameter ||
++            !AimField(at.Next,OpCodes.Ldfld,"mScene") ||
++            !AimField(at.Previous,OpCodes.Stfld,"Y"))
++            throw new InvalidOperationException("Unexpected speech box submission");
++        var type = data.VariableType.Resolve();
++        il.InsertBefore(at,il.Create(OpCodes.Ldarg_0));
++        foreach (var name in new[] { "mSize", "mWorldPosition", "mIsScreenPos", "mForceOnScreen" })
++        {
++            var field = type.Fields.Single(f => f.Name == name);
++            il.InsertBefore(at,il.Create(OpCodes.Ldloc,data));
++            il.InsertBefore(at,il.Create(name == "mSize" ? OpCodes.Ldfld : OpCodes.Ldflda,field));
++        }
++        il.InsertBefore(at,il.Create(OpCodes.Call,
++            game.MainModule.ImportReference(GetHook(mod,"PositionLocalDialog",5))));
++        update.Body.OptimizeMacros();
+     }
+ 
+     private static void InstallLocalWorldHud(AssemblyDefinition game, MethodReference hook)
+@@ -1637,6 +1666,7 @@
+                     "Magicka.GameLogic.Entities.Character", "UpdateRenderData", 3), hideBody);
+                 InstallAvatarOutlineHook(GetMethod(original,
+                     "Magicka.GameLogic.Entities.Avatar", "Update", 2), hideBody);
++                InstallLocalDialog(original,mod);
+                 InstallLocalWorldHud(original,original.MainModule.ImportReference(GetHook(mod,"HideLocalWorldHud",1)));
+                 InstallElementKeys(original,mod);
+                 InstallWorldIndicators(original,mod);
+@@ -1695,6 +1725,7 @@
+                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","Update",2,"HideLocalWorldHud",1);
+                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","InternalDamage",5,"DamageTaken",1);
+                 VerifyAim(verified,"Magicka.GameLogic.Entities.Character/SelfShield","Update",2,"HideLocalWorldHud",1);
++                VerifyAim(verified,"Magicka.Graphics.TextBox","Update",3,"PositionLocalDialog",1);
+                 VerifyAim(verified,ElementHud,"Draw",1,"ShowUpperElementKeys",1);
+                 VerifyAim(verified,ElementHud,"DrawIcon",4,"ElementKeyColor",1);
+                 VerifyAim(verified,WorldBars,"Draw",1,"VisibleWorldIndicators",1);

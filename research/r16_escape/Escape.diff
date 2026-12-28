@@ -1,0 +1,93 @@
+--- a/FirstPersonMod/src/RuntimeHooks.cs
++++ b/FirstPersonMod/src/RuntimeHooks.cs
+@@ -891,7 +891,8 @@
+         }
+ 
+         private static bool sRecipeTurn;
+         internal static volatile WheelRecipe Recipe;
++        internal static volatile string ThawNotice;
+ 
+         internal sealed class WheelRecipe
+         {
+@@ -996,7 +997,33 @@
+                 return true;
+             }
+ 
++            // Read only, after native input. Special runs before ConjureFire
++            // in the same tick, so show C separately once the slot exists.
++            internal static string Thaw(Avatar a)
++            {
++                if (!sButtonRoute || !sInputAllowedAtStart || !sRemapped || !FpsLayout ||
++                    sControlHelp || sDialTick || sBuilding || sGripped || a == null ||
++                    !a.HasStatus(StatusEffects.Frozen) || a.StatusMagnitude(StatusEffects.Frozen) <= .125f ||
++                    a.Dead || a.IsImmortal || a.IsEthereal || a.IsStunned || a.IsGripped || a.IsEntangled ||
++                    a.IsInAEvent || a.IsFocused || a.IsBlocking || a.CurrentSpell != null ||
++                    a.CastType != CastType.None || a.CurrentState is Magicka.GameLogic.Entities.CharacterStates.ChargeState ||
++                    a.HasStatus(StatusEffects.Greased) || a.HasStatus(StatusEffects.Wet) ||
++                    (a.IsSelfShielded && !a.IsSolidSelfShielded) || a.HitPoints <= 2f*Defines.SPELL_DAMAGE_SELF_FIRE ||
++                    a.Player == null || a.Player.InputQueue.Count != 0 || !MayPrepare(a,Elements.Fire)) return null;
++                bool[] casts = enabledCasts.GetValue(tutorial.GetValue(null)) as bool[];
++                if (casts == null || casts.Length <= (int)CastType.Self || !casts[(int)CastType.Self]) return null;
++                Magicka.StaticList<Spell> q = a.SpellQueue;
++                if (q.Count == 0)
++                {
++                    if (SecondSpellLayer || !Magicka.Misc.Singleton<Magicka.CoreFramework.CoreGame.ElementManager>
++                        .Instance.CanCast(Elements.Fire)) return null;
++                    return "Оттаять   F, затем C   ·   Возможен урон";
++                }
++                return q.Count == 1 && q[0].Element == Elements.Fire && q[0].FireMagnitude == 1f
++                    ? "Оттаять   C   ·   Возможен урон" : null;
++            }
++
+             internal static WheelRecipe Read(Avatar avatar, WheelRecipe old, bool turned, int now)
+             {
+                 if (!turned && (old == null || unchecked((uint)(now-old.Started)) >= 3600u)) return null;
+                 if (!sEnabled || !sRemapped || !sButtonRoute || !sInputAllowedAtStart || !FpsLayout ||
+@@ -1036,7 +1063,8 @@
+             sDialTick = false;
+             sButtonRoute = false;
+             sAimCursor = 0;
+             sGripped = sChantingMagick = false;
++            ThawNotice = null;
+             sControlHelp = false;
+         }
+ 
+@@ -4083,5 +4111,5 @@
+                 sInputAllowedAtStart = true;
+-                sGripped = avatar.IsGripped || (DialProfile && avatar.IsEntangled);
++                sGripped = avatar.IsGripped || (FpsLayout && avatar.IsEntangled);
+                 sChantingMagick = avatar.ChantingMagick;
+                 sCaptureMouse = true;
+                 int dx, dy;
+@@ -4212,7 +4240,9 @@
+                     keys.IsKeyDown(Keys.LeftShift) &&
+                     (sSwapCastMoveButtons ? mouse.RightButton : mouse.LeftButton)
+                     == ButtonState.Pressed;
+                 sDrawActive = true;
++                try { ThawNotice = WheelRecipe.Thaw(avatar); }
++                catch (Exception) { ThawNotice = null; }
+                 if (sRecipeTurn || Recipe != null)
+                 {
+                     try
+--- a/FirstPersonMod/src/ControlCard.cs
++++ b/FirstPersonMod/src/ControlCard.cs
+@@ -131,7 +131,7 @@
+         private static Texture2D RecipeCard(GraphicsDevice device, out Color tint)
+         {
+             tint = Color.White;
+-            string note = RuntimeHooks.FavoriteNotice;
++            string note = RuntimeHooks.ThawNotice ?? RuntimeHooks.FavoriteNotice;
+             if (note!=null) return CaptionBar(device,note);
+             RuntimeHooks.WheelRecipe hint = RuntimeHooks.Recipe;
+             if (hint == null || hint.Ready || !RuntimeHooks.FpsLayout || !RuntimeHooks.HudEnabled) return null;
+@@ -188,8 +188,8 @@
+                 }
+                 int w = device.Viewport.Width, h = device.Viewport.Height;
+                 bool help = RuntimeHooks.FpsLayout && RuntimeHooks.ControlHelp;
+-                Texture2D t = help ? card : RuntimeHooks.EscapePrompt ? escape :
+-                    RuntimeHooks.MagickPrompt ? magick : InteractionPrompt(device, RuntimeHooks.AimCursor);
++                Texture2D t = help ? card : RuntimeHooks.MagickPrompt ? magick :
++                    RuntimeHooks.EscapePrompt ? escape : InteractionPrompt(device, RuntimeHooks.AimCursor);
+                 if (t == null && RuntimeHooks.FpsLayout && unchecked((uint)(Environment.TickCount - firstFrame)) < 8000u)
+                     t = tip;
+                 Magicka.GameLogic.Entities.Avatar avatar = help ? null : RuntimeHooks.HudAvatar;

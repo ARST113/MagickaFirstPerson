@@ -1,0 +1,124 @@
+--- a/FirstPersonMod/src/FpsButtons.cs
++++ b/FirstPersonMod/src/FpsButtons.cs
+@@ -24,6 +24,13 @@
+             return canUse;
+         }
+ 
++        internal bool TryMeleePress()
++        {
++            if ((current & ~previous & Primary) == 0) return false;
++            melee = true;
++            return true;
++        }
++
+         internal void Reset()
+         {
+             UseFallback = false;
+--- a/FirstPersonMod/src/RuntimeHooks.cs
++++ b/FirstPersonMod/src/RuntimeHooks.cs
+@@ -416,6 +416,31 @@
+             return sButtons.RouteUse(movePressed, canUse);
+         }
+ 
++        // A trigger sphere can enclose the eye even after a 180 degree turn.
++        // Filter candidates before the picker ranks them, not the HUD strings.
++        private static bool sRearTrigger;
++        public static float TriggerDistance(Vector3 point, Segment ray, object controller, float radius)
++        {
++            float d = JigLibX.Geometry.Distance.PointSegmentDistanceSq(point, ray);
++            if (sButtonRoute && sRemapped && Object.ReferenceEquals(controller, sController) &&
++                !sButtons.UsePressed && d <= radius * radius &&
++                (point.X - ray.Origin.X) * ray.Delta.X +
++                (point.Z - ray.Origin.Z) * ray.Delta.Z < 0f)
++            {
++                sRearTrigger = true;
++                return float.PositiveInfinity;
++            }
++            return d;
++        }
++
++        // PollActions used the previous cursor. If this very press lost
++        // its target on a turn, take the native weapon branch immediately.
++        public static bool ResolveRearPress(bool shifted, bool usable)
++        {
++            return shifted || (sButtonRoute && sRemapped && sRearTrigger &&
++                !usable && sButtons.TryMeleePress());
++        }
++
+         // Native hint backgrounds use half the current fade alpha. Keep the
+         // same curve, with a denser neutral tint against the FPS sky. The
+         // text and key glyphs use their own, untouched color.
+@@ -589,6 +614,7 @@
+             MouseState mouse = Game.Instance.MouseState;
+             bool left = mouse.LeftButton == ButtonState.Pressed;
+             bool right = mouse.RightButton == ButtonState.Pressed;
++            sRearTrigger = false;
+             sButtons.Update(sSwapCastMoveButtons ? right : left, sSwapCastMoveButtons ? left : right,
+                 mouse.MiddleButton == ButtonState.Pressed || keys.IsKeyDown(Keys.C),
+                 keys.IsKeyDown(Keys.V), keys.IsKeyDown(Keys.LeftShift),
+--- a/FirstPersonMod/tools/PatchMagicka.cs
++++ b/FirstPersonMod/tools/PatchMagicka.cs
+@@ -113,6 +113,45 @@
+         Console.WriteLine("KeyboardMouseController.GetMousePick: FPS ray fallback hook=1");
+     }
+ 
++    private static MethodDefinition TriggerPicker(MethodDefinition input)
++    {
++        return input.DeclaringType.Methods.Single(m => m.Name == "FindInteractable" &&
++            m.Parameters.Count == 1 && m.Parameters[0].ParameterType.FullName == "JigLibX.Geometry.Segment&");
++    }
++
++    private static void InstallRearTrigger(MethodDefinition input, AssemblyDefinition mod, VariableDefinition usable)
++    {
++        var pick = TriggerPicker(input);
++        EnsureUnmodified(pick);
++        pick.Body.SimplifyMacros();
++        var distance = pick.Body.Instructions.Single(i =>
++            AimCall(i,"JigLibX.Geometry.Distance","PointSegmentDistanceSq"));
++        var locator = distance.Next.Next.Next;
++        if (distance.Previous.OpCode != OpCodes.Ldobj || locator.OpCode != OpCodes.Ldloca ||
++            !AimField(locator.Next,OpCodes.Ldfld,"Radius") ||
++            ((VariableDefinition)locator.Operand).VariableType.FullName != "Magicka.Levels.Locator")
++            throw new InvalidOperationException("Unexpected trigger distance");
++        var il = pick.Body.GetILProcessor();
++        il.InsertBefore(distance,il.Create(OpCodes.Ldarg_0));
++        il.InsertBefore(distance,il.Create(OpCodes.Ldloca,(VariableDefinition)locator.Operand));
++        il.InsertBefore(distance,il.Create(OpCodes.Ldfld,(FieldReference)locator.Next.Operand));
++        distance.Operand = input.Module.ImportReference(GetHook(mod,"TriggerDistance",4));
++        pick.Body.OptimizeMacros();
++
++        // Resolve only the final Shift branch, after this tick's native range checks.
++        var release = input.Body.Instructions.First(i =>
++            AimCall(i,"Magicka.GameLogic.Entities.Avatar","ForceReleased"));
++        var shift = release.Previous.Previous.Previous.Previous;
++        if (shift.OpCode != OpCodes.Ldloc || shift.Next.OpCode != OpCodes.Brfalse ||
++            ((VariableDefinition)shift.Operand).VariableType.MetadataType != MetadataType.Boolean ||
++            !AimCall(shift.Previous.Previous,"Magicka.GameLogic.GameStates.PlayState","get_IsInCutscene"))
++            throw new InvalidOperationException("Unexpected weapon guard");
++        il = input.Body.GetILProcessor();
++        var check = il.Create(OpCodes.Ldloc,usable);
++        il.InsertAfter(shift,check);
++        il.InsertAfter(check,il.Create(OpCodes.Call,input.Module.ImportReference(GetHook(mod,"ResolveRearPress",2))));
++    }
++
+     private static void InstallNativeMouseRouting(MethodDefinition input, AssemblyDefinition mod)
+     {
+         input.Body.SimplifyMacros();
+@@ -177,6 +216,7 @@
+                             il.InsertAfter(routed, target);
+                             il.InsertAfter(target, il.Create(OpCodes.Call,
+                                 input.Module.ImportReference(GetHook(mod, "RouteUse", 2))));
++                            InstallRearTrigger(input,mod,local);
+                             targetQueries++;
+                         }
+                     }
+@@ -1503,6 +1543,9 @@
+                     "Magicka.GameLogic.Controls.KeyboardMouseController", "Update", 2);
+                 var mousePick = GetMethod(verified,
+                     "Magicka.GameLogic.Controls.KeyboardMouseController", "GetMousePick", 4);
++                if (TriggerPicker(input).Body.Instructions.Count(i => AimCall(i,"MagickaFirstPerson.RuntimeHooks","TriggerDistance")) != 1 ||
++                    input.Body.Instructions.Count(i => AimCall(i,"MagickaFirstPerson.RuntimeHooks","ResolveRearPress")) != 1)
++                    throw new InvalidOperationException("Missing rear trigger guards");
+                 var camera = GetMethod(verified, "Magicka.Graphics.MagickCamera", "Update", 2);
+                 var character = GetMethod(verified,
+                     "Magicka.GameLogic.Entities.Character", "UpdateRenderData", 3);

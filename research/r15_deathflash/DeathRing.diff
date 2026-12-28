@@ -1,0 +1,127 @@
+--- a/FirstPersonMod/src/RuntimeHooks.cs
++++ b/FirstPersonMod/src/RuntimeHooks.cs
+@@ -2285,11 +2285,11 @@
+         }
+ 
+         // The shared full-screen flash can be restarted by spells and by other scripts.
+-        // Clear ownership on every restart. Tag only an isolated castle lightning cue.
+-        private static WeakReference sWeatherRoom;
+-        public static void WeatherSource(Magicka.Levels.Triggers.Actions.Flash action, bool idle)
+-        {
+-            sWeatherRoom = null;
++        // Clear ownership on every restart. Keep only a single isolated source.
++        private static WeakReference sWeatherRoom, sDeathRingRoom;
++        public static void WeatherSource(Magicka.Levels.Triggers.Actions.Flash action, bool idle)
++        {
++            sWeatherRoom = sDeathRingRoom = null;
+             if (action == null || !idle) return;
+             try
+             {
+@@ -2305,10 +2305,27 @@
+             catch (Exception error) { LogError(error); }
+         }
+ 
+-        // Scale the one additive sample for this data channel, never the timer.
+-        public static float WeatherBrightness(float stock)
+-        {
+-            if (sWeatherRoom == null || !RenderActive || !sRemapped ||
++        // Only Death.PreMultiDeathState.OnEnter calls this, after its stock 0.2 s pulse.
++        public static void DeathRingSource(PlayState owner, bool idle)
++        {
++            if (!idle || owner == null) return;
++            try
++            {
++                if (owner.GameType != GameType.Campaign || owner.Level == null ||
++                    !Object.ReferenceEquals(owner, GameStateManager.Instance.CurrentState)) return;
++                Magicka.Levels.GameScene room = owner.Level.CurrentScene;
++                if (room != null && !room.Indoors &&
++                    String.Equals(room.Name, "nh_s3BF", StringComparison.OrdinalIgnoreCase))
++                    sDeathRingRoom = new WeakReference(room);
++            }
++            catch (Exception error) { LogError(error); }
++        }
++
++        // Scale the one additive sample for this data channel, never the timer.
++        public static float WeatherBrightness(float stock)
++        {
++            WeakReference room = sDeathRingRoom ?? sWeatherRoom;
++            if (room == null || !RenderActive || !sRemapped ||
+                 sSavedCamera == null || sAvatar == null || !(stock > 0f)) return stock;
+             try
+             {
+@@ -2317,8 +2334,12 @@
+                     Object.ReferenceEquals(state, sAvatar.PlayState) &&
+                     Object.ReferenceEquals(state.Camera, sSavedCamera) &&
+                     state.Level != null && !state.Level.Busy && state.Level.CurrentScene != null &&
+-                    Object.ReferenceEquals(state.Level.CurrentScene, sWeatherRoom.Target) &&
+-                    SpireView.Local()) return stock * .10f;
++                    Object.ReferenceEquals(state.Level.CurrentScene, room.Target) &&
++                    SpireView.Local())
++                {
++                    if (sDeathRingRoom == null) return stock * .10f;
++                    if (!state.IsInCutscene) return stock / 3f;
++                }
+             }
+             catch (Exception error) { LogError(error); }
+             return stock;
+--- a/FirstPersonMod/tools/PatchMagicka.cs
++++ b/FirstPersonMod/tools/PatchMagicka.cs
+@@ -1219,7 +1219,37 @@
+             game.MainModule.ImportReference(GetHook(mod,"WeatherBrightness",1))));
+     }
+ 
+-    private const string ThunderType = "Magicka.GameLogic.Entities.Abilities.SpecialAbilities.Thunderbolt";
++    private const string DeathRingType = "Magicka.GameLogic.Entities.Bosses.Death/PreMultiDeathState";
++    private static void InstallDeathRingFlash(AssemblyDefinition game, AssemblyDefinition mod)
++    {
++        var m = GetMethod(game,DeathRingType,"OnEnter",1);
++        EnsureUnmodified(m);
++        var get = m.Body.Instructions.Single(i => AimCall(i,ScreenFlash,"get_Instance"));
++        var run = m.Body.Instructions.Single(i => AimCall(i,ScreenFlash,"Execute"));
++        var owner = get.Next.Next;
++        if (get.Next.OpCode != OpCodes.Ldarg_1 || !AimField(owner,OpCodes.Ldfld,"mPlayState") ||
++            ((FieldReference)owner.Operand).FieldType.FullName != "Magicka.GameLogic.GameStates.PlayState" ||
++            !AimCall(owner.Next,"Magicka.GameLogic.GameStates.GameState","get_Scene") ||
++            owner.Next.Next != run.Previous || run.Previous.OpCode != OpCodes.Ldc_R4 ||
++            (float)run.Previous.Operand != .2f || run.OpCode != OpCodes.Callvirt)
++            throw new InvalidOperationException("Unexpected Death ring warning layout");
++
++        // Flash.Execute clears any prior tag. Never claim an overlapping pulse.
++        var il = m.Body.GetILProcessor();
++        var idle = new VariableDefinition(game.MainModule.TypeSystem.Boolean);
++        m.Body.Variables.Add(idle);
++        var at = get.Next;
++        il.InsertBefore(at,il.Create(OpCodes.Dup));
++        il.InsertBefore(at,il.Create(OpCodes.Callvirt,GetMethod(game,ScreenFlash,"get_IsDead",0)));
++        il.InsertBefore(at,il.Create(OpCodes.Stloc,idle));
++        at = run.Next;
++        il.InsertBefore(at,il.Create(OpCodes.Ldarg_1));
++        il.InsertBefore(at,il.Create(OpCodes.Ldfld,(FieldReference)owner.Operand));
++        il.InsertBefore(at,il.Create(OpCodes.Ldloc,idle));
++        il.InsertBefore(at,il.Create(OpCodes.Call,game.MainModule.ImportReference(GetHook(mod,"DeathRingSource",2))));
++    }
++
++    private const string ThunderType = "Magicka.GameLogic.Entities.Abilities.SpecialAbilities.Thunderbolt";
+     private static void InstallThunderPulse(AssemblyDefinition game, AssemblyDefinition mod)
+     {
+         const string flash = "Magicka.Graphics.Flash";
+@@ -1826,7 +1856,8 @@
+         InstallBeamVisual(original,mod);
+                 InstallNearArcane(original,mod);
+                 InstallWeatherFlash(original,mod);
+-                InstallThunderPulse(original,mod);
++                InstallDeathRingFlash(original,mod);
++                InstallThunderPulse(original,mod);
+                 InstallBlizzardSky(original,mod);
+                 InstallThunderCast(original,mod);
+                 InstallBeamAim(original,mod);
+@@ -1898,7 +1929,8 @@
+                 VerifyAim(verified,ScriptFlash,"Execute",0,"WeatherSource",1);
+                 VerifyAim(verified,ScreenFlash,"Execute",2,"WeatherSource",1);
+                 VerifyAim(verified,ScreenFlash,"Update",2,"WeatherBrightness",1);
+-                VerifyAim(verified,ThunderType,"Execute",3,"ThunderPulse",1);
++                VerifyAim(verified,DeathRingType,"OnEnter",1,"DeathRingSource",1);
++                VerifyAim(verified,ThunderType,"Execute",3,"ThunderPulse",1);
+                 VerifyAim(verified,BlizzardDrawType,"Draw",7,"DrawBlizzardFog",1);
+                 VerifyAim(verified,CastEffectType,"InternalExecute",2,"ThunderCastVisual",1);
+                 VerifyAim(verified,SprayType,"Execute",2,"AimSpray",1);

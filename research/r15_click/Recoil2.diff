@@ -1,0 +1,38 @@
+--- a/FirstPersonMod/src/NativeHandsCandidate.cs
++++ b/FirstPersonMod/src/NativeHandsCandidate.cs
+@@ -134,6 +134,7 @@
+             "mEndTime",BindingFlags.Instance | BindingFlags.NonPublic);
+         private static object timedClip;
+         private static SwordStroke? recoilStart;
++        private static float recoilBlend;
+         private static SwordCut cut;
+         private static float lastClipTime;
+         private static bool alternateSwing, swordHand;
+@@ -462,14 +463,19 @@
+             {
+                 // A deflection stays in AttackState. Recover from the visible hit
+                 // through the stock blend and recoil instead of starting another cut.
+-                if (recoil && timedClip != null) recoilStart = stroke;
+-                timedClip = null;
+-                SwordStroke ready = spear ? SwordStroke.Gungnir(0f,.4f) : BladeMotion(weapon,0f,.4f);
+-                if (!recoilStart.HasValue) return ready;
+-                float back = controller.CrossFadeEnabled
+-                    ? .4f * controller.CrossFadeTime / Math.Max(.001f,controller.CrossFadeDuration)
+-                    : .4f + .6f * controller.Time / Math.Max(.001f,controller.AnimationClip.Duration);
+-                return SwordStroke.Recover(recoilStart.Value,ready,back);
++                if (recoil && timedClip != null)
++                {
++                    recoilStart = stroke;
++                    recoilBlend = controller.CrossFadeEnabled ? controller.CrossFadeDuration : 0f;
++                }
++                timedClip = null;
++                SwordStroke ready = spear ? SwordStroke.Gungnir(0f,.4f) : BladeMotion(weapon,0f,.4f);
++                if (!recoilStart.HasValue) return ready;
++                // The controller resets both clocks when the blend finishes.
++                float elapsed = controller.CrossFadeEnabled ? controller.CrossFadeTime : recoilBlend + controller.Time;
++                float length = controller.CrossFadeEnabled && controller.CrossFadeAnimationClip != null
++                    ? controller.CrossFadeAnimationClip.Duration : controller.AnimationClip.Duration;
++                return SwordStroke.Recover(recoilStart.Value,ready,elapsed / Math.Max(.001f,recoilBlend + length));
+             }
+             float duration = controller.AnimationClip.Duration;
+             if (!(duration > .001f))

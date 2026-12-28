@@ -1,0 +1,6 @@
+PASS patch application to R15v copy, CLR 2 x86
+BFS: 19877 nonempty ordered queues, 16374 without pressing into a full queue, 19827 with no slot removal
+PASS all 1048576 packed values: 19877 accepted. No false positives or omissions
+PASS 19396 prior plans identical. 50 new four-slot, 431 new five-slot. All match shortest native input lengths
+PASS 2230159 transition checks. Longest new plan 19 presses, at most 96 ticks at 60 Hz with no initial cooldown
+PASS 68797 checks with R15v FavoriteBlock. 481 plans and 5255 steps checked for wet lightning, grease, passive, locked elements, network player and cooldown

@@ -1,0 +1,24 @@
+diff --git a/FirstPersonMod/src/CastleDungeon.cs b/FirstPersonMod/src/CastleDungeon.cs
+--- a/FirstPersonMod/src/CastleDungeon.cs
++++ b/FirstPersonMod/src/CastleDungeon.cs
+@@ -1452,6 +1452,20 @@
+         {
+             MineBand rock = new MineBand(scene,4,new int[]{5539,6,6068,101,6187,33,6565,5,6572,2,6649,22},
+                 new Vector3(1.78f,1.88f,1.49f),0.018f,0.003f,18.074f,6.8f,6,-12.5f,20.2f);
++            // Run the two rails into the existing inclined rock. The last
++            // bay's rail section and sleeper spacing differ by 3.8 cm.
++            BiTreeRootNode rail = (BiTreeRootNode)scene.Model.Trees[72];
++            BoundingBox tail = new BoundingBox(new Vector3(15.8f,-.1f,5.1f),new Vector3(20.3f,.3f,17.1f));
++            rock.Pieces.Add(new Surface(rail,new int[]{372,48},
++                Matrix.CreateTranslation(1.60707f,0,6.15715f),tail,true).WithoutVertexTint());
++            rock.Pieces.Add(new Surface(rail,new int[]{372,60},
++                Matrix.CreateTranslation(2.89170f,0,11.07898f),tail,true).WithoutVertexTint());
++            for (int i=1; i<=3; ++i)
++            {
++                int[] ties = i<3 ? new int[]{1362,124,1606,16} : new int[]{1362,62,1606,8};
++                rock.Pieces.Add(new Surface(rail,ties,
++                    Matrix.CreateTranslation(1.28286f*i,0,4.88407f*i),tail,true).WithoutVertexTint());
++            }
+             // Continue the back wall behind the entrance and the secret alcove.
+             rock.Place(new Vector3(-37,-3,27),new Vector3(0,22,0),
+                 new Vector3(0,0,1.85f),new Vector3(66,0,-4));

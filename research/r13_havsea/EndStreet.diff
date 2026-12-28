@@ -1,0 +1,50 @@
+--- a/FirstPersonMod/src/CastleDungeon.cs
++++ b/FirstPersonMod/src/CastleDungeon.cs
+@@ -758,6 +758,40 @@
+                     (top+sill)*.5f,upperZ+.01f) * place,box,true));
+         }
+ 
++        // Both approaches to the burning street terminate within a few metres
++        // of a playable locator. Reflect the original paving, road and kerbs
++        // as a group. Keep the two exits and their trigger volumes unchanged.
++        private static void EndStreet(GameScene scene, System.Collections.Generic.List<Surface> pieces)
++        {
++            Matrix axis = Matrix.CreateRotationY(MathHelper.ToRadians(-9.5f));
++            Matrix world = Matrix.Transpose(axis);
++            BiTreeRootNode paving = (BiTreeRootNode)scene.Model.Trees[23];
++            BiTreeRootNode road = (BiTreeRootNode)scene.Model.Trees[25];
++            BiTreeRootNode kerb = (BiTreeRootNode)scene.Model.Trees[26];
++            BiTreeRootNode gable = (BiTreeRootNode)scene.Model.Trees[12];
++            BiTreeRootNode house = (BiTreeRootNode)scene.Model.Trees[13];
++            for (int i=0;i<2;i++)
++            {
++                bool east = i==1;
++                Vector3 p = Vector3.Transform(new Vector3(east ? 129 : -70,6,0),world);
++                Vector3 half = new Vector3(51,11,58);
++                BoundingBox box = new BoundingBox(p-half,p+half);
++                Matrix reflect = axis * Matrix.CreateScale(-2,1,1) *
++                    Matrix.CreateTranslation(east ? 312.21f : -123.90f,-.015f,0) * world;
++                pieces.Add(new Surface(paving,new int[]{east ? 116 : 96,12},reflect,box,true));
++                pieces.Add(new Surface(road,east ? new int[]{50,4} : new int[]{22,2,26,2},reflect,box,true));
++                pieces.Add(new Surface(kerb,new int[]{east ? 132 : 104,8},reflect,box,true));
++                pieces.Add(new Surface(gable,new int[]{0,1083},axis *
++                    Matrix.CreateTranslation(-29.245f,-.44f,4.93f) *
++                    Matrix.CreateRotationY(MathHelper.ToRadians(east ? -88 : 75)) *
++                    Matrix.CreateTranslation(east ? 118 : -52,0,east ? -8 : 11) * world,box,true));
++                pieces.Add(new Surface(house,new int[]{0,1802},axis *
++                    Matrix.CreateTranslation(30.86f,-.07f,-9.69f) *
++                    Matrix.CreateRotationY(MathHelper.ToRadians(east ? -78 : 85)) *
++                    Matrix.CreateTranslation(east ? 143 : -71,0,east ? 8 : -4) * world,box,true));
++            }
++        }
++
+         private static Surface[] BlockShell(GameScene scene)
+         {
+             System.Collections.Generic.List<Surface> pieces = new System.Collections.Generic.List<Surface>();
+@@ -771,5 +805,6 @@
+             // The original broken roofs and their own charred sides remain.
+             BlockHouse(scene,pieces,9.3046f,73.50f,18.77f,12.05f,-.02f,73.54f,18.17f,12.28f,5.40f,8.78f,0);
+             BlockHouse(scene,pieces,8.9596f,93.39f,17.25f,21.65f,-.18f,93.39f,16.64f,23.0f,4.49f,7.71f,0);
++            EndStreet(scene,pieces);
+             return pieces.ToArray();
+         }

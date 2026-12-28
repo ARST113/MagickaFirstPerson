@@ -1,0 +1,123 @@
+--- a/src/RuntimeHooks.cs
++++ b/src/RuntimeHooks.cs
+@@ -2722,6 +2722,67 @@
+             }
+         }
+ 
++        // Grimnir changes venues under a white fade, within the SAME scene.
++        // Set the initial heading once, before the one-second minion delay.
++        // No target lock, and no camera turn for scattered spawns.
++        internal static bool DreamHeading(Vector3 eye, Vector3[] possible, float yaw,
++            float pitch, out float heading)
++        {
++            heading = yaw;
++            if (possible == null || possible.Length != 4) return false;
++            Vector3 center = Vector3.Zero;
++            for (int i = 0; i < 4; ++i) center += possible[i] - eye;
++            center.Y = 0f;
++            if (!(center.LengthSquared() > 16f)) return false;
++            center.Normalize();
++            for (int i = 0; i < 4; ++i)
++            {
++                Vector3 v = possible[i] - eye;
++                v.Y = 0f;
++                if (!(v.LengthSquared() > 4f && Vector3.Dot(v, center) > .9063f * v.Length()))
++                    return false; // every possible spawn must be within 25 degrees
++            }
++            float target = (float)Math.Atan2(center.X, center.Z);
++            if (Math.Abs(MathHelper.WrapAngle(target - yaw)) <= MathHelper.ToRadians(30f) &&
++                Math.Abs(pitch) <= MathHelper.ToRadians(20f)) return false;
++            heading = target;
++            return true;
++        }
++
++        public static void DreamArrival(Avatar player, int venue, Array possible,
++            Magicka.Network.NetworkState mode)
++        {
++            if (mode != Magicka.Network.NetworkState.Offline || player == null ||
++                !Object.ReferenceEquals(player, sAvatar) || !sRemapped || !sDrawActive ||
++                !RenderActive || !sCaptureMouse || !sHaveYaw || player.Dead || !Game.Instance.Focused)
++                return;
++            try
++            {
++                PlayState state = player.PlayState;
++                int[,] ids = possible as int[,];
++                if (state == null || !state.Initialized || state.IsPaused || state.IsInCutscene ||
++                    state.Level == null || state.Level.CurrentScene == null ||
++                    !String.Equals(state.Level.CurrentScene.Name, "ew_s4", StringComparison.OrdinalIgnoreCase) ||
++                    ids == null || ids.GetLength(1) != 4 || venue < 1 || venue >= ids.GetLength(0)) return;
++                int active = 0;
++                foreach (Player p in Game.Instance.Players)
++                    if (p != null && p.Playing) ++active;
++                if (active != 1) return;
++                Vector3[] points = new Vector3[4];
++                for (int i = 0; i < 4; ++i)
++                {
++                    Matrix pose;
++                    if (!state.Level.CurrentScene.TryGetLocator(ids[venue,i], out pose)) return;
++                    points[i] = pose.Translation;
++                }
++                float heading;
++                if (!DreamHeading(player.Position, points, sYaw, sPitch, out heading)) return;
++                sYaw = heading;
++                sPitch = -.08f;
++            }
++            catch (Exception error) { LogError(error); }
++        }
++
+         public static void BeforeInput(object source)
+         {
+             // KeyboardMouseController.Update(DataChannel,float) is the sole
+--- a/tools/PatchMagicka.cs
++++ b/tools/PatchMagicka.cs
+@@ -634,6 +634,34 @@
+             else il.InsertBefore(at,il.Create(OpCodes.Pop));
+             m.Body.OptimizeMacros();
+         }
++    }
++
++    private const string DreamBoss = "Magicka.GameLogic.Entities.Bosses.Grimnir";
++
++    private static void InstallDreamArrival(AssemblyDefinition game, AssemblyDefinition mod)
++    {
++        var m = GetMethod(game,DreamBoss,"TeleportPlayers",1);
++        EnsureUnmodified(m);
++        m.Body.SimplifyMacros();
++        var il = m.Body.GetILProcessor();
++        var move = m.Body.Instructions.Single(i => AimCall(i,"JigLibX.Physics.Body","MoveTo"));
++        var body = move.Previous.Previous.Previous;
++        var ids = m.DeclaringType.Fields.Single(f => f.IsStatic && f.Name == "MINION_SPAWN_HASH");
++        if (!AimCall(body,"Magicka.GameLogic.Entities.Entity","get_Body") ||
++            !AimCall(body.Previous,"Magicka.GameLogic.Player","get_Avatar") ||
++            move.Previous.OpCode != OpCodes.Ldloc || move.Previous.Previous.OpCode != OpCodes.Ldloc ||
++            m.Parameters[0].ParameterType.MetadataType != MetadataType.Int32 ||
++            !(ids.FieldType is ArrayType) || ((ArrayType)ids.FieldType).Rank != 2)
++            throw new InvalidOperationException("Unexpected dream teleport layout");
++        // Preserve the very same player on stack while native MoveTo runs.
++        // Dead / inactive player branches keep targeting the loop increment.
++        il.InsertBefore(body,il.Create(OpCodes.Dup));
++        var after = move.Next;
++        il.InsertBefore(after,il.Create(OpCodes.Ldarg,m.Parameters[0]));
++        il.InsertBefore(after,il.Create(OpCodes.Ldsfld,ids));
++        AimMode(game,il,after);
++        il.InsertBefore(after,il.Create(OpCodes.Call,m.Module.ImportReference(GetHook(mod,"DreamArrival",4))));
++        m.Body.OptimizeMacros();
+     }
+ 
+     private static void InstallMissileAim(AssemblyDefinition game, AssemblyDefinition mod)
+@@ -1254,6 +1282,7 @@
+                 InstallBeamAim(original,mod);
+                 InstallSprayAim(original,mod);
+                 InstallMissileAim(original,mod);
++                InstallDreamArrival(original,mod);
+                 InstallPistolAim(original,mod);
+                 var draw = GetMethod(original, "Magicka.Game", "Draw", 1);
+                 var renderArgs = InstallReticleDrawHook(draw, hands);
+@@ -1301,6 +1330,7 @@
+                 VerifyAim(verified,SprayType,"Execute",2,"AimSprayArc",2);
+                 VerifyAim(verified,SprayType,"CastUpdate",3,"AimSpray",1);
+                 VerifyAim(verified,AimProjectileType,"CastUpdate",3,"AimMissile",1);
++                VerifyAim(verified,DreamBoss,"TeleportPlayers",1,"DreamArrival",1);
+                 VerifyAim(verified,AimProjectileType,"CastUpdate",3,"IceVolleyVisual",1);
+                 VerifyAim(verified,AimItemType,"Update",2,"AimSpacePistol",1);
+                 Console.WriteLine("Verified vertical aim: 8 hooks, 6 methods");

@@ -1,0 +1,85 @@
+--- a/src/RuntimeHooks.cs
++++ b/src/RuntimeHooks.cs
+@@ -1653,6 +1653,8 @@
+         // Leave the runes, other animations, target hit and lights alone.
+         private static string sThunderCast;
+         private static bool sThunderLogged;
++        private static bool sBlizzardLogged;
++        private static ParticleEmitterCollection sBlizzardOriginal, sBlizzardLimited;
+         private static ParticleEmitterCollection sThunderOriginal, sThunderLimited;
+ 
+         private static bool LocalThunder(ISpellCaster caster, Magicka.Network.NetworkState mode)
+@@ -1673,10 +1675,11 @@
+             return local == 1;
+         }
+ 
+-        private static ParticleEmitterCollection ThunderEmitters(ParticleEmitterCollection source)
++        private static ParticleEmitterCollection CastEmitters(ParticleEmitterCollection source,
++            bool blizzard, ref ParticleEmitterCollection original, ref ParticleEmitterCollection limited)
+         {
+             if (source == null || source.Count != 14) return null;
+-            if (Object.ReferenceEquals(source, sThunderOriginal)) return sThunderLimited;
++            if (Object.ReferenceEquals(source, original)) return limited;
+             const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+             Type type = typeof(ContinuousEmitter);
+             ParticleEmitterCollection result = new ParticleEmitterCollection();
+@@ -1694,14 +1697,14 @@
+                     KeyedValue[] keys = alpha.GetValue(emitter) as KeyedValue[];
+                     if (keys == null || keys.Length != 1 || keys[0].Value != 1f) return null;
+                     keys = (KeyedValue[])keys.Clone();
+-                    keys[0].Value = i == 12 ? .12f : .03f;
++                    keys[0].Value = blizzard ? (i == 12 ? .06f : .03f) : (i == 12 ? .12f : .03f);
+                     alpha.SetValue(clone, keys);
+                 }
+                 result[i] = (ContinuousEmitter)clone;
+             }
+             // Keep the limited emitters' own random offsets advancing across casts.
+-            sThunderOriginal = source;
+-            return sThunderLimited = result;
++            original = source;
++            return limited = result;
+         }
+ 
+         public static void ThunderCastVisual(ISpellCaster caster, int hash,
+@@ -1710,24 +1713,35 @@
+             if (sAvatar == null || !Object.ReferenceEquals(caster, sAvatar)) return;
+             try
+             {
+-                if (!(sAvatar.Magick is Magicka.GameLogic.Entities.Abilities.SpecialAbilities.Thunderbolt)) return;
+-                sThunderCast = "context";
++                // cast_magick_global puts magick_generic on the head at t=0.
++                // Its last two emitters start at 1.8 s, after Blizzard.Execute.
++                bool snow = hash == 896624534 &&
++                    sAvatar.Magick is Magicka.GameLogic.Entities.Abilities.SpecialAbilities.Blizzard;
++                if (!snow && !(sAvatar.Magick is Magicka.GameLogic.Entities.Abilities.SpecialAbilities.Thunderbolt)) return;
++                if (!snow) sThunderCast = "context";
+                 if (id.ID < 0 || id.Hash == 0 || !LocalThunder(caster, mode)) return;
+-                sThunderCast = "template";
++                if (!snow) sThunderCast = "template";
+                 Magicka.Graphics.EffectManager manager = Magicka.Graphics.EffectManager.Instance;
+                 const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+                 VisualEffect[] pool = (VisualEffect[])manager.GetType().GetField("mEffects", hidden).GetValue(manager);
+                 VisualEffect source;
+                 if (pool == null || id.ID >= pool.Length || !manager.IsActive(ref id) ||
+-                    !manager.TryGetEffect(hash, out source) || source.Duration != .6f ||
++                    !manager.TryGetEffect(hash, out source) || source.Duration != (snow ? 2f : .6f) ||
+                     !Object.ReferenceEquals(source.Emitters, pool[id.ID].Emitters)) return;
+-                ParticleEmitterCollection emitters = ThunderEmitters(source.Emitters);
++                ParticleEmitterCollection emitters = snow
++                    ? CastEmitters(source.Emitters, true, ref sBlizzardOriginal, ref sBlizzardLimited)
++                    : CastEmitters(source.Emitters, false, ref sThunderOriginal, ref sThunderLimited);
+                 if (emitters == null) return;
+                 object copy = pool[id.ID];
+                 typeof(VisualEffect).GetField("mEmitters", hidden).SetValue(copy, emitters);
+                 if (!manager.IsActive(ref id)) return;
+                 pool[id.ID] = (VisualEffect)copy;
+-                sThunderCast = "78/79";
++                if (!snow) sThunderCast = "78/79";
++                else if (!sBlizzardLogged)
++                {
++                    sBlizzardLogged = true;
++                    LogSpellProfileDiagnostic("Blizzard cast=78/79");
++                }
+             }
+             catch (Exception error) { LogError(error); }
+         }
