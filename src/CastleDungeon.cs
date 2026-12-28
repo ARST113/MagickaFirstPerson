@@ -36,6 +36,8 @@ namespace MagickaFirstPerson
         private const string SquareDigest = "5277FA4FECBC93E746D612EC48D3A59F1C691D224E5F48A5EC168007529C3309";
         private const string Block = "Content/Levels/Havindr/havindr_s4.xnb";
         private const string BlockDigest = "D1FD4833DFCB410E101202A44B5BCCDC99D429AEA038670192D491D675506213";
+        private const string Stronghold = "Content/Levels/BattleField/bf_s3.xnb";
+        private const string StrongholdDigest = "38926AB031C77FC90A70C6AD3C75FA6FA5CC9BF3E93E28C9940C363479E7766B";
         private const string Warlord = "Content/Levels/BattleField/bf_s4BF.xnb";
         private const string WarlordDigest = "6AED9CBDC1CA542FF7E133F6B2611582897031FFBB55CF12C0371C4676188143";
         private const string Siege = "Content/Levels/Havindr/havindr_s6.xnb";
@@ -52,6 +54,14 @@ namespace MagickaFirstPerson
         private const string MineBridgeDigest = "98986A10062B3F25AE0195C90C485A3AB2CA99360BB2EE1AA2E29EF12292F592";
         private const string MineCult = "Content/Levels/Mines/mi_s5BF.xnb";
         private const string MineCultDigest = "F36240B545DA82E79D743B1E90C538904734DC7E5C66BAE45E82993D383659D0";
+        private const string SwampCrypt = "Content/Levels/Swamp/sw_s2S.xnb";
+        private const string SwampCryptDigest = "984D03DBC44AA83A3FACC27A3733DA7C9A6B87DA7405257481CF5C4BF2AC6BCB";
+        private const string SwampAbbey = "Content/Levels/Swamp/sw_s3.xnb";
+        private const string SwampAbbeyDigest = "A4BA6360F3B843DD71B8441CD17304B793B5D4502BE188A5A497E6473743C044";
+        private const string SwampGallery = "Content/Levels/Swamp/sw_s6.xnb";
+        private const string SwampGalleryDigest = "DDE24826005A2D6B45C15161FC5339194262E7890E9E5BEEC1DB254514B54E7E";
+        private const string SwampThrone = "Content/Levels/Swamp/sw_s7BF.xnb";
+        private const string SwampThroneDigest = "0D722078E605E5A43F121641DAB9DD0C47EE890BDEA332E19712074CBB06120B";
         private static readonly int[] Wall = {14,2, 28,2, 98,4, 407,4, 623,6};
         private static readonly int[] EntryWall = {14,2, 98,2, 407,2, 623,6};
         private static readonly int[] EndBay = {28,2, 100,2, 409,2};
@@ -147,13 +157,18 @@ namespace MagickaFirstPerson
             new SceneLayout("havindr_s5",true,House,HouseDigest),
             new SceneLayout("havindr_s6",false,Siege,SiegeDigest),
             new SceneLayout("havindr_s7BF",true,Palace,PalaceDigest),
+            new SceneLayout("bf_s3",false,Stronghold,StrongholdDigest),
             new SceneLayout("bf_s4BF",true,Warlord,WarlordDigest),
             new SceneLayout("ew_s4",false,Scaffold,ScaffoldDigest),
             new SceneLayout("mi_s1",false,MineAlcove,MineAlcoveDigest),
             new SceneLayout("mi_s2",true,MineDrift,MineDriftDigest),
             new SceneLayout("mi_s3",true,MineShaft,MineShaftDigest),
             new SceneLayout("mi_s4",true,MineBridge,MineBridgeDigest),
-            new SceneLayout("mi_s5BF",true,MineCult,MineCultDigest)
+            new SceneLayout("mi_s5BF",true,MineCult,MineCultDigest),
+            new SceneLayout("sw_s2S",true,SwampCrypt,SwampCryptDigest),
+            new SceneLayout("sw_s3",true,SwampAbbey,SwampAbbeyDigest),
+            new SceneLayout("sw_s6",true,SwampGallery,SwampGalleryDigest),
+            new SceneLayout("sw_s7BF",true,SwampThrone,SwampThroneDigest)
         };
 
         private static SceneLayout FindLayout(GameScene scene)
@@ -1148,6 +1163,77 @@ namespace MagickaFirstPerson
             }
         }
 
+        // bf_s3. The original rear face and soffit sample black texels, and
+        // both tapering skirts end before the corner. Line the same passage
+        // with two intact panels of the fort's own superstructure (node 17).
+        private sealed class StrongholdPassage
+        {
+            private readonly GameScene scene;
+            private readonly System.Collections.Generic.List<Surface> pieces =
+                new System.Collections.Generic.List<Surface>();
+            private readonly BoundingBox bounds = new BoundingBox(
+                new Vector3(18f,.35f,-171f),new Vector3(30f,14.4f,-151f));
+            internal StrongholdPassage(GameScene scene) { this.scene = scene; }
+
+            private void Panel(Vector3 corner, Vector3 u, Vector3 v, bool inset)
+            {
+                Vector3 origin = inset ? new Vector3(21.611385f,19.054539f,-150.839081f)
+                                       : new Vector3(28.774650f,19.054539f,-151.526978f);
+                Matrix fit = Matrix.Identity;
+                fit.Right = u / (inset ? 3.598110f : 2.160330f);
+                fit.Up = v / 7.206529f;
+                fit.Backward = Vector3.Normalize(Vector3.Cross(u,v));
+                fit.Translation = corner;
+                Matrix placement = Matrix.CreateTranslation(-origin) *
+                    Matrix.CreateRotationY(-.095739f) * fit;
+                pieces.Add(new Surface((BiTreeRootNode)scene.Model.Trees[17],
+                    inset ? new int[]{4942,1,6872,1} : new int[]{6870,2},
+                    placement,bounds,true));
+            }
+
+            internal Surface[] Build()
+            {
+                // The lifting portcullis sweeps Z=-150.939..-149.034.
+                // Match the narrow end of the splayed jambs behind it.
+                Vector3 left = new Vector3(21.735f,.49f,-151.24f);
+                Vector3 right = new Vector3(28.418f,.49f,-151.24f);
+                Vector3 farLeft = new Vector3(19.928f,.49f,-167.28f);
+                Vector3 farRight = new Vector3(27.217f,.49f,-167.78f);
+                Vector3 rise = Vector3.Up * 13.79f;
+                for (int i=0; i<4; ++i)
+                {
+                    Vector3 a = (farLeft-left)*.25f, b = (right-farRight)*.25f;
+                    Panel(left+a*i,a,rise,false);
+                    Panel(farRight+b*i,b,rise,false);
+                }
+                // Span the ceiling right up to the walls, with the original
+                // front arch still visible between the lift and the lining.
+                for (int i=0; i<3; ++i)
+                    Panel(new Vector3(19.79f+2.52f*i,14.182f,-167.84f),
+                        new Vector3(2.52f,0,0),new Vector3(1.38f,0,16.60f),false);
+
+                // Stay at the native rear plane, behind the two active NPC
+                // spawns. Two bays and a horizontal seam across the panels.
+                Vector3 back = new Vector3(19.86f,.49f,-167.181f);
+                Vector3 across = new Vector3(7.46f,0,-.5015f);
+                for (int i=0; i<2; ++i)
+                    for (int j=0; j<2; ++j)
+                        Panel(back+across*(i*.5f)+rise*(j*.5f),across*.5f,rise*.5f,true);
+                Panel(back+new Vector3(0,7.19f,.011f),Vector3.Down*.57f,across,false);
+                Panel(back+across*.47f+new Vector3(0,0,.022f),across*.06f,rise,false);
+
+                // Continue the approach's two-material dirt strip instead of
+                // the nearly black floor. Keep the native vertex blend.
+                Matrix road = Matrix.Identity;
+                road.Right = new Vector3(1.45f,0,.445f);
+                road.Backward = new Vector3(.26f,0,2.85f);
+                road.Translation = new Vector3(25.05f,.012f,-151.95f);
+                pieces.Add(new Surface((BiTreeRootNode)scene.Model.Trees[1],
+                    new int[]{156,4,172,4},Matrix.CreateTranslation(-25f,0,146.5f)*road,bounds,true));
+                return pieces.ToArray();
+            }
+        }
+
         // havindr_s6 uses the same houses as the riverside market with
         // different index ranges. Node 9 retains a complete far gable.
         private static void SiegeEnd(GameScene scene, System.Collections.Generic.List<Surface> pieces,
@@ -1408,6 +1494,26 @@ namespace MagickaFirstPerson
 
         private CastleDungeon(GameScene scene, string model)
         {
+            if (model == SwampCrypt)
+            {
+                surfaces = CryptRoom(scene);
+                return;
+            }
+            if (model == SwampAbbey)
+            {
+                surfaces = MonasteryRoom(scene);
+                return;
+            }
+            if (model == SwampGallery)
+            {
+                surfaces = CastleStairs(scene);
+                return;
+            }
+            if (model == SwampThrone)
+            {
+                surfaces = VladHall(scene);
+                return;
+            }
             if (model == MineAlcove)
             {
                 surfaces = AmbushAlcove(scene);
@@ -1477,6 +1583,11 @@ namespace MagickaFirstPerson
             if (model == Siege)
             {
                 surfaces = SiegeShell(scene);
+                return;
+            }
+            if (model == Stronghold)
+            {
+                surfaces = new StrongholdPassage(scene).Build();
                 return;
             }
             if (model == Warlord)
