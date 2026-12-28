@@ -639,6 +639,29 @@ internal static class PatchMagicka
         il.InsertBefore(at,il.Create(OpCodes.Call,
             game.MainModule.ImportReference(GetHook(mod,"PositionLocalDialog",5))));
         update.Body.OptimizeMacros();
+
+        // The game clips forced dialog boxes after projecting them into
+        // pixels. Insert only on the forced path. All other paths jump to ret.
+        var project = type.Methods.Single(m => m.Name == "PreRenderUpdate" &&
+            m.Parameters.Count == 5);
+        EnsureUnmodified(project);
+        project.Body.SimplifyMacros();
+        var end = project.Body.Instructions.Single(i => i.OpCode == OpCodes.Ret);
+        var forced = project.Body.Instructions.Single(i => AimField(i,OpCodes.Ldfld,"mForceOnScreen"));
+        if (forced.Next.OpCode != OpCodes.Brfalse || forced.Next.Operand != end ||
+            !AimField(end.Previous,OpCodes.Stfld,"Y") ||
+            !AimCall(end.Previous.Previous,"System.Math","Min"))
+            throw new InvalidOperationException("Unexpected world dialog projection");
+        var renderIL = project.Body.GetILProcessor();
+        foreach (var name in new[] { "mPosition", "mSize", "mIsScreenPos", "mShowName" })
+        {
+            var field = type.Fields.Single(f => f.Name == name);
+            renderIL.InsertBefore(end,renderIL.Create(OpCodes.Ldarg_0));
+            renderIL.InsertBefore(end,renderIL.Create(name == "mPosition" ? OpCodes.Ldflda : OpCodes.Ldfld,field));
+        }
+        renderIL.InsertBefore(end,renderIL.Create(OpCodes.Call,
+            game.MainModule.ImportReference(GetHook(mod,"AvoidSpellIcons",4))));
+        project.Body.OptimizeMacros();
     }
 
     private static void InstallLocalWorldHud(AssemblyDefinition game, MethodReference hook)
@@ -1739,6 +1762,7 @@ internal static class PatchMagicka
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","InternalDamage",5,"DamageTaken",1);
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Character/SelfShield","Update",2,"HideLocalWorldHud",1);
                 VerifyAim(verified,"Magicka.Graphics.TextBox","Update",3,"PositionLocalDialog",1);
+                VerifyAim(verified,"Magicka.Graphics.TextBox/RenderData","PreRenderUpdate",5,"AvoidSpellIcons",1);
                 VerifyAim(verified,ElementHud,"Draw",1,"ShowUpperElementKeys",1);
                 VerifyAim(verified,ElementHud,"DrawIcon",4,"ElementKeyColor",1);
                 VerifyAim(verified,WorldBars,"Draw",1,"VisibleWorldIndicators",1);

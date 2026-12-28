@@ -448,6 +448,31 @@ namespace MagickaFirstPerson
             force = false;
         }
 
+        // World-space NPC dialog is projected later than the local wizard's
+        // TextBox. Check its actual projected position after the native inset.
+        // Screen panels, unnamed labels and off-screen text are left alone.
+        public static void AvoidSpellIcons(ref Vector2 position, Vector2 size,
+            bool screen, bool named)
+        {
+            if (screen || !named || !RenderActive || !sRemapped) return;
+            KeepSpeechClear(RenderManager.Instance.ScreenSize, size, ref position);
+        }
+
+        internal static void KeepSpeechClear(Point view, Vector2 size, ref Vector2 position)
+        {
+            // KeyboardHUD is in pixels, including the atlas and the glyph caps.
+            // Reserve the entire box during its typing/growth animation.
+            if (view.X <= 0 || view.Y <= 0 || size.X <= 0 || size.Y <= 0) return;
+            float halfW = size.X * .5f + 16f, halfH = size.Y * .5f + 16f;
+            float above = view.Y - 164f - halfH;
+            float right = 278f + halfW;
+            if (!(position.Y > above && position.X < right)) return;
+            if (right + halfW <= view.X - (float)Math.Floor(view.X * .05f))
+                position.X = right;
+            else
+                position.Y = Math.Max(halfH, above);
+        }
+
         // Snapshot once for the eight native draws so a Shift edge cannot
         // change labels half way through a frame on another render channel.
         public static bool ShowUpperElementKeys()
