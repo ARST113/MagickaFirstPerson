@@ -19,6 +19,7 @@ namespace MagickaFirstPerson
         private static volatile string sNotice;
         private static volatile int sNoticeAt;
         private static int sSlot;
+        private static float sRecoveryWait;
         internal static int FavoriteMenu { get { return LayeredSpells ? sFavorites.View : 0; } }
         internal static int[] FavoriteList { get { return sBook.Slots; } }
         internal static string FavoriteNotice
@@ -39,6 +40,7 @@ namespace MagickaFirstPerson
         private static void EndFavorite(string text)
         {
             sPlan.Cancel();
+            sRecoveryWait=0f;
             sPlanScene=sPlanOwner=null;
             Notice(text);
         }
@@ -107,6 +109,17 @@ namespace MagickaFirstPerson
                 }
                 if (!Object.ReferenceEquals(a,sPlanOwner) || !Object.ReferenceEquals(scene,sPlanScene))
                 { EndFavorite(null); return; }
+                // A tap just after releasing an area, self or directed spell
+                // can land in the recovery of the previous animation. Hold
+                // the selection briefly. Never retain or issue a cast.
+                if (sPlan.Step==0 && actual==0 && a.CurrentState is CastState &&
+                    !a.IsBlocking && !a.Attacking && (a.CastType==CastType.None ||
+                    a.CastType==CastType.Area || a.CastType==CastType.Self || a.CastType==CastType.Force))
+                {
+                    if (cast || !(sPreviousStep>0f) || (sRecoveryWait+=sPreviousStep)>.30f)
+                    { EndFavorite("Дождитесь конца действия"); return; }
+                    return;
+                }
                 string blocked=FavoriteBlock(a,(Elements)sPlan.ElementsRequired);
                 if (blocked!=null) { EndFavorite(blocked); return; }
                 // Native cooldowns and confirmation still apply during Time Warp.
