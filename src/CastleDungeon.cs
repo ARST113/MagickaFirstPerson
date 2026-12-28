@@ -1785,8 +1785,10 @@ namespace MagickaFirstPerson
                 for (int i=0; i<data.Length; i+=20)
                 {
                     if (data[i+8] != 0f || data[i+9] != 0f || data[i+10] != 0f) continue;
-                    float shade = .24f - .038f * data[i+1];
-                    if (!(shade > .11f && shade < .25f) || data[i+11] != 0f) return 0;
+                    // Even with the lanterns, the rear stone only receives
+                    // dim spill light. Avoid multiplying that down to black.
+                    float shade = .94f - .080f * data[i+1];
+                    if (!(shade > .68f && shade < .96f) || data[i+11] != 0f) return 0;
                     data[i+8] = data[i+9] = data[i+10] = shade;
                     ++changed;
                 }
