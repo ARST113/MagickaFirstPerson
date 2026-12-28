@@ -161,6 +161,15 @@ internal static class PatchMagicka
         int elements = 0, shortcuts = 0;
         var elementQuery = input.Module.ImportReference(GetHook(mod, "RouteElement", 2));
         var shortcutQuery = input.Module.ImportReference(GetHook(mod, "RouteShortcut", 2));
+        // Replace only the label lookup for a ready native magick. Keep
+        // NotifierButton.Show, its visibility guards and all other UI intact.
+        var label = input.Body.Instructions.Single(i =>
+            AimCall(i,"Magicka.Localization.LanguageManager","GetString") &&
+            i.Previous.OpCode == OpCodes.Ldelem_I4 &&
+            AimCall(i.Previous.Previous,"Magicka.GameLogic.Entities.Avatar","get_MagickType") &&
+            AimField(i.Previous.Previous.Previous.Previous.Previous,OpCodes.Ldsfld,"NAME_LOCALIZATION"));
+        label.OpCode = OpCodes.Call;
+        label.Operand = input.Module.ImportReference(GetHook(mod,"ReadyMagickName",2));
         var glyphs = input.Module.GetType("Magicka.ButtonChar").Fields;
         int spaceIcon = Convert.ToInt32(glyphs.Single(f => f.Name == "SpaceBar").Constant);
         int noIcon = Convert.ToInt32(glyphs.Single(f => f.Name == "None").Constant);
@@ -1715,6 +1724,8 @@ internal static class PatchMagicka
                     "Magicka.GameLogic.Controls.KeyboardMouseController", "Update", 2);
                 var mousePick = GetMethod(verified,
                     "Magicka.GameLogic.Controls.KeyboardMouseController", "GetMousePick", 4);
+                if (input.Body.Instructions.Count(i => AimCall(i,"MagickaFirstPerson.RuntimeHooks","ReadyMagickName")) != 1)
+                    throw new InvalidOperationException("Missing ready magick label");
                 if (TriggerPicker(input).Body.Instructions.Count(i => AimCall(i,"MagickaFirstPerson.RuntimeHooks","TriggerDistance")) != 1 ||
                     input.Body.Instructions.Count(i => AimCall(i,"MagickaFirstPerson.RuntimeHooks","ResolveRearPress")) != 1)
                     throw new InvalidOperationException("Missing rear trigger guards");

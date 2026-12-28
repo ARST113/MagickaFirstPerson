@@ -133,6 +133,8 @@ namespace FirstPersonMod.Research.Hands
         private static readonly FieldInfo damageEnd = typeof(AnimationAction).GetField(
             "mEndTime",BindingFlags.Instance | BindingFlags.NonPublic);
         private static object timedClip;
+        private static SwordStroke? recoilStart;
+        private static float recoilBlend;
         private static SwordCut cut;
         private static float lastClipTime;
         private static bool alternateSwing, swordHand;
@@ -380,6 +382,7 @@ namespace FirstPersonMod.Research.Hands
         private static void ResetAnimationSample()
         {
             timedClip = null;
+            recoilStart = null;
             alternateSwing = false;
             sPreviousAnimationPosition = Vector3.Zero;
             sPreviousAnimationTick = 0;
@@ -452,12 +455,27 @@ namespace FirstPersonMod.Research.Hands
         {
             bool spear = IsGungnir(weapon);
             XNAnimation.Controllers.AnimationController controller = avatar.AnimationController;
-            if (sWeapon == null || avatar.WieldingGun || avatar.Dead || controller == null ||
-                stateType == null || stateType != sNativeAttackStateType ||
-                controller.AnimationClip == null || controller.CrossFadeEnabled)
+            bool attack = sWeapon != null && !avatar.WieldingGun && !avatar.Dead && controller != null &&
+                stateType != null && stateType == sNativeAttackStateType && controller.AnimationClip != null;
+            bool recoil = attack && avatar.CurrentAnimation == Magicka.Animations.attack_recoil;
+            if (!recoil) recoilStart = null;
+            if (!attack || controller.CrossFadeEnabled || recoil)
             {
+                // A deflection stays in AttackState. Recover from the visible hit
+                // through the stock blend and recoil instead of starting another cut.
+                if (recoil && timedClip != null)
+                {
+                    recoilStart = stroke;
+                    recoilBlend = controller.CrossFadeEnabled ? controller.CrossFadeDuration : 0f;
+                }
                 timedClip = null;
-                return spear ? SwordStroke.Gungnir(0f,.4f) : BladeMotion(weapon,0f,.4f);
+                SwordStroke ready = spear ? SwordStroke.Gungnir(0f,.4f) : BladeMotion(weapon,0f,.4f);
+                if (!recoilStart.HasValue) return ready;
+                // The controller resets both clocks when the blend finishes.
+                float elapsed = controller.CrossFadeEnabled ? controller.CrossFadeTime : recoilBlend + controller.Time;
+                float length = controller.CrossFadeEnabled && controller.CrossFadeAnimationClip != null
+                    ? controller.CrossFadeAnimationClip.Duration : controller.AnimationClip.Duration;
+                return SwordStroke.Recover(recoilStart.Value,ready,elapsed / Math.Max(.001f,recoilBlend + length));
             }
             float duration = controller.AnimationClip.Duration;
             if (!(duration > .001f))
@@ -1069,6 +1087,7 @@ namespace FirstPersonMod.Research.Hands
             sLeft = null;
             sRight = null;
             timedClip = null;
+            recoilStart = null;
             lock (tipLock) { tipOwner = null; tipItem = null; }
             sStaff = null;
             sWeapon = null;

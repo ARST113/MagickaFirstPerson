@@ -138,6 +138,11 @@ namespace FirstPersonMod.Research.Hands
             return p;
         }
 
+        internal static SwordStroke Recover(SwordStroke hit, SwordStroke ready, float time)
+        {
+            return Curve(hit,hit,ready,ready,MathHelper.Clamp(time,0f,1f));
+        }
+
         // weapon_warhammer only. The flat face on the local -Z side
         // leads this compact overhand blow.
         internal static SwordStroke Hammer(float time, float contact)

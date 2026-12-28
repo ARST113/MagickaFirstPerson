@@ -81,7 +81,7 @@ namespace MagickaFirstPerson
                         hit, cast, "Shift + "+cast, "C / СКМ", "G", "Колесо" };
                     string[] labels = { "Движение", "Прыжок", "Взаимодействие", "Блок",
                         "Инвентарь", "Камера / руки", "Удар или чары оружия", "Чары вперёд",
-                        "По площади", "На себя", "Магика / усиление", "Выбор магики" };
+                        "По площади", "На себя", "Магика / усиление", "Рецепты магик" };
                     for (int i=0; i<keys.Length; i++)
                     {
                         int x = i<6 ? 23 : 310, y = 165+(i%6)*32;
@@ -187,7 +187,7 @@ namespace MagickaFirstPerson
         {
             tint = Color.White;
             RuntimeHooks.WheelRecipe hint = RuntimeHooks.Recipe;
-            if (hint == null || !RuntimeHooks.FpsLayout || !RuntimeHooks.HudEnabled) return null;
+            if (hint == null || hint.Ready || !RuntimeHooks.FpsLayout || !RuntimeHooks.HudEnabled) return null;
             uint age = unchecked((uint)(Environment.TickCount - hint.Started));
             if (age < 70u || age >= 3600u) return null;
             if (age > 3250u) tint.A = (byte)((3600u-age)*255u/350u);

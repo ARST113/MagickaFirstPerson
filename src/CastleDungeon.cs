@@ -1599,12 +1599,13 @@ namespace MagickaFirstPerson
                 {
                     float[] data = new float[source.SizeInBytes / 4];
                     source.GetData<float>(data);
+                    float[] lip = (float[])data.Clone();
                     TileAlcove(data);
                     copy = new VertexBuffer(source.GraphicsDevice,source.SizeInBytes,BufferUsage.None);
                     copy.SetData<float>(data);
                     alcoveVertices = copy;
                     copy = null;
-                    PrepareOpening(scene,cliff,data);
+                    PrepareOpening(scene,cliff,data,lip);
                 }
                 catch (InvalidOperationException) { }
                 catch (NotSupportedException) { }
@@ -1615,22 +1616,29 @@ namespace MagickaFirstPerson
             RenderDeferredEffect path = ((BiTreeRootNode)scene.Model.Trees[1]).Effect as RenderDeferredEffect;
             for (int i=0; i<surfaces.Length; ++i)
                 surfaces[i].AlcoveMaterial(alcoveVertices,i == 1 ? path : null);
+            // The pine across the path is below the cliff. From the book
+            // only its trunk faces us. Draw the backs of its original leaf
+            // cards with their own cutout, leaving bark and other trees alone.
+            BiTreeRootNode pine = (BiTreeRootNode)scene.Model.Trees[19];
+            if (pine.Visible && pine.Sway == 0)
+                alcovePine = new Surface(pine,new int[]{330,4,360,232},Matrix.Identity,
+                    new BoundingBox(new Vector3(-17.2f,-4.7f,15.7f),new Vector3(-12,3,20.9f)),true).BackFaces();
         }
 
         // A seven-triangle cap in the stock cliff hides the space behind
         // the book. Leave the native tree, its buffers and collision alone.
-        // The per-channel adapter only substitutes indices on this FPS frame.
+        // The per-channel adapter supplies the open indices and lip tint on this FPS frame.
         private GameScene alcoveOwner;
         private IndexBuffer alcoveOpening;
         private AlcoveDraw[] alcoveDraws;
-        private VertexBuffer alcoveRim;
-        private Surface alcoveCollar;
+        private VertexBuffer alcoveRim, alcoveLip;
+        private Surface alcoveCollar, alcovePine;
 
-        private void PrepareOpening(GameScene scene, BiTreeRootNode cliff, float[] data)
+        private void PrepareOpening(GameScene scene, BiTreeRootNode cliff, float[] data, float[] lip)
         {
             IndexBuffer opening = AlcoveDraw.Open(cliff.IndexBuffer);
             if (opening == null) return;
-            VertexBuffer lining = null;
+            VertexBuffer lining = null, mouth = null;
             try
             {
                 // Refit the same 42 mouth triangles between their original
@@ -1641,6 +1649,23 @@ namespace MagickaFirstPerson
                 for (int i=0; i<data.Length; i+=20)
                 {
                     Vector3 p = Vector3.Transform(new Vector3(data[i],data[i+1],data[i+2]),into);
+                    // The original mouth fades to zero against the removed cap.
+                    // Keep the outside ring intact. Fade warm soil into stone
+                    // and moss along the two inside rings of the same mesh.
+                    if (p.X> -1.22f && p.X<2.1f && p.Y> -.8f && p.Y<1.9f && p.Z>0 && p.Z<1.4f)
+                    {
+                        float light = .69f + .055f*p.Z;
+                        float soil = MathHelper.Clamp((-p.Y-.25f)*3,0,1) *
+                            MathHelper.Clamp((1.85f-p.Z)*.77f,0,1);
+                        lip[i+8] = light + .16f*soil;
+                        lip[i+9] = light - .085f*soil;
+                        lip[i+10] = light - .30f*soil;
+                        lip[i+11] *= .40f + .27f*p.Z;
+                        // The collar folds down by the book. Tint that strip
+                        // as well, or the raw cliff forms a grey line here.
+                        data[i+9] *= 1-.27f*soil;
+                        data[i+10] *= 1-.51f*soil;
+                    }
                     if (p.Z < .7f) continue;
                     Vector3 q = new Vector3(p.X*3.35f-1.3f,p.Y*2.46f+.14f,p.Z*4.61f-8.97f);
                     if (p.Z <= 1.7f)
@@ -1651,6 +1676,8 @@ namespace MagickaFirstPerson
                     q = Vector3.Transform(q,back);
                     data[i] = q.X; data[i+1] = q.Y; data[i+2] = q.Z;
                 }
+                mouth = new VertexBuffer(cliff.VertexBuffer.GraphicsDevice,lip.Length*4,BufferUsage.None);
+                mouth.SetData<float>(lip);
                 lining = new VertexBuffer(cliff.VertexBuffer.GraphicsDevice,data.Length*4,BufferUsage.None);
                 lining.SetData<float>(data);
                 alcoveCollar = new Surface(cliff,new int[]{966,42},Matrix.Identity,
@@ -1658,6 +1685,8 @@ namespace MagickaFirstPerson
                 alcoveCollar.AlcoveMaterial(lining,null);
                 alcoveOwner = scene;
                 alcoveDraws = new AlcoveDraw[3];
+                alcoveLip = mouth;
+                mouth = null;
                 alcoveRim = lining;
                 alcoveOpening = opening;
                 lining = null;
@@ -1665,6 +1694,7 @@ namespace MagickaFirstPerson
             }
             finally
             {
+                if (mouth != null) mouth.Dispose();
                 if (lining != null) lining.Dispose();
                 if (opening != null) opening.Dispose();
             }
@@ -1915,7 +1945,7 @@ namespace MagickaFirstPerson
             {
                 get
                 {
-                    VertexBuffer copy = part == null ? null : part.Tint;
+                    VertexBuffer copy = part == null ? room.alcoveLip : part.Tint;
                     return copy != null && !copy.IsDisposed && RuntimeHooks.RenderActive &&
                         LevelGeometryOverlay.HasRoom(room.alcoveOwner,channel) ? copy : native.Vertices;
                 }
@@ -2309,6 +2339,7 @@ namespace MagickaFirstPerson
             foreach (Surface surface in surfaces) scene.AddRenderableObject(channel, surface);
             if (mineTint != null)
                 foreach (TunnelPart part in mineTint) AlcoveDraw.Attach(this,scene,channel,part);
+            if (alcovePine != null) scene.AddRenderableObject(channel,alcovePine);
             if (alcoveOpening != null && AlcoveDraw.Attach(this,scene,channel,null))
                 scene.AddRenderableObject(channel,alcoveCollar);
             tunnelVisible = false;
@@ -2324,6 +2355,7 @@ namespace MagickaFirstPerson
             tunnelVisible = false;
             if (mineTint != null) { foreach (TunnelPart part in mineTint) part.Release(); mineTint = null; }
             if (tunnel != null) { foreach (TunnelPart part in tunnel) part.Release(); tunnel = null; }
+            if (alcoveLip != null) { alcoveLip.Dispose(); alcoveLip = null; }
             if (alcoveRim != null) { alcoveRim.Dispose(); alcoveRim = null; }
             if (alcoveOpening != null) { alcoveOpening.Dispose(); alcoveOpening = null; }
             if (alcoveVertices != null) { alcoveVertices.Dispose(); alcoveVertices = null; }
@@ -2370,6 +2402,12 @@ namespace MagickaFirstPerson
                 if (nativeLight) return;
                 material.EmissiveAmount0 = Math.Max(material.EmissiveAmount0,
                     Math.Min(RuntimeHooks.EnclosureEmissive, .075f));
+            }
+            private bool backOnly;
+            internal Surface BackFaces()
+            {
+                backOnly = true;
+                return this;
             }
             internal Surface WithoutVertexTint()
             {
@@ -2437,7 +2475,7 @@ namespace MagickaFirstPerson
                     effect.CommitChanges();
                     // A reflection reverses winding. Limit this change to these
                     // draws, including the matching depth prepass.
-                    device.RenderState.CullMode = CullMode.None;
+                    device.RenderState.CullMode = backOnly ? CullMode.CullClockwiseFace : CullMode.None;
                     for (int i=0; i<ranges.Length; i+=2)
                         device.DrawIndexedPrimitives(PrimitiveType.TriangleList,0,0,
                             Vertices.SizeInBytes / VertexStride,3*ranges[i],ranges[i+1]);

@@ -748,6 +748,37 @@ namespace MagickaFirstPerson
 
         // The game thread publishes a caption only after the native wheel has
         // picked an allowed entry. Never read or edit the player's spell queue.
+        // Only untranslated labels in the Russian stock tables. Preserve
+        // existing community translations and all other language packs.
+        private static string RussianMagickName(string name)
+        {
+            switch (name)
+            {
+                case "Napalm": return "Напалм";
+                case "Portal": return "Портал";
+                case "Tractor Pull": return "Притяжение";
+                case "Propp's Party Plasma": return "Праздничная плазма Проппа";
+                case "Levitation": return "Левитация";
+                case "Chain Lightning": return "Цепная молния";
+                case "Confuse": return "Замешательство";
+                case "The Wave": return "Волна";
+                case "Performance Enchantment": return "Чары усиления";
+                case "Spray of Judgment": return "Струя возмездия";
+                case "Amalgameddon": return "Амальгамеддон";
+                default: return name;
+            }
+        }
+
+        private static int sReadyName;
+        public static string ReadyMagickName(Magicka.Localization.LanguageManager language, int key)
+        {
+            string name = language.GetString(key);
+            if (!sEnabled || !sRemapped || !FpsLayout || !sButtonRoute ||
+                language.CurrentLanguage != Magicka.Localization.Language.rus) return name;
+            sReadyName = key;
+            return RussianMagickName(name);
+        }
+
         private static bool sRecipeTurn;
         internal static volatile WheelRecipe Recipe;
 
@@ -760,6 +791,21 @@ namespace MagickaFirstPerson
             private static readonly PropertyInfo Shape = typeof(Avatar)
                 .GetProperty("Polymorphed", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
             private static FieldInfo tutorial, enabledElements, enabledCasts;
+
+            internal volatile bool Ready;
+            internal bool MatchesPrompt(Avatar avatar)
+            {
+                // The native prompt runs before this tick's element input.
+                // Recheck the resolved slots, including Ice and Steam.
+                if (!sChantingMagick || sReadyName == 0 ||
+                    sReadyName != Magicka.GameLogic.Spells.Magick.NAME_LOCALIZATION[(int)type]) return false;
+                Elements[] combo = SpellManager.Instance.GetMagickCombo(type);
+                Magicka.StaticList<Spell> queue = avatar.SpellQueue;
+                if (combo == null || queue == null || queue.Count != combo.Length) return false;
+                for (int i = 0; i < combo.Length; ++i)
+                    if (queue[i].Element != combo[i]) return false;
+                return true;
+            }
 
             private WheelRecipe(MagickType choice, string text, Elements required, int now)
             {
@@ -854,6 +900,8 @@ namespace MagickaFirstPerson
                 string name = Magicka.Localization.LanguageManager.Instance.GetString(
                     Magicka.GameLogic.Spells.Magick.NAME_LOCALIZATION[(int)choice]);
                 if (String.IsNullOrEmpty(name)) return null;
+                if (Magicka.Localization.LanguageManager.Instance.CurrentLanguage == Magicka.Localization.Language.rus)
+                    name = RussianMagickName(name);
                 string line = name + "    ";
                 foreach (char key in keys) line += key + " ";
                 return new WheelRecipe(choice, line + "  → G", required, now);
@@ -3577,6 +3625,7 @@ namespace MagickaFirstPerson
                 SemanticBridge.Pump();
                 LoadConfig();
                 sInputAllowedAtStart = false;
+                sReadyName = 0;
                 sRecipeTurn = false;
                 sButtonRoute = false;
                 sDialTick = false;
@@ -3834,7 +3883,12 @@ namespace MagickaFirstPerson
                 sDrawActive = true;
                 if (sRecipeTurn || Recipe != null)
                 {
-                    try { Recipe = WheelRecipe.Read(avatar, Recipe, sRecipeTurn, Environment.TickCount); }
+                    try
+                    {
+                        WheelRecipe hint = WheelRecipe.Read(avatar, Recipe, sRecipeTurn, Environment.TickCount);
+                        if (hint != null) hint.Ready = hint.MatchesPrompt(avatar);
+                        Recipe = hint;
+                    }
                     catch (Exception) { Recipe = null; }
                     sRecipeTurn = false;
                 }
