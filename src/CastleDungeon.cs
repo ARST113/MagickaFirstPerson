@@ -1452,6 +1452,20 @@ namespace MagickaFirstPerson
         {
             MineBand rock = new MineBand(scene,4,new int[]{5539,6,6068,101,6187,33,6565,5,6572,2,6649,22},
                 new Vector3(1.78f,1.88f,1.49f),0.018f,0.003f,18.074f,6.8f,6,-12.5f,20.2f);
+            // Run the two rails into the existing inclined rock. The last
+            // bay's rail section and sleeper spacing differ by 3.8 cm.
+            BiTreeRootNode rail = (BiTreeRootNode)scene.Model.Trees[72];
+            BoundingBox tail = new BoundingBox(new Vector3(15.8f,-.1f,5.1f),new Vector3(20.3f,.3f,17.1f));
+            rock.Pieces.Add(new Surface(rail,new int[]{372,48},
+                Matrix.CreateTranslation(1.60707f,0,6.15715f),tail,true).WithoutVertexTint());
+            rock.Pieces.Add(new Surface(rail,new int[]{372,60},
+                Matrix.CreateTranslation(2.89170f,0,11.07898f),tail,true).WithoutVertexTint());
+            for (int i=1; i<=3; ++i)
+            {
+                int[] ties = i<3 ? new int[]{1362,124,1606,16} : new int[]{1362,62,1606,8};
+                rock.Pieces.Add(new Surface(rail,ties,
+                    Matrix.CreateTranslation(1.28286f*i,0,4.88407f*i),tail,true).WithoutVertexTint());
+            }
             // Continue the back wall behind the entrance and the secret alcove.
             rock.Place(new Vector3(-37,-3,27),new Vector3(0,22,0),
                 new Vector3(0,0,1.85f),new Vector3(66,0,-4));
@@ -1659,6 +1673,7 @@ namespace MagickaFirstPerson
         // The script walks the party through the rear wall for one second
         // during the transition to mi_s2. Keep the entrance untouched and
         // continue its own three strips to the end of the collision tunnel.
+        private TunnelPart[] mineTint;
         private TunnelPart[] tunnel;
         private bool tunnelVisible;
         private sealed class TunnelPart
@@ -1670,6 +1685,47 @@ namespace MagickaFirstPerson
             internal Surface Lining;
             internal IndexBuffer Mask;
             private VertexBuffer vertices;
+
+            // The overhead view fades the mine entrances to pure black
+            // inside walkable areas. Lift only their baked RGB, leaving each
+            // native light, UV, texture blend, index and shadow caster intact.
+            internal VertexBuffer Tint { get { return Mask == null ? vertices : null; } }
+
+            internal bool PrepareTint(GameScene scene, int tree, int count)
+            {
+                Root = (BiTreeRootNode)scene.Model.Trees[tree];
+                VertexBuffer source = Root.VertexBuffer;
+                if (Root.VertexStride != 60 || source.SizeInBytes != count*60 ||
+                    source.BufferUsage != BufferUsage.None) return false;
+                float[] data = new float[count*15];
+                source.GetData<float>(data);
+                for (int i=0; i<data.Length; i+=15)
+                {
+                    float x=data[i], y=data[i+1], z=data[i+2];
+                    float floor;
+                    if (tree == 18)
+                    {
+                        // mi_s2, behind the timber gate. Keep a deep gradient.
+                        if (x<46 || x>64 || y<.7f || y>12 || z> -141 || z< -168) continue;
+                        floor = .64f + .014f*(z+141);
+                    }
+                    else if (x>9 && x<20 && y> -2 && y<18 && z>1.8f && z<19)
+                    {
+                        // mi_s3, the rails and the lip above the open shaft.
+                        floor = .78f - .021f*(z-3) + .13f*Math.Min(0,y);
+                    }
+                    else if (x>12 && x<23.5f && y>3.8f && y<15 && z< -80 && z> -91)
+                    {
+                        // The opposite passage is visible beneath the lamp.
+                        floor = .58f + .027f*(z+80);
+                    }
+                    else continue;
+                    for (int j=i+8; j<=i+10; ++j) data[j] = Math.Max(data[j],floor);
+                }
+                vertices = new VertexBuffer(source.GraphicsDevice,source.SizeInBytes,BufferUsage.None);
+                vertices.SetData<float>(data);
+                return true;
+            }
 
             internal static bool Inside(Vector3 eye)
             {
@@ -1738,6 +1794,28 @@ namespace MagickaFirstPerson
             }
         }
 
+        private void PrepareMineTint(GameScene scene, bool drift)
+        {
+            TunnelPart[] parts = drift ? new TunnelPart[]{ new TunnelPart() } :
+                new TunnelPart[]{ new TunnelPart(),new TunnelPart(),new TunnelPart() };
+            try
+            {
+                if (drift ? parts[0].PrepareTint(scene,18,2307) :
+                    parts[0].PrepareTint(scene,1,923) && parts[1].PrepareTint(scene,4,4958) &&
+                    parts[2].PrepareTint(scene,72,3718))
+                {
+                    alcoveOwner = scene;
+                    mineTint = parts;
+                }
+            }
+            catch (InvalidOperationException) { }
+            catch (NotSupportedException) { }
+            finally
+            {
+                if (mineTint == null) foreach (TunnelPart part in parts) part.Release();
+            }
+        }
+
         private sealed class AlcoveDraw : IRenderableObject
         {
             private static readonly FieldInfo QueueField = typeof(Scene).GetField(
@@ -1793,7 +1871,7 @@ namespace MagickaFirstPerson
             {
                 int n = (int)channel;
                 AlcoveDraw[] draws = bay == null ? room.alcoveDraws : bay.Draws;
-                if (n < 0 || n >= draws.Length) return false;
+                if (QueueField == null || NativeDraw == null || n < 0 || n >= draws.Length) return false;
                 System.Collections.Generic.List<IRenderableObject>[] slots =
                     QueueField.GetValue(scene) as System.Collections.Generic.List<IRenderableObject>[];
                 if (slots == null || n >= slots.Length || slots[n] == null) return false;
@@ -1833,10 +1911,26 @@ namespace MagickaFirstPerson
             public int Technique { get { return native.Technique; } }
             public int DepthTechnique { get { return native.DepthTechnique; } }
             public int ShadowTechnique { get { return native.ShadowTechnique; } }
-            public VertexBuffer Vertices { get { return native.Vertices; } }
+            public VertexBuffer Vertices
+            {
+                get
+                {
+                    VertexBuffer copy = part == null ? null : part.Tint;
+                    return copy != null && !copy.IsDisposed && RuntimeHooks.RenderActive &&
+                        LevelGeometryOverlay.HasRoom(room.alcoveOwner,channel) ? copy : native.Vertices;
+                }
+            }
             public VertexDeclaration VertexDeclaration { get { return native.VertexDeclaration; } }
             public int VertexStride { get { return native.VertexStride; } }
-            public int VerticesHashCode { get { return native.VerticesHashCode; } }
+            public int VerticesHashCode
+            {
+                get
+                {
+                    VertexBuffer current = Vertices;
+                    return Object.ReferenceEquals(current,native.Vertices) ?
+                        native.VerticesHashCode : current.GetHashCode();
+                }
+            }
             public bool Cull(BoundingFrustum view) { return native.Cull(view); }
             public void Draw(Effect effect, BoundingFrustum view) { native.Draw(effect,view); }
             public void DrawShadow(Effect effect, BoundingFrustum view) { native.DrawShadow(effect,view); }
@@ -1910,11 +2004,13 @@ namespace MagickaFirstPerson
             if (model == MineDrift)
             {
                 surfaces = RailDrift(scene);
+                PrepareMineTint(scene,true);
                 return;
             }
             if (model == MineShaft)
             {
                 surfaces = PlatformShaft(scene);
+                PrepareMineTint(scene,false);
                 return;
             }
             if (model == MineBridge)
@@ -2211,6 +2307,8 @@ namespace MagickaFirstPerson
         internal void Queue(Scene scene, DataChannel channel)
         {
             foreach (Surface surface in surfaces) scene.AddRenderableObject(channel, surface);
+            if (mineTint != null)
+                foreach (TunnelPart part in mineTint) AlcoveDraw.Attach(this,scene,channel,part);
             if (alcoveOpening != null && AlcoveDraw.Attach(this,scene,channel,null))
                 scene.AddRenderableObject(channel,alcoveCollar);
             tunnelVisible = false;
@@ -2224,6 +2322,7 @@ namespace MagickaFirstPerson
         public void Dispose()
         {
             tunnelVisible = false;
+            if (mineTint != null) { foreach (TunnelPart part in mineTint) part.Release(); mineTint = null; }
             if (tunnel != null) { foreach (TunnelPart part in tunnel) part.Release(); tunnel = null; }
             if (alcoveRim != null) { alcoveRim.Dispose(); alcoveRim = null; }
             if (alcoveOpening != null) { alcoveOpening.Dispose(); alcoveOpening = null; }

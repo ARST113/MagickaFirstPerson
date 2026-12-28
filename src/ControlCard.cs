@@ -178,6 +178,34 @@ namespace MagickaFirstPerson
             queuePrevious = packed;
         }
 
+        private static Texture2D recipeCard;
+        private static string recipeText;
+
+        // Only the most recent title is cached. Avoid creating intermediate
+        // textures while the player scrolls rapidly through several entries.
+        private static Texture2D RecipeCard(GraphicsDevice device, out Color tint)
+        {
+            tint = Color.White;
+            RuntimeHooks.WheelRecipe hint = RuntimeHooks.Recipe;
+            if (hint == null || !RuntimeHooks.FpsLayout || !RuntimeHooks.HudEnabled) return null;
+            uint age = unchecked((uint)(Environment.TickCount - hint.Started));
+            if (age < 70u || age >= 3600u) return null;
+            if (age > 3250u) tint.A = (byte)((3600u-age)*255u/350u);
+            if (recipeCard != null && !recipeCard.IsDisposed && recipeText == hint.Text)
+                return recipeCard;
+            if (recipeCard != null) recipeCard.Dispose();
+            recipeText = hint.Text;
+            using (Gdi.Bitmap blank = new Gdi.Bitmap(1,1))
+            using (Gdi.Graphics g = Gdi.Graphics.FromImage(blank))
+            using (Gdi.Font font = new Gdi.Font("Segoe UI", 18, Gdi.FontStyle.Bold, Gdi.GraphicsUnit.Pixel))
+            {
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                int width = (int)Math.Ceiling(g.MeasureString(recipeText,font).Width) + 26;
+                recipeCard = Make(device,width,34,recipeText);
+            }
+            return recipeCard;
+        }
+
         internal static void Draw(GraphicsDevice device)
         {
             if (failed) return;
@@ -189,6 +217,7 @@ namespace MagickaFirstPerson
                     if (card != null) card.Dispose();
                     if (prompt != null) prompt.Dispose();
                     if (approach != null) { approach.Dispose(); approach = null; }
+                    if (recipeCard != null) { recipeCard.Dispose(); recipeCard = null; }
                     if (tip != null) tip.Dispose();
                     if (escape != null) escape.Dispose();
                     if (magick != null) magick.Dispose();
@@ -213,6 +242,13 @@ namespace MagickaFirstPerson
                 int wheel = help ? 0 : RuntimeHooks.SpellWheelView;
                 if (wheel != 0) t = null;
                 if (t == null && avatar == null && wheel == 0) return;
+                Texture2D row = null;
+                Color tint = Color.White;
+                if (avatar != null && wheel == 0 && !RuntimeHooks.EscapePrompt)
+                {
+                    try { row = RecipeCard(device, out tint); }
+                    catch (Exception) { recipeCard = null; }
+                }
                 float scale = Math.Min(w / 1120f, h / 660f);
                 sprites.Begin(SpriteBlendMode.AlphaBlend, SpriteSortMode.Immediate, SaveStateMode.SaveState);
                 try
@@ -221,6 +257,15 @@ namespace MagickaFirstPerson
                     {
                         CombatHud.Draw(device, sprites, avatar);
                         DrawSpellQueue(device, sprites, avatar);
+                        if (row != null)
+                        {
+                            float fit = Math.Min(scale, w*.56f/row.Width);
+                            int rw = (int)(row.Width * fit), rh = (int)(row.Height * fit);
+                            int left = (w-rw)/2, top = (int)(h*.68f);
+                            // The native keyboard panel occupies x <= 265 and the last 152 rows.
+                            if (left < 272 && top+rh > h-158) left = Math.Min(272,w-rw);
+                            sprites.Draw(row,new Rectangle(left,top,rw,rh),tint);
+                        }
                     }
                     if (wheel != 0)
                         SpellDialView.Draw(device, sprites, QueueAtlasField == null ? null :

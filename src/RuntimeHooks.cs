@@ -11,6 +11,7 @@ using Magicka.GameLogic;
 using Magicka.GameLogic.Controls;
 using Magicka.GameLogic.Entities;
 using Magicka.GameLogic.GameStates;
+using Magicka.GameLogic.Spells;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
@@ -539,13 +540,18 @@ namespace MagickaFirstPerson
 
         public static bool RouteShortcut(bool native, int action)
         {
-            if (!native || !sRemapped || !DialProfile) return native;
-            if (!sInputAllowedAtStart || !Game.Instance.Focused) return false;
-            // A grip or a recognized recipe hides the wheel before X is
-            // released. The G prompt must work even on that release tick.
-            if (sDialTick && !(action == 10 && (sGripped || sChantingMagick))) return false;
-            PlayState state = GameStateManager.Instance.CurrentState as PlayState;
-            return state != null && !state.IsPaused && !state.IsInCutscene;
+            if (!native || !sRemapped || !FpsLayout) return native;
+            if (DialProfile)
+            {
+                if (!sInputAllowedAtStart || !Game.Instance.Focused) return false;
+                // G still works on the release tick of a cancelled dial.
+                if (sDialTick && !(action == 10 && (sGripped || sChantingMagick))) return false;
+                PlayState state = GameStateManager.Instance.CurrentState as PlayState;
+                if (state == null || state.IsPaused || state.IsInCutscene) return false;
+            }
+            if (sButtonRoute && sInputAllowedAtStart && (action == 15 || action == 16)) sRecipeTurn = true;
+            if (action == 10) { Recipe = null; sRecipeTurn = false; }
+            return true;
         }
 
         public static bool RouteButton(bool native, int action, int edge)
@@ -740,8 +746,124 @@ namespace MagickaFirstPerson
             return text;
         }
 
+        // The game thread publishes a caption only after the native wheel has
+        // picked an allowed entry. Never read or edit the player's spell queue.
+        private static bool sRecipeTurn;
+        internal static volatile WheelRecipe Recipe;
+
+        internal sealed class WheelRecipe
+        {
+            internal readonly string Text;
+            internal readonly int Started;
+            private readonly MagickType type;
+            private readonly Elements needs;
+            private static readonly PropertyInfo Shape = typeof(Avatar)
+                .GetProperty("Polymorphed", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            private static FieldInfo tutorial, enabledElements, enabledCasts;
+
+            private WheelRecipe(MagickType choice, string text, Elements required, int now)
+            {
+                type = choice;
+                Text = text;
+                needs = required;
+                Started = now;
+            }
+
+            // In both FPS layouts 1..4 are unconditional aliases for the
+            // upper row. Use them to keep even an eight-press sequence short.
+            internal static string KeysFor(Elements[] combo, out Elements required)
+            {
+                required = Elements.None;
+                if (combo == null || combo.Length < 1 || combo.Length > 5) return null;
+                string keys = "";
+                foreach (Elements e in combo)
+                {
+                    switch (e)
+                    {
+                        case Elements.Water: keys += "1"; break;
+                        case Elements.Life: keys += "2"; break;
+                        case Elements.Shield: keys += "3"; break;
+                        case Elements.Cold: keys += "4"; break;
+                        case Elements.Lightning: keys += "Q"; break;
+                        case Elements.Arcane: keys += "E"; break;
+                        case Elements.Earth: keys += "R"; break;
+                        case Elements.Fire: keys += "F"; break;
+                        case Elements.Steam: keys += "T"; required |= Elements.Water | Elements.Fire; continue;
+                        case Elements.Ice: keys += "I"; required |= Elements.Water | Elements.Cold; continue;
+                        default: return null;
+                    }
+                    required |= e;
+                }
+                // Amalgameddon needs water beside lightning. Freeze it first,
+                // add lightning and thaw it back to water on the last press.
+                if (keys == "E1Q")
+                {
+                    required |= Elements.Cold | Elements.Fire;
+                    return "E14QF";
+                }
+                // The newest matching slot wins. Place another fire/cold
+                // before water to preserve the earlier standalone element.
+                return keys.Replace("T", keys.IndexOf('F') >= 0 ? "F1" : "1F")
+                           .Replace("I", keys.IndexOf('4') >= 0 ? "41" : "14");
+            }
+
+            private static bool TutorialAllows(Elements required)
+            {
+                if (tutorial == null)
+                {
+                    Type t = typeof(Game).Assembly.GetType("Magicka.Graphics.TutorialManager");
+                    if (t == null) return false;
+                    const BindingFlags field = BindingFlags.NonPublic | BindingFlags.Instance;
+                    enabledElements = t.GetField("mEnabledElements", field);
+                    enabledCasts = t.GetField("mEnabledCastTypes", field);
+                    tutorial = t.GetField("mSingelton", BindingFlags.NonPublic | BindingFlags.Static);
+                }
+                if (tutorial == null || enabledElements == null || enabledCasts == null) return false;
+                object manager = tutorial.GetValue(null);
+                if (manager == null) return false;
+                bool[] casts = enabledCasts.GetValue(manager) as bool[];
+                if (casts == null || casts.Length <= (int)CastType.Magick || !casts[(int)CastType.Magick] ||
+                    ((Elements)enabledElements.GetValue(manager) & required) != required) return false;
+                // Check availability, not the short cooldown between repeated keys.
+                Magicka.CoreFramework.CoreGame.ElementManager elements =
+                    Magicka.Misc.Singleton<Magicka.CoreFramework.CoreGame.ElementManager>.Instance;
+                for (int bit = 1; bit <= 128; bit <<= 1)
+                    if (((int)required & bit) != 0 && !elements.GetElement((Elements)bit).Enabled) return false;
+                return true;
+            }
+
+            internal static WheelRecipe Read(Avatar avatar, WheelRecipe old, bool turned, int now)
+            {
+                if (!turned && (old == null || unchecked((uint)(now-old.Started)) >= 3600u)) return null;
+                if (!sEnabled || !sRemapped || !sButtonRoute || !sInputAllowedAtStart || !FpsLayout ||
+                    sDialTick || sControlHelp || sGripped || avatar == null || avatar.Dead ||
+                    Shape == null || (bool)Shape.GetValue(avatar, null) ||
+                    !Game.Instance.Focused || avatar.PlayState == null || avatar.PlayState.IsPaused ||
+                    avatar.PlayState.IsInCutscene) return null;
+                Player player = avatar.Player;
+                if (player == null || !player.Playing || player.IsNetworkGamer ||
+                    !Object.ReferenceEquals(player.Avatar, avatar) || player.IconRenderer == null) return null;
+                MagickType choice = player.IconRenderer.TomeMagick;
+                if (choice <= MagickType.None || choice >= MagickType.NrOfMagicks ||
+                    (!turned && old.type != choice) || (player.UnlockedMagicks & (1UL << (int)choice)) == 0 ||
+                    !SpellManager.Instance.IsMagickAllowed(player, avatar.PlayState.GameType, choice)) return null;
+                if (!turned) return TutorialAllows(old.needs) ? old : null;
+                Elements required;
+                string keys = KeysFor(SpellManager.Instance.GetMagickCombo(choice), out required);
+                if (keys == null || !TutorialAllows(required)) return null;
+                string name = Magicka.Localization.LanguageManager.Instance.GetString(
+                    Magicka.GameLogic.Spells.Magick.NAME_LOCALIZATION[(int)choice]);
+                if (String.IsNullOrEmpty(name)) return null;
+                string line = name + "    ";
+                foreach (char key in keys) line += key + " ";
+                return new WheelRecipe(choice, line + "  → G", required, now);
+            }
+        }
+
         private static void ResetButtons()
         {
+            Recipe = null;
+            sRecipeTurn = false;
             sButtons.Reset();
             sDial.Reset();
             sDialTick = false;
@@ -3455,6 +3577,7 @@ namespace MagickaFirstPerson
                 SemanticBridge.Pump();
                 LoadConfig();
                 sInputAllowedAtStart = false;
+                sRecipeTurn = false;
                 sButtonRoute = false;
                 sDialTick = false;
                 object controller = source;
@@ -3645,6 +3768,7 @@ namespace MagickaFirstPerson
                 if (NativeOwnsLocomotion(avatar))
                 {
                     sAuthorityBody = null;
+                    Recipe = null;
                     TraceDrift("after", avatar, "scripted");
                     return;
                 }
@@ -3708,6 +3832,12 @@ namespace MagickaFirstPerson
                     (sSwapCastMoveButtons ? mouse.RightButton : mouse.LeftButton)
                     == ButtonState.Pressed;
                 sDrawActive = true;
+                if (sRecipeTurn || Recipe != null)
+                {
+                    try { Recipe = WheelRecipe.Read(avatar, Recipe, sRecipeTurn, Environment.TickCount); }
+                    catch (Exception) { Recipe = null; }
+                    sRecipeTurn = false;
+                }
 
                 // CharacterBody is internal in Magicka 1; use its original
                 // movement/state transitions rather than altering physics positions.
