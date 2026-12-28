@@ -159,6 +159,12 @@ namespace MagickaFirstPerson
                 scene.DirectionalLightSettings != null && scene.DirectionalLightSettings.Length == 0;
         }
 
+        // HasRoom requires the verified church model queued on this channel.
+        private static bool IsAbbey(GameScene scene)
+        {
+            return scene.Indoors && String.Equals(scene.Name, "sw_s3", StringComparison.OrdinalIgnoreCase);
+        }
+
         private static bool IsPalace(GameScene scene)
         {
             if (!scene.Indoors || !String.Equals(scene.Name, "havindr_s7BF", StringComparison.OrdinalIgnoreCase))
@@ -197,7 +203,7 @@ namespace MagickaFirstPerson
 
         private static bool CanDrawScene(bool fps, GameScene scene, DataChannel channel)
         {
-            bool enclosed = scene.Indoors && !IsCavern(scene) && !((IsInn(scene) || IsPalace(scene)) &&
+            bool enclosed = scene.Indoors && !IsCavern(scene) && !((IsInn(scene) || IsPalace(scene) || IsAbbey(scene)) &&
                 LevelGeometryOverlay.HasRoom(scene, channel));
             return ShouldDraw(fps, enclosed, scene.SkyMap != null);
         }
@@ -215,9 +221,42 @@ namespace MagickaFirstPerson
                 Vector3.DistanceSquared(lights[0].DiffuseColor, new Vector3(.14f,.14f,.20f)) <= .00001f;
         }
 
-        private static TextureCube NightSky(GameScene scene)
+        // The three campaign maps use torchlight or very dim directional
+        // lighting. Check their model files once, when the sky resource opens.
+        private static bool Niflheim(GameScene scene, GameType mode)
         {
-            if (!(scene.Indoors ? IsInn(scene) || IsPalace(scene) : NightStreet(scene))) return null;
+            if (mode != GameType.Campaign || scene.Indoors) return false;
+            string asset, digest;
+            if (String.Equals(scene.Name, "nh_s1", StringComparison.OrdinalIgnoreCase))
+            {
+                asset = "Content/Levels/Niflheim/nh_s1.xnb";
+                digest = "9960656D527467ED9CCEFAD2056D03300AD81E6C0EB4594E746D9FF89BD27CC2";
+            }
+            else if (String.Equals(scene.Name, "nh_s2", StringComparison.OrdinalIgnoreCase))
+            {
+                asset = "Content/Levels/Niflheim/nh_s2.xnb";
+                digest = "B97614D4C957FC30B1B0F6257DBFA636A46D1F22E169D8EBA93F79DACE0E87A6";
+            }
+            else if (String.Equals(scene.Name, "nh_s3BF", StringComparison.OrdinalIgnoreCase))
+            {
+                asset = "Content/Levels/Niflheim/nh_s3BF.xnb";
+                digest = "580C51D00D362E12D57AFA5CF84E71DDD7B0F92A14E6FDE701F27612022F4647";
+            }
+            else return false;
+            try
+            {
+                string root = AppDomain.CurrentDomain.BaseDirectory;
+                FieldInfo model = typeof(GameScene).GetField("mModelName", BindingFlags.Instance | BindingFlags.NonPublic);
+                return model != null && SceneEnclosureSource.Matches(root, scene.Content.RootDirectory,
+                    model.GetValue(scene) as string, asset) && StockFile(Path.Combine(root, asset), digest);
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+
+        private static TextureCube NightSky(GameScene scene, bool underworld)
+        {
+            if (!underworld && !(scene.Indoors ? IsInn(scene) || IsPalace(scene) : NightStreet(scene))) return null;
             try
             {
                 string root = AppDomain.CurrentDomain.BaseDirectory;
@@ -324,6 +363,18 @@ float3 Offshore(float3 ray) {
 }
 #endif
 #endif
+#ifdef SWAMP_ABBEY
+// Distances to two jambs in world space. Keep the sky at depth one:
+// surviving bars, window animations, trees and passing ghouls win Z.
+float AbbeyGap(float3 direction, float3 centre, float2 normal, float2 extent) {
+    float3 toCentre = centre - CameraPosition;
+    float span = dot(toCentre.xz,normal);
+    float slope = dot(direction.xz,normal);
+    float3 offset = direction*span - toCentre*slope;
+    float2 room = extent*slope - abs(float2(dot(offset.xz,float2(-normal.y,normal.x)),offset.y));
+    return min(min(span,slope-.00001),min(room.x,room.y));
+}
+#endif
 struct VOut { float4 Position : POSITION0; float2 UV : TEXCOORD0; };
 VOut VS(float3 position : POSITION0, float2 uv : TEXCOORD0) {
     VOut o; o.Position=float4(position.xy+HalfPixel,1,1); o.UV=uv; return o;
@@ -331,7 +382,15 @@ VOut VS(float3 position : POSITION0, float2 uv : TEXCOORD0) {
 float4 PS(VOut input) : COLOR0 {
     float4 farPoint=mul(float4(input.UV.x*2-1,1-input.UV.y*2,1,1),InverseViewProjection);
     float3 direction=normalize(farPoint.xyz/farPoint.w-CameraPosition);
-#ifdef RUINS_CAVERN
+#ifdef NIFLHEIM_NIGHT
+    // The paths sit near Y=0. Centre the mist on that plane at the midpoint
+    // of the shared 200..280 m fog interval. Leave the drop below the islands open.
+    float h = direction.y + clamp(CameraPosition.y,-1,6)/240;
+    float below = min(h,0);
+    float3 mist = lerp(float3(.012,.014,.026),float3(.076,.087,.123),1.0/(1+16*below*below));
+    float3 stars = texCUBE(SkySampler,direction).rgb*.48 + float3(.013,.015,.022);
+    return float4(lerp(mist,stars,smoothstep(.02,.33,h)),1);
+#elif defined(RUINS_CAVERN)
     // Intersect a world-fixed ellipsoid outside the textured ruins.
     // Only the colour lookup uses this point. The quad stays at depth 1.
     float3 scale = 1.0 / float3(182,66,156);
@@ -352,6 +411,23 @@ float4 PS(VOut input) : COLOR0 {
     float haze = heat*(.045+.075*smoothstep(220,260,travel));
     return float4(rock*light + float3(1,.3,.1)*haze,1);
 #else
+#ifdef SWAMP_ABBEY
+    // Root 18 / window1 and root 19 / window2. The other windows stay closed.
+    float west = AbbeyGap(direction,float3(-8.5093,6.709,-29.4777),float2(-.939693,-.342020),float2(2.05,3.38));
+    float north = AbbeyGap(direction,float3(-2.6904,6.687,-36.3322),float2(-.252626,-.967564),float2(1.07,3.32));
+    // The broken battlement is L-shaped. Bound it in local X,Y,Z (20 degrees).
+    float2 axisX = float2(.93969262,.34202014);
+    float2 axisZ = float2(-.34202014,.93969262);
+    float3 local = float3(dot(CameraPosition.xz,axisX),CameraPosition.y,dot(CameraPosition.xz,axisZ));
+    float3 ray = float3(dot(direction.xz,axisX),direction.y,dot(direction.xz,axisZ));
+    float3 inv = (2*step(0,ray)-1)/max(abs(ray),.000001);
+    float3 a0 = (float3(-16.96,6.65,-18.25)-local)*inv;
+    float3 a1 = (float3(-12.02,13.43,-10.36)-local)*inv;
+    float3 lo = min(a0,a1), hi = max(a0,a1);
+    float enter = max(0,max(lo.x,max(lo.y,lo.z)));
+    float leave = min(hi.x,min(hi.y,hi.z));
+    clip(max(max(west,north),min(direction.y,leave-enter)));
+#endif
 #ifdef HAVINDR_PALACE
     // Root 0, east window. Test the inner jamb in the hall's -20 degree
     // frame without dividing by the ray slope. The lower pit remains dark.
@@ -436,7 +512,7 @@ technique Sky { pass P {
 } }
 ";
 
-        private SkyBackground(GameScene scene, GraphicsDevice graphics, TextureCube nightCube, Texture2D rock)
+        private SkyBackground(GameScene scene, GraphicsDevice graphics, TextureCube nightCube, Texture2D rock, bool underworld)
         {
             cube = nightCube;
             bool night = cube != null;
@@ -456,7 +532,8 @@ technique Sky { pass P {
                 cliffCoast = ocean == null && normal != null;
                 string source = normal == null ? Shader : "#define HIGHLANDS_COAST 1\n" + Shader;
                 if (rock != null) source = "#define RUINS_CAVERN 1\n" + source;
-                if (night) source = "#define HAVINDR_NIGHT 1\n" + source;
+                if (night) source = (underworld ? "#define NIFLHEIM_NIGHT 1\n" : "#define HAVINDR_NIGHT 1\n") + source;
+                if (IsAbbey(scene)) source = "#define SWAMP_ABBEY 1\n" + source;
                 if (night && IsPalace(scene)) source = "#define HAVINDR_PALACE 1\n" + source;
                 if (cliffCoast) source = "#define HIGHLANDS_CLIFF 1\n" + source;
                 if (ocean != null && BossCoast(scene)) source = "#define HIGHLANDS_BOSS 1\n" + source;
@@ -502,10 +579,11 @@ technique Sky { pass P {
                 GraphicsDevice graphics = Magicka.Game.Instance.GraphicsDevice;
                 SkyBackground sky = slot.Get(scene, graphics, true,
                     delegate {
-                        TextureCube nightCube = NightSky(scene);
+                        bool underworld = Niflheim(scene, state.GameType);
+                        TextureCube nightCube = NightSky(scene, underworld);
                         Texture2D rock = IsCavern(scene) ? CavernRock(scene) : null;
-                        if (scene.Indoors && nightCube == null && rock == null) return null;
-                        return new SkyBackground(scene, graphics, nightCube, rock);
+                        if (scene.Indoors && nightCube == null && rock == null && !IsAbbey(scene)) return null;
+                        return new SkyBackground(scene, graphics, nightCube, rock, underworld);
                     });
                 if (sky != null) sky.Render(graphics, renderedScene.Camera, channel, (float)state.PlayTime);
             }

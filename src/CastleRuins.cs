@@ -165,7 +165,7 @@ namespace MagickaFirstPerson
             MarshBand band = new MarshBand(scene,45,
                 new BoundingBox(new Vector3(-87,-1,-87),new Vector3(30,22,30)));
             // Follow the surviving opposite scarps, leaving both side chambers and the gate axis open.
-            band.Source(0,310,new Vector3(-26.148f,0.8274f,-6.4911f),
+            band.Source(0,310,MarshPaint.Native,new Vector3(-26.148f,0.8274f,-6.4911f),
                 new Vector3(14.6451f,0,0),new Vector3(0,9.2702f,0));
             band.Wall(-79.76f,13.89f,-35.29f,13.89f,-0.14f,18.54f,3,2);
             band.Wall(-35.33f,13.92f,-28.63f,6.49f,-0.14f,18.54f,1,2);
@@ -182,7 +182,7 @@ namespace MagickaFirstPerson
             band.Wall(-85.72f,14.05f,-72.85f,14.05f,17.87f,21.39f,1,1);
             band.Wall(-85.67f,-13.65f,-85.67f,14.09f,17.87f,21.39f,2,1);
             band.Wall(-72.9f,-13.65f,-72.9f,14.09f,18.37f,21.39f,2,1);
-            band.Source(0,266,new Vector3(-9.47823f,-0.0993f,-30.63685f),
+            band.Source(0,266,MarshPaint.Native,new Vector3(-9.47823f,-0.0993f,-30.63685f),
                 new Vector3(11.8666f,0,0),new Vector3(0,0,8.2792f));
             band.Deck(19.94f,-6.54f,34.43f,6.59f,-0.116f,1,2);
             band.Deck(-72.98f,-13.69f,-28.61f,14.11f,18.42f,4,3);

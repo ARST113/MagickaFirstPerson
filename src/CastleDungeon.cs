@@ -56,6 +56,8 @@ namespace MagickaFirstPerson
         private const string MineBridgeDigest = "98986A10062B3F25AE0195C90C485A3AB2CA99360BB2EE1AA2E29EF12292F592";
         private const string MineCult = "Content/Levels/Mines/mi_s5BF.xnb";
         private const string MineCultDigest = "F36240B545DA82E79D743B1E90C538904734DC7E5C66BAE45E82993D383659D0";
+        private const string SwampGate = "Content/Levels/Swamp/sw_s2.xnb";
+        private const string SwampGateDigest = "728C0EC3A3E9D0C6B60A40C2EB99A18B8E064009F1EEDA8954487C1514BC8836";
         private const string SwampCrypt = "Content/Levels/Swamp/sw_s2S.xnb";
         private const string SwampCryptDigest = "984D03DBC44AA83A3FACC27A3733DA7C9A6B87DA7405257481CF5C4BF2AC6BCB";
         private const string SwampAbbey = "Content/Levels/Swamp/sw_s3.xnb";
@@ -183,6 +185,7 @@ namespace MagickaFirstPerson
             new SceneLayout("mi_s3",true,MineShaft,MineShaftDigest),
             new SceneLayout("mi_s4",true,MineBridge,MineBridgeDigest),
             new SceneLayout("mi_s5BF",true,MineCult,MineCultDigest),
+            new SceneLayout("sw_s2",false,SwampGate,SwampGateDigest),
             new SceneLayout("sw_s2S",true,SwampCrypt,SwampCryptDigest),
             new SceneLayout("sw_s3",true,SwampAbbey,SwampAbbeyDigest),
             new SceneLayout("sw_s6",true,SwampGallery,SwampGalleryDigest),
@@ -1642,6 +1645,7 @@ namespace MagickaFirstPerson
         // the book. Leave the native tree, its buffers and collision alone.
         // The per-channel adapter supplies the open indices and lip tint on this FPS frame.
         private GameScene alcoveOwner;
+        private BiTreeRootNode openingRoot;
         private IndexBuffer alcoveOpening;
         private AlcoveDraw[] alcoveDraws;
         private VertexBuffer alcoveRim, alcoveLip;
@@ -1701,6 +1705,7 @@ namespace MagickaFirstPerson
                 alcoveLip = mouth;
                 mouth = null;
                 alcoveRim = lining;
+                openingRoot = cliff;
                 alcoveOpening = opening;
                 lining = null;
                 opening = null;
@@ -1733,6 +1738,27 @@ namespace MagickaFirstPerson
             // inside walkable areas. Lift only their baked RGB, leaving each
             // native light, UV, texture blend, index and shadow caster intact.
             internal VertexBuffer Tint { get { return Mask == null ? vertices : null; } }
+
+            // The twenty arch faces have private vertices. Keep the fully lit
+            // door edge and the layer weights. Only lift the far rim from zero.
+            internal bool PrepareArch(GameScene scene)
+            {
+                Root = (BiTreeRootNode)scene.Model.Trees[6];
+                VertexBuffer source = Root.VertexBuffer;
+                if (Root.VertexStride != 80 || source.SizeInBytes != 2002*80 ||
+                    source.BufferUsage != BufferUsage.None) return false;
+                float[] data = new float[2002*20];
+                source.GetData<float>(data);
+                for (int i=666; i<=1758; ++i)
+                {
+                    if (i>693 && i<1745) continue;
+                    int c = i*20+8;
+                    if (data[c]==0) data[c] = data[c+1] = data[c+2] = ArchFade;
+                }
+                vertices = new VertexBuffer(source.GraphicsDevice,source.SizeInBytes,BufferUsage.None);
+                vertices.SetData<float>(data);
+                return true;
+            }
 
             internal bool PrepareTint(GameScene scene, int tree, int count)
             {
@@ -1858,6 +1884,60 @@ namespace MagickaFirstPerson
             }
         }
 
+        private const float ArchFade = .68f;
+
+        // sw_s2. The camera crosses the old black wall before the script
+        // reaches monastery. Extend the arch to the far collision stop.
+        private Surface[] MonasteryPassage(GameScene scene)
+        {
+            TunnelPart arch = new TunnelPart();
+            IndexBuffer mask = null;
+            try
+            {
+                openingRoot = (BiTreeRootNode)scene.Model.Trees[9];
+                mask = AlcoveDraw.Open(openingRoot.IndexBuffer,321,
+                    new int[]{0,4,34,2,62,2,67,2,195,2,292,20,317,2});
+                if (mask == null || !arch.PrepareArch(scene)) return new Surface[0];
+                Matrix axis = Matrix.CreateRotationY(MathHelper.ToRadians(15));
+                Matrix world = Matrix.Transpose(axis);
+                BoundingBox bounds = new BoundingBox(new Vector3(-17,0,-84),new Vector3(-9,6,-74));
+                Surface[] parts = new Surface[4];
+                // Native bay runs from -66.739 to -68.982. Continue its
+                // exact profile, correcting the 12 cm lateral drift per repeat.
+                const float length = 2.413f;
+                float light = ArchFade;
+                for (int i=0; i<3; ++i)
+                {
+                    Matrix fit = Matrix.Identity;
+                    fit.M31 = (.12107f+.05f)/2.24306f;
+                    fit.M33 = length/2.24306f;
+                    fit.M41 = .12107f+fit.M31*66.73886f-.05f*i;
+                    fit.M43 = -68.98192f+fit.M33*66.73886f-length*i;
+                    parts[i] = new Surface(arch.Root,new int[]{403,20},axis*fit*world,bounds)
+                        .ArchLight(arch.Tint,light);
+                    light *= ArchFade;
+                }
+                // Place the original masonry 2.35 m behind the script marker,
+                // beyond the physical back wall. Retain the brick UVs.
+                parts[3] = new Surface(openingRoot,new int[]{0,2,34,2,62,2,67,2},
+                    axis * Matrix.CreateTranslation(-.15f,0,-5.66f) * world,bounds)
+                    .OpaqueLayer(false).ArchLight(null,light);
+                alcoveOwner = scene;
+                alcoveDraws = new AlcoveDraw[3];
+                mineTint = new TunnelPart[]{arch};
+                alcoveOpening = mask;
+                mask = null;
+                return parts;
+            }
+            catch (InvalidOperationException) { return new Surface[0]; }
+            catch (NotSupportedException) { return new Surface[0]; }
+            finally
+            {
+                if (mask != null) mask.Dispose();
+                if (mineTint == null) arch.Release();
+            }
+        }
+
         private void PrepareMineTint(GameScene scene, bool drift)
         {
             TunnelPart[] parts = new TunnelPart[drift ? 1 : 5];
@@ -1940,7 +2020,7 @@ namespace MagickaFirstPerson
                 System.Collections.Generic.List<IRenderableObject>[] slots =
                     QueueField.GetValue(scene) as System.Collections.Generic.List<IRenderableObject>[];
                 if (slots == null || n >= slots.Length || slots[n] == null) return false;
-                BiTreeRootNode cliff = bay == null ? (BiTreeRootNode)room.alcoveOwner.Model.Trees[5] : bay.Root;
+                BiTreeRootNode cliff = bay == null ? room.openingRoot : bay.Root;
                 // Before RenderScene, under the same channel lock used by
                 // AddRenderableObject. ClearObjects discards the frame entry.
                 lock (slots[n])
@@ -2026,6 +2106,16 @@ namespace MagickaFirstPerson
             if (model == RuinsArmy)
             {
                 surfaces = MarchingHall(scene);
+                // The old black floor and two diagonal cutaways obscure the
+                // stone lining behind the party. Only mask them on this FPS draw.
+                openingRoot = (BiTreeRootNode)scene.Model.Trees[6];
+                alcoveOpening = AlcoveDraw.Open(openingRoot.IndexBuffer,92,
+                    new int[]{48,8,84,2,88,4});
+                if (alcoveOpening != null)
+                {
+                    alcoveOwner = scene;
+                    alcoveDraws = new AlcoveDraw[3];
+                }
                 return;
             }
             if (model == RuinsSmith)
@@ -2038,6 +2128,11 @@ namespace MagickaFirstPerson
                 surfaces = TreasureRoom(scene);
                 return;
             }
+            if (model == SwampGate)
+            {
+                surfaces = MonasteryPassage(scene);
+                return;
+            }
             if (model == SwampCrypt)
             {
                 surfaces = CryptRoom(scene);
@@ -2046,6 +2141,16 @@ namespace MagickaFirstPerson
             if (model == SwampAbbey)
             {
                 surfaces = MonasteryRoom(scene);
+                // Open only the stock untextured cutaway behind the two broken
+                // windows and the damaged parapet. Keep both threshold planes.
+                openingRoot = (BiTreeRootNode)scene.Model.Trees[7];
+                alcoveOpening = AlcoveDraw.Open(openingRoot.IndexBuffer,158,
+                    new int[]{1,1,3,2,7,1,15,1,37,3,63,3,67,2,73,62,156,2});
+                if (alcoveOpening != null)
+                {
+                    alcoveOwner = scene;
+                    alcoveDraws = new AlcoveDraw[3];
+                }
                 return;
             }
             if (model == SwampGallery)
@@ -2376,7 +2481,9 @@ namespace MagickaFirstPerson
                 foreach (TunnelPart part in mineTint) AlcoveDraw.Attach(this,scene,channel,part);
             if (alcovePine != null) scene.AddRenderableObject(channel,alcovePine);
             if (alcoveOpening != null && AlcoveDraw.Attach(this,scene,channel,null))
-                scene.AddRenderableObject(channel,alcoveCollar);
+            {
+                if (alcoveCollar != null) scene.AddRenderableObject(channel,alcoveCollar);
+            }
             tunnelVisible = false;
             if (tunnel == null || scene.Camera == null || !TunnelPart.Inside(scene.Camera.Position)) return;
             foreach (TunnelPart part in tunnel)
@@ -2494,6 +2601,13 @@ namespace MagickaFirstPerson
                 tiled = buffer;
                 tunnelOwner = owner;
             }
+            internal Surface ArchLight(VertexBuffer copy, float scale)
+            {
+                tiled = copy;
+                material.DiffuseColor0 *= scale;
+                return this;
+            }
+
             internal void AlcoveMaterial(VertexBuffer copy, RenderDeferredEffect path)
             {
                 if (path != null && path.DiffuseTexture0 != null)
