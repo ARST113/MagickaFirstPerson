@@ -22,6 +22,8 @@ namespace MagickaFirstPerson
         private const string ClassroomDigest = "68E8024872ECEC93353E63788BA239CD3F54E565DE5A3151EC34F0EDE76E3D50";
         private const string Hall = "Content/Levels/WizardCastle/wc_s2.xnb";
         private const string HallDigest = "729FC76991481D14234DBFED4984E39C4FB85C35380BB741EF443233BDE41CC8";
+        private const string Garden = "Content/Levels/WizardCastle/wc_s4.xnb";
+        private const string GardenDigest = "99AD610821047C23A3E2375534D8C470BC29B3E7A97B81C3A5454C8671647E33";
         private const string Hideout = "Content/Levels/MountainDale/md_s5S.xnb";
         private const string HideoutDigest = "2B8877C3AEA0A2C1D1583D455F66B28698FE016E3F868C5DDFCCC4F4F2F190CD";
         private const string Gate = "Content/Levels/Havindr/havindr_s1.xnb";
@@ -163,6 +165,8 @@ namespace MagickaFirstPerson
             new SceneLayout("wc_s1",true,Classroom,ClassroomDigest),
             new SceneLayout("wc_s2",true,Hall,HallDigest),
             new SceneLayout("wc_s3",true,Source,Digest),
+            new SceneLayout("wc_s4",false,Garden,GardenDigest),
+            new SceneLayout("wc2_s1",false,Garden,GardenDigest),
             new SceneLayout("md_s5s",true,Hideout,HideoutDigest),
             new SceneLayout("havindr_s1",false,Gate,GateDigest),
             new SceneLayout("havindr_s2",true,Inn,InnDigest),
@@ -440,6 +444,42 @@ namespace MagickaFirstPerson
                 new Surface(cliff,rock,stone * new Matrix(
                     -.094f,0,1.17f,0, 0,1.15f,0,0, -.68f,0,0,0, 5.96f,-2.85f,24.57f,1) * back,
                     new BoundingBox(new Vector3(-1,-2,-35),new Vector3(21,17,-5))).WithoutVertexTint()
+            };
+        }
+
+        // Both visits to the castle use the same chest garden. The grass is
+        // level, but the last four wall sections rise 1.63 m above it.
+        private static Surface[] GardenWall(GameScene scene)
+        {
+            BiTreeRootNode stone = (BiTreeRootNode)scene.Model.Trees[64];
+            BiTreeRootNode tiles = (BiTreeRootNode)scene.Model.Trees[67];
+            BoundingBox foot = new BoundingBox(new Vector3(-40,5,9),new Vector3(-18,12,19));
+            BoundingBox gate = new BoundingBox(new Vector3(-27,6,-2),new Vector3(-17,15,10));
+            BoundingBox turn = new BoundingBox(new Vector3(-47,6,-1),new Vector3(-38,16,19));
+            // One full V repeat per run, inset just behind the original faces.
+            int[] last = {173,8};
+            Matrix lower = Matrix.CreateTranslation(.018f,-3.4095f,.012f);
+            Matrix leftPier = Matrix.CreateTranslation(-.018f,-3,-.012f);
+            // Reflect at the last inner corner, with a small overlap. The
+            // opposite end meets the existing tower beyond the walkable area.
+            Matrix bend = Matrix.CreateTranslation(39.518574f,0,-16.805283f)
+                * Matrix.CreateScale(1,1,-1) * Matrix.CreateRotationY(MathHelper.ToRadians(120))
+                * Matrix.CreateTranslation(-39.448574f,0,16.835283f);
+            return new Surface[] {
+                new Surface(stone,new int[]{169,4},Matrix.CreateTranslation(.018f,-3.795f,.012f),foot,true),
+                new Surface(stone,last,lower,foot,true),
+                // Continue the two separate piers. Keep the door and threshold free.
+                new Surface(stone,new int[]{57,2,81,2,97,2},Matrix.CreateTranslation(.018f,-3,.012f),gate,true),
+                new Surface(stone,new int[]{55,2,95,2},leftPier,gate,true),
+                new Surface((BiTreeRootNode)scene.Model.Trees[65],new int[]{0,2},leftPier,gate,true),
+                new Surface(tiles,new int[]{14,6,68,12},Matrix.CreateTranslation(0,-.015f,0),gate,true),
+                new Surface(stone,new int[]{127,16,173,8},bend,turn,true),
+                new Surface(stone,last,lower * bend,turn,true),
+                new Surface(tiles,new int[]{0,14,31,6,45,4,55,12},bend,turn,true),
+                // The original turf falls short of the bend by up to 19 cm.
+                new Surface((BiTreeRootNode)scene.Model.Trees[0],new int[]{29,2},
+                    Matrix.CreateTranslation(0,-.02f,.37f),
+                    new BoundingBox(new Vector3(-50,9,12),new Vector3(-30,10,19)),true)
             };
         }
 
@@ -1649,6 +1689,11 @@ namespace MagickaFirstPerson
             if (model == Warlord)
             {
                 surfaces = new WarlordHall(scene).Build();
+                return;
+            }
+            if (model == Garden)
+            {
+                surfaces = GardenWall(scene);
                 return;
             }
             if (model == Hall)

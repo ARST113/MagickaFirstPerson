@@ -396,6 +396,9 @@ namespace FirstPersonMod.Research.Hands
 
         private static SwordStroke BladeMotion(Item weapon, float time, float contact)
         {
+            if (weapon != null && String.Equals(weapon.Name, "weapon_excalibur",
+                StringComparison.OrdinalIgnoreCase))
+                return SwordStroke.Excalibur(time, contact, cut, ViewmodelFovRadians);
             if (weapon != null && String.Equals(weapon.Name, "weapon_blade_of_chill",
                 StringComparison.OrdinalIgnoreCase))
                 return SwordStroke.Chill(time, contact, cut, ViewmodelFovRadians);

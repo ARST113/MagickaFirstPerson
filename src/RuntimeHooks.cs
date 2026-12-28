@@ -393,6 +393,38 @@ namespace MagickaFirstPerson
             return sRenderActive && sRemapped && owner != null && Object.ReferenceEquals(owner, HudAvatar);
         }
 
+        // A self-owned speech bubble projects the wizard's head from inside
+        // the FPS camera. Anchor only its render copy, keeping the native box,
+        // font, typing, growth and lifetime. NPCs and CutsceneText stay native.
+        public static void PositionLocalDialog(Magicka.Graphics.TextBox box, Vector2 size,
+            ref Vector3 position, ref bool screen, ref bool force)
+        {
+            if (!RenderActive || !sRemapped || screen || !force || sAvatar == null ||
+                box.GetType() != typeof(Magicka.Graphics.TextBox) ||
+                !Object.ReferenceEquals(box.Owner, sAvatar)) return;
+            Point view = RenderManager.Instance.ScreenSize;
+            if (view.X <= 0 || view.Y <= 0) return;
+
+            // Native KeyboardHUD ends at x=265, starts at h-152. Include
+            // the 16px dialog edge and a gap. Use full size during growth.
+            float halfW = size.X * .5f + 16f, halfH = size.Y * .5f + 16f;
+            float x = Math.Max(view.X * .5f, 278f + halfW);
+            float bottom = view.Y - Math.Min((float)Math.Floor(view.Y * .05f),
+                Math.Max(6f, view.Y * .18f - 2f * halfH - 6f));
+            if (x + halfW > view.X - 6f)
+            {
+                x = view.X * .5f;
+                bottom = view.Y - 164f;
+            }
+            float y = Math.Max(halfH, bottom - halfH);
+            // PreRenderUpdate floors normalized screen coordinates. Avoid
+            // its extra 5% clamp pushing a wide line back over the keys.
+            position = new Vector3((x + .25f) * 2f / view.X - 1f,
+                (y + .25f) * 2f / view.Y - 1f, 0f);
+            screen = true;
+            force = false;
+        }
+
         // Snapshot once for the eight native draws so a Shift edge cannot
         // change labels half way through a frame on another render channel.
         public static bool ShowUpperElementKeys()
@@ -483,9 +515,15 @@ namespace MagickaFirstPerson
             return state != null && !state.IsPaused && !state.IsInCutscene;
         }
 
-        public static bool RouteShortcut(bool native)
+        public static bool RouteShortcut(bool native, int action)
         {
-            return native && !(sRemapped && DialProfile && sDialTick);
+            if (!native || !sRemapped || !DialProfile) return native;
+            if (!sInputAllowedAtStart || !Game.Instance.Focused) return false;
+            // A grip or a recognized recipe hides the wheel before X is
+            // released. The G prompt must work even on that release tick.
+            if (sDialTick && !(action == 10 && (sGripped || sChantingMagick))) return false;
+            PlayState state = GameStateManager.Instance.CurrentState as PlayState;
+            return state != null && !state.IsPaused && !state.IsInCutscene;
         }
 
         public static bool RouteButton(bool native, int action, int edge)
@@ -720,7 +758,7 @@ namespace MagickaFirstPerson
                     keys.IsKeyDown(Keys.X) || mouse.XButton1 == ButtonState.Pressed,
                     left, right, self || use || area || sButtons.Casting || sButtons.Attacking ||
                     sControlHelp || keys.IsKeyDown(Keys.Escape) ||
-                    keys.IsKeyDown(Keys.Tab) || avatar.IsGripped || avatar.ChantingMagick, dx, dy);
+                    keys.IsKeyDown(Keys.Tab) || sGripped || sChantingMagick, dx, dy);
                 if (sDialTick)
                 {
                     dx = dy = 0;
@@ -3222,6 +3260,107 @@ namespace MagickaFirstPerson
             }
         }
 
+        // End of World: only the exit fade and the two scripted walks in ew_s3.
+        // Never feed an offset eye back to the avatar, collision or native camera focus.
+        private static class SpireView
+        {
+            private static readonly Magicka.Levels.SpawnPoint Entry =
+                new Magicka.Levels.SpawnPoint("ew_s3", "start", true);
+            private static readonly WeakReference pending = new WeakReference(null);
+            private static bool bay;
+            private delegate Magicka.Network.NetworkState ReadMode();
+            private static ReadMode mode;
+            private static bool failed;
+
+            private static bool Local()
+            {
+                if (failed || Game.Instance.PlayerCount != 1) return false;
+                if (mode == null)
+                {
+                    try
+                    {
+                        Type net = typeof(Avatar).Assembly.GetType("Magicka.Network.NetworkManager");
+                        mode = (ReadMode)Delegate.CreateDelegate(typeof(ReadMode),
+                            net.GetProperty("Instance").GetValue(null, null), net.GetProperty("State").GetGetMethod());
+                    }
+                    catch (Exception e) { failed = true; LogError(e); return false; }
+                }
+                return mode() == Magicka.Network.NetworkState.Offline;
+            }
+
+            private static bool Near(Vector3 p, bool afterVlad)
+            {
+                if (afterVlad) // wp_b0, including the skip_vlad landing
+                    return Math.Abs(p.X + 42.827f) < 2f && Math.Abs(p.Z + 109.548f) < 2f &&
+                        Math.Abs(p.Y - .5f) < 3f;
+                return p.X > -80f && p.X < -71f && p.Z > -43f && p.Z < -33f &&
+                    p.Y > -15f && p.Y < -8f; // start0 -> move0
+            }
+
+            private static float Heading(Vector3 p, bool afterVlad)
+            {
+                // Aim through the two narrow navmesh gates, not at a moving NPC.
+                return afterVlad ? (float)Math.Atan2(-42.28f-p.X, -120.75f-p.Z) :
+                    (float)Math.Atan2(-65.94f-p.X, -43.78f-p.Z);
+            }
+
+            internal static void Frame(PlayState state, ref Vector3 eye, ref Vector3 shot, float dt)
+            {
+                if (state.Level == null || state.Level.CurrentScene == null) return;
+                string name = state.Level.CurrentScene.Name;
+                if (String.Equals(name, "ew_s2", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (state.IsInCutscene || eye.Z > -520f || eye.Z < -536f ||
+                        eye.X < -102f || eye.X > -82f ||
+                        !state.Level.NextSceneSpawnPoint.Equals(Entry) || !Local()) return;
+                    // GoToScene has begun the one-second fade. Ride the last
+                    // two stair edges (nav 290..293) even if the body falls.
+                    float t = MathHelper.Clamp((-523.781f-eye.Z)/8.659f, 0f, 1f);
+                    eye = new Vector3(-91.230f+3.523f*t, 34.718f+3.723f*t, -523.781f-8.659f*t);
+                    shot = Vector3.Normalize(new Vector3(3.523f, 2.4f, -8.659f));
+                    bay = false;
+                    pending.Target = state.Level;
+                    return;
+                }
+                if (!String.Equals(name, "ew_s3", StringComparison.OrdinalIgnoreCase) || !Local()) return;
+                Vector3 p = sAvatar.Position;
+                if (state.IsInCutscene)
+                {
+                    if (Near(p, true)) { bay = true; pending.Target = state.Level; }
+                    return; // keep the speaker framed until the last subtitle
+                }
+                if (sAvatar.IsInAEvent && Near(p, false) && state.Level.NextSceneSpawnPoint.Equals(Entry))
+                {
+                    bay = false;
+                    pending.Target = state.Level;
+                }
+                if (!Object.ReferenceEquals(pending.Target, state.Level) || !Near(p, bay)) return;
+                float to = Heading(p,bay);
+                // The normal dialogue leaves 0.5s before EnableInput, skip leaves 1s.
+                if (!bay) { sYaw = to; sPitch = .1222f; }
+                else for (int i = 0; i < 3; ++i)
+                {
+                    sYaw = CutsceneTurn(sYaw,to,dt);
+                    sPitch = CutsceneTurn(sPitch,-.0524f,dt);
+                }
+                sHaveYaw = true;
+            }
+
+            internal static void Resume(PlayState state, Avatar player)
+            {
+                if (state == null || state.Level == null ||
+                    !Object.ReferenceEquals(pending.Target,state.Level) || player.IsInAEvent ||
+                    state.Level.CurrentScene == null ||
+                    !String.Equals(state.Level.CurrentScene.Name,"ew_s3",StringComparison.OrdinalIgnoreCase)) return;
+                pending.Target = null;
+                Vector3 p = player.Position;
+                if (!Near(p,bay) || !Local()) return;
+                sYaw = Heading(p,bay);
+                sPitch = bay ? -.0524f : .1222f;
+                sHaveYaw = true;
+            }
+        }
+
         // Grimnir changes venues under a white fade, within the SAME scene.
         // Set the initial heading once, before the one-second minion delay.
         // No target lock, and no camera turn for scattered spawns.
@@ -3415,8 +3554,9 @@ namespace MagickaFirstPerson
                     sHaveYaw = true;
                 }
 
+                SpireView.Resume(current, avatar);
                 sInputAllowedAtStart = true;
-                sGripped = avatar.IsGripped;
+                sGripped = avatar.IsGripped || (DialProfile && avatar.IsEntangled);
                 sChantingMagick = avatar.ChantingMagick;
                 sCaptureMouse = true;
                 int dx, dy;
@@ -3940,6 +4080,7 @@ namespace MagickaFirstPerson
                 if (state.IsInCutscene || (!sCaptureMouse && fpsCamera != null &&
                     (fpsCamera.LockInput || fpsCamera.TargetEntity != null)))
                     FrameCutscene(state, fpsCamera, ref position, deltaTime, ref shot);
+                SpireView.Frame(state, ref position, ref shot, deltaTime);
                 float cp = (float)Math.Cos(sPitch);
                 Vector3 look = new Vector3((float)Math.Sin(sYaw) * cp,
                     (float)Math.Sin(sPitch), (float)Math.Cos(sYaw) * cp);

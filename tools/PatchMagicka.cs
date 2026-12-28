@@ -160,7 +160,7 @@ internal static class PatchMagicka
         int buttons = 0, targetQueries = 0, boostIcons = 0;
         int elements = 0, shortcuts = 0;
         var elementQuery = input.Module.ImportReference(GetHook(mod, "RouteElement", 2));
-        var shortcutQuery = input.Module.ImportReference(GetHook(mod, "RouteShortcut", 1));
+        var shortcutQuery = input.Module.ImportReference(GetHook(mod, "RouteShortcut", 2));
         var glyphs = input.Module.GetType("Magicka.ButtonChar").Fields;
         int spaceIcon = Convert.ToInt32(glyphs.Single(f => f.Name == "SpaceBar").Constant);
         int noIcon = Convert.ToInt32(glyphs.Single(f => f.Name == "None").Constant);
@@ -201,7 +201,9 @@ internal static class PatchMagicka
                 }
                 if (call.Name == "IsPressed" && (action == 10 || action == 15 || action == 16))
                 {
-                    il.InsertAfter(instruction, il.Create(OpCodes.Call, shortcutQuery));
+                    var shortcut = il.Create(OpCodes.Ldc_I4, action);
+                    il.InsertAfter(instruction, shortcut);
+                    il.InsertAfter(shortcut, il.Create(OpCodes.Call, shortcutQuery));
                     shortcuts++;
                 }
                 if (action == 8 || action == 9 || action == 11 || action == 13)
@@ -599,6 +601,35 @@ internal static class PatchMagicka
             il.InsertBefore(at,il.Create(OpCodes.Brfalse,advance));
             draw.Body.OptimizeMacros();
         }
+    }
+
+    private static void InstallLocalDialog(AssemblyDefinition game, AssemblyDefinition mod)
+    {
+        var update = GetMethod(game,"Magicka.Graphics.TextBox","Update",3);
+        EnsureUnmodified(update);
+        update.Body.SimplifyMacros();
+        var il = update.Body.GetILProcessor();
+        var submit = update.Body.Instructions.Single(i =>
+            AimCall(i,"PolygonHead.Scene","AddRenderableGUIObject"));
+        var data = submit.Previous.Operand as VariableDefinition;
+        var at = submit.Previous.Previous.Previous.Previous;
+        if (submit.Previous.OpCode != OpCodes.Ldloc || data == null ||
+            data.VariableType.FullName != "Magicka.Graphics.TextBox/RenderData" ||
+            at.OpCode != OpCodes.Ldarg || at.Operand != update.Body.ThisParameter ||
+            !AimField(at.Next,OpCodes.Ldfld,"mScene") ||
+            !AimField(at.Previous,OpCodes.Stfld,"Y"))
+            throw new InvalidOperationException("Unexpected speech box submission");
+        var type = data.VariableType.Resolve();
+        il.InsertBefore(at,il.Create(OpCodes.Ldarg_0));
+        foreach (var name in new[] { "mSize", "mWorldPosition", "mIsScreenPos", "mForceOnScreen" })
+        {
+            var field = type.Fields.Single(f => f.Name == name);
+            il.InsertBefore(at,il.Create(OpCodes.Ldloc,data));
+            il.InsertBefore(at,il.Create(name == "mSize" ? OpCodes.Ldfld : OpCodes.Ldflda,field));
+        }
+        il.InsertBefore(at,il.Create(OpCodes.Call,
+            game.MainModule.ImportReference(GetHook(mod,"PositionLocalDialog",5))));
+        update.Body.OptimizeMacros();
     }
 
     private static void InstallLocalWorldHud(AssemblyDefinition game, MethodReference hook)
@@ -1637,6 +1668,7 @@ internal static class PatchMagicka
                     "Magicka.GameLogic.Entities.Character", "UpdateRenderData", 3), hideBody);
                 InstallAvatarOutlineHook(GetMethod(original,
                     "Magicka.GameLogic.Entities.Avatar", "Update", 2), hideBody);
+                InstallLocalDialog(original,mod);
                 InstallLocalWorldHud(original,original.MainModule.ImportReference(GetHook(mod,"HideLocalWorldHud",1)));
                 InstallElementKeys(original,mod);
                 InstallWorldIndicators(original,mod);
@@ -1695,6 +1727,7 @@ internal static class PatchMagicka
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","Update",2,"HideLocalWorldHud",1);
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","InternalDamage",5,"DamageTaken",1);
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Character/SelfShield","Update",2,"HideLocalWorldHud",1);
+                VerifyAim(verified,"Magicka.Graphics.TextBox","Update",3,"PositionLocalDialog",1);
                 VerifyAim(verified,ElementHud,"Draw",1,"ShowUpperElementKeys",1);
                 VerifyAim(verified,ElementHud,"DrawIcon",4,"ElementKeyColor",1);
                 VerifyAim(verified,WorldBars,"Draw",1,"VisibleWorldIndicators",1);
