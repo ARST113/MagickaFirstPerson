@@ -606,7 +606,36 @@ namespace MagickaFirstPerson
                 sRearTrigger = true;
                 return float.PositiveInfinity;
             }
+            // sw_s1 separates the skull from its Talk locator by five metres.
+            // This changes only ray selection. Avatar still tests the original
+            // locator in XZ and the controller still checks its enabled state.
+            if (d > radius * radius && radius == 1.25f && ray.Delta.Y > 0f &&
+                sButtonRoute && sRemapped && sCaptureMouse && RenderActive &&
+                Object.ReferenceEquals(controller, sController))
+                return MurrayDistance(point, ray, d);
             return d;
+        }
+
+        private static float MurrayDistance(Vector3 point, Segment ray, float miss)
+        {
+            PlayState state = sAvatar == null ? null : sAvatar.PlayState;
+            if (state == null || state.Level == null || !state.Initialized ||
+                state.IsPaused || state.IsInCutscene || sAvatar.Dead) return miss;
+            Magicka.Levels.GameScene scene = state.Level.CurrentScene;
+            Matrix anchor;
+            if (scene == null || !String.Equals(scene.Name,"sw_s1",StringComparison.OrdinalIgnoreCase) ||
+                !scene.TryGetLocator(-1806088518, out anchor) || point != anchor.Translation) // poi_murray
+                return miss;
+
+            // Action.Read lowercases the spawn id "#Her_Murray".
+            Magicka.GameLogic.Entities.Character skull = Entity.GetByID(329925930) as Magicka.GameLogic.Entities.Character;
+            if (skull == null || skull.Dead || skull.PlayState != state ||
+                skull.Template == null || skull.Template.Name != "murray" ||
+                skull.Model == null || skull.Model.Model == null || skull.Model.Model.Meshes.Count == 0)
+                return miss;
+            BoundingSphere target = skull.Model.Model.Meshes[0].BoundingSphere.Transform(skull.GetOrientation());
+            float d = JigLibX.Geometry.Distance.PointSegmentDistanceSq(target.Center, ray);
+            return d <= target.Radius * target.Radius ? d : miss;
         }
 
         // PollActions used the previous cursor. If this very press lost
