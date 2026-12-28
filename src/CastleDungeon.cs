@@ -70,6 +70,8 @@ namespace MagickaFirstPerson
         private const string SwampGalleryDigest = "DDE24826005A2D6B45C15161FC5339194262E7890E9E5BEEC1DB254514B54E7E";
         private const string SwampThrone = "Content/Levels/Swamp/sw_s7BF.xnb";
         private const string SwampThroneDigest = "0D722078E605E5A43F121641DAB9DD0C47EE890BDEA332E19712074CBB06120B";
+        private const string NiflheimMarket = "Content/Levels/Niflheim/nh_s2.xnb";
+        private const string NiflheimMarketDigest = "B97614D4C957FC30B1B0F6257DBFA636A46D1F22E169D8EBA93F79DACE0E87A6";
         private const string RuneGate = "Content/Levels/Ruins/ru_s1.xnb";
         private const string RuneGateDigest = "BA229D9A36A9B15F63EDE1740D00F988D05A4BF8756F50F4341C4685DE94E0BB";
         private const string RuinsTiers = "Content/Levels/Ruins/ru_s2.xnb";
@@ -196,6 +198,7 @@ namespace MagickaFirstPerson
             new SceneLayout("sw_s5",false,SwampVillage,SwampVillageDigest),
             new SceneLayout("sw_s6",true,SwampGallery,SwampGalleryDigest),
             new SceneLayout("sw_s7BF",true,SwampThrone,SwampThroneDigest),
+            new SceneLayout("nh_s2",false,NiflheimMarket,NiflheimMarketDigest),
             new SceneLayout("ru_s1",false,RuneGate,RuneGateDigest),
             new SceneLayout("ru_s2",true,RuinsTiers,RuinsTiersDigest),
             new SceneLayout("ru_s3",true,RuinsBridge,RuinsBridgeDigest),
@@ -1772,6 +1775,38 @@ namespace MagickaFirstPerson
             // native light, UV, texture blend, index and shadow caster intact.
             internal VertexBuffer Tint { get { return Mask == null ? vertices : null; } }
 
+            // nh_s2, tree 9. Eleven doors and 21 windows still have their
+            // original stone UVs. The back corners and the matching seams
+            // of the reveals share the only zero-RGB positions on this mesh.
+            internal static int TintNiches(float[] data)
+            {
+                if (data == null || data.Length != 3194*20) return 0;
+                int changed = 0;
+                for (int i=0; i<data.Length; i+=20)
+                {
+                    if (data[i+8] != 0f || data[i+9] != 0f || data[i+10] != 0f) continue;
+                    float shade = .24f - .038f * data[i+1];
+                    if (!(shade > .11f && shade < .25f) || data[i+11] != 0f) return 0;
+                    data[i+8] = data[i+9] = data[i+10] = shade;
+                    ++changed;
+                }
+                return changed;
+            }
+
+            internal bool PrepareNiches(GameScene scene)
+            {
+                Root = (BiTreeRootNode)scene.Model.Trees[9];
+                VertexBuffer source = Root.VertexBuffer;
+                if (Root.VertexStride != 80 || source.SizeInBytes != 3194*80 ||
+                    source.BufferUsage != BufferUsage.None) return false;
+                float[] data = new float[3194*20];
+                source.GetData<float>(data);
+                if (TintNiches(data) != 362) return false;
+                vertices = new VertexBuffer(source.GraphicsDevice,source.SizeInBytes,BufferUsage.None);
+                vertices.SetData<float>(data);
+                return true;
+            }
+
             // The twenty arch faces have private vertices. Keep the fully lit
             // door edge and the layer weights. Only lift the far rim from zero.
             internal bool PrepareArch(GameScene scene)
@@ -2121,8 +2156,90 @@ namespace MagickaFirstPerson
             public void DrawShadow(Effect effect, BoundingFrustum view) { native.DrawShadow(effect,view); }
         }
 
+        // nh_s2, tree 0. The near bank has just the bevel of its cliff.
+        // Its 32 segments share stone00/cliff03 with the opposite bank.
+        // Reflect that last row downward in a private buffer. Anchor every
+        // bend to its actual lower edge, including the split vertex at X=31.42.
+        private VertexBuffer marketBank;
+        private static bool FoldMarketBank(float[] data)
+        {
+            if (data == null || data.Length != 517*20) return false;
+            int[] pairs = {
+                257,344, 258,321, 261,343, 262,340, 265,342, 266,335, 269,337,
+                270,308, 273,329, 274,311, 277,327, 278,328, 281,326, 282,314,
+                285,324, 286,325, 289,323, 290,317, 293,316, 294,318, 297,313,
+                298,315, 301,310, 302,312, 305,307, 306,309, 320,319, 330,331,
+                334,333, 339,338, 459,458, 467,469, 471,470, 476,478 };
+            for (int j=0; j<pairs.Length; j+=2)
+            {
+                int foot = pairs[j]*20, edge = pairs[j+1]*20;
+                if (!(data[foot+1] > -.40f && data[foot+1] < -.25f &&
+                      data[edge+1] > -1.24f && data[edge+1] < -1.17f)) return false;
+                Array.Copy(data,edge,data,foot,20);
+                // Match the opposite cliff's depth and 0.153 UV repeats per
+                // metre. On this bank the cliff atlas runs down negative U.
+                float drop = data[edge+1] + 88.07f;
+                data[foot+1] = -88.07f;
+                data[foot+6] += .105f*drop;
+                data[foot+7] -= .107f*drop;
+                data[foot+12] -= .153f*drop;
+                data[foot+11] = 1f;
+            }
+            return true;
+        }
+
+        private Surface[] MarketBank(GameScene scene)
+        {
+            BiTreeRootNode cliff = (BiTreeRootNode)scene.Model.Trees[0];
+            VertexBuffer source = cliff.VertexBuffer;
+            if (cliff.VertexStride != 80 || source.SizeInBytes != 517*80 ||
+                source.BufferUsage != BufferUsage.None) return new Surface[0];
+            VertexBuffer copy = null;
+            try
+            {
+                float[] data = new float[517*20];
+                source.GetData<float>(data);
+                if (!FoldMarketBank(data)) return new Surface[0];
+                int[] ranges = {
+                    359,2, 363,4, 369,4, 375,4, 381,4, 387,4, 393,4, 399,4, 405,4,
+                    411,4, 417,4, 423,4, 429,4, 435,2, 544,2, 570,2, 580,4, 590,2, 595,2 };
+                Surface wall = new Surface(cliff,ranges,Matrix.Identity,
+                    new BoundingBox(new Vector3(-64,-89,-59),new Vector3(70,-1,-30)),true);
+                copy = new VertexBuffer(source.GraphicsDevice,source.SizeInBytes,BufferUsage.None);
+                copy.SetData<float>(data);
+                wall.TunnelBuffer(copy,null);
+                marketBank = copy;
+                copy = null;
+                return new Surface[] { wall };
+            }
+            catch (InvalidOperationException) { }
+            catch (NotSupportedException) { }
+            finally { if (copy != null) copy.Dispose(); }
+            return new Surface[0];
+        }
+
         private CastleDungeon(GameScene scene, string model)
         {
+            if (model == NiflheimMarket)
+            {
+                surfaces = new Surface[0];
+                if (scene.PlayState == null ||
+                    scene.PlayState.GameType != Magicka.GameLogic.GameStates.GameType.Campaign) return;
+                surfaces = MarketBank(scene);
+                TunnelPart niches = new TunnelPart();
+                try
+                {
+                    if (niches.PrepareNiches(scene))
+                    {
+                        alcoveOwner = scene;
+                        mineTint = new TunnelPart[] { niches };
+                    }
+                }
+                catch (InvalidOperationException) { }
+                catch (NotSupportedException) { }
+                finally { if (mineTint == null) niches.Release(); }
+                return;
+            }
             if (model == RuneGate)
             {
                 surfaces = RuinsPassage(scene);
@@ -2562,6 +2679,7 @@ namespace MagickaFirstPerson
             if (alcoveOpening != null) { alcoveOpening.Dispose(); alcoveOpening = null; }
             if (alcoveVertices != null) { alcoveVertices.Dispose(); alcoveVertices = null; }
             if (stairWall != null) { stairWall.Dispose(); stairWall = null; }
+            if (marketBank != null) { marketBank.Dispose(); marketBank = null; }
         }
 
         private sealed class Surface : IRenderableObject

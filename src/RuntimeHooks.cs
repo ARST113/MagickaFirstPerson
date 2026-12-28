@@ -831,6 +831,31 @@ namespace MagickaFirstPerson
             return text;
         }
 
+        // The Russian stock table repeats the English fairy lines. Localize
+        // only at display time, after the cached dialogue has been resolved.
+        public static string FairyCaption(string text, int owner)
+        {
+            const int fairy = -796855018; // Helper.GetHashCodeCustom("#ent_fairy")
+            if (owner != fairy || String.IsNullOrEmpty(text) || !RenderActive ||
+                !sRemapped || !DialProfile ||
+                Magicka.Localization.LanguageManager.Instance.CurrentLanguage != Magicka.Localization.Language.rus)
+                return text;
+            switch (text.Trim())
+            {
+                case "Fairy": return "Фея";
+                case "Hey!": return "Эй!";
+                case "Heya!": return "Привет!";
+                case "Listn'!": return "Слушай!";
+                case "Hey! Listn'!": return "Эй, послушай!";
+                case "Maybe you can cast spells on enemies?": return "Может, колданёшь по врагам?";
+                case "If you die, I will hate you!": return "Если умрёшь, я тебя возненавижу!";
+                case "I think there's something going on!": return "Кажется, что-то происходит!";
+                case "You should look for ways to complete this level!": return "Поищи способ пройти этот уровень!";
+                case "Explore the level! You never know what you might find!": return "Осмотрись! Вдруг найдёшь что-нибудь?";
+                default: return text;
+            }
+        }
+
         // The game thread publishes a caption only after the native wheel has
         // picked an allowed entry. Never read or edit the player's spell queue.
         // Only untranslated labels in the Russian stock tables. Preserve
@@ -1776,6 +1801,42 @@ namespace MagickaFirstPerson
             FirstPersonMod.Research.Hands.NativeHandsCandidate.Draw(Game.Instance, scene, channel);
         }
 
+        // Render-only fill for the unlit Niflheim field. Reuse the direction
+        // of nh_s2, with no projected texture, specular or shadow pass.
+        private sealed class Moonlight : PolygonHead.Lights.DirectionalLight
+        {
+            internal Moonlight(GraphicsDevice device)
+                : base(device, new Vector3(-.6087598f, -.75568694f, -.24557865f), false)
+            {
+                AmbientColor = Vector3.Zero;
+                DiffuseColor = new Vector3(.150f, .184f, .230f);
+                SpecularAmount = 0f;
+                // This light never enters Scene.UpdateLights or its queues.
+                mIntensity = 1f;
+            }
+        }
+
+        private static Moonlight sMoon;
+        public static PolygonHead.Lights.Light NightLight(Scene scene, GraphicsDevice device)
+        {
+            PlayState state = sLocalLightPass ? WorldView(scene) : null;
+            if (state == null || device == null ||
+                !String.Equals(state.Level.CurrentScene.Name, "nh_s1", StringComparison.OrdinalIgnoreCase) ||
+                !SkyBackground.Niflheim(state.Level.CurrentScene, state.GameType))
+            {
+                sMoon = null;
+                return null;
+            }
+            try
+            {
+                if (sMoon == null || sMoon.VertexBuffer == null || sMoon.VertexBuffer.IsDisposed ||
+                    !Object.ReferenceEquals(sMoon.VertexBuffer.GraphicsDevice, device))
+                    sMoon = new Moonlight(device);
+                return sMoon;
+            }
+            catch (Exception error) { LogError(error); return null; }
+        }
+
         // Fill only the deferred light texture, before the original lights
         // blend in. Leave sky, UI, fog, menus and overhead rendering alone.
         public static void ClearLightBuffer(GraphicsDevice device, ClearOptions options,
@@ -1801,6 +1862,12 @@ namespace MagickaFirstPerson
                     sLocalLightPass = true;
                     if (String.Equals(level.Name, "nh_s1", StringComparison.OrdinalIgnoreCase))
                         color = new Color(new Vector4(.085f, .112f, .175f, 0));
+                    // The town already has lanterns. At the throne, the
+                    // black robe needs separation from unlit floor tiles.
+                    else if (String.Equals(level.Name, "nh_s2", StringComparison.OrdinalIgnoreCase))
+                        color = new Color(new Vector4(.047f, .062f, .09f, 0));
+                    else if (String.Equals(level.Name, "nh_s3bf", StringComparison.OrdinalIgnoreCase))
+                        color = new Color(new Vector4(.11f, .136f, .18f, 0));
                 }
             }
             device.Clear(options, color, depth, stencil);
@@ -3447,6 +3514,62 @@ namespace MagickaFirstPerson
             return hall.SegmentIntersect(out fraction, out point, out normal, line);
         }
 
+        // sw_s7BF: boss_end pans to the original spawn point, but its
+        // idle order leaves the defeated Vlad wherever the fight ended.
+        // Both outro lines have no entity owner. Vlad has no unique ID.
+        private static class VladFarewell
+        {
+            private static readonly Type Actor = typeof(PlayState).Assembly.GetType(
+                "Magicka.GameLogic.Entities.Bosses.VladCharacter");
+            // removePlayer1..4 send the wizards back to the entrance.
+            private static readonly int[] Leave = { 1653713819, 1653713816, 1653713817, 1653713822 };
+
+            internal static bool TryFocus(PlayState state, out Vector3 focus)
+            {
+                focus = Vector3.Zero;
+                if (Actor == null || sAvatar == null || sAvatar.Player == null ||
+                    state.EntityManager == null) return false;
+                int player = sAvatar.Player.ID;
+                Magicka.Levels.GameScene hall = state.Level.CurrentScene;
+                Magicka.Levels.Triggers.Trigger end, gone;
+                if (player < 0 || player >= Leave.Length ||
+                    !hall.Triggers.TryGetValue(-1491781576, out end) || !end.HasTriggered ||
+                    !hall.Triggers.TryGetValue(Leave[player], out gone) || gone.HasTriggered) return false;
+                Magicka.StaticList<Entity> actors = state.EntityManager.Entities;
+                for (int i = 0; i < actors.Count; ++i)
+                {
+                    Entity actor = actors[i];
+                    if (actor == null || actor.GetType() != Actor) continue;
+                    NonPlayerCharacter vlad = (NonPlayerCharacter)actor;
+                    if (vlad.Dead || !vlad.CannotDieWithoutExplicitKill ||
+                        !Object.ReferenceEquals(vlad.PlayState, state)) continue;
+                    focus = vlad.Position;
+                    focus.Y += MathHelper.Clamp(vlad.Capsule.Length * .5f +
+                        vlad.Capsule.Radius - .24f, .25f, 2.5f);
+                    return true;
+                }
+                return false;
+            }
+        }
+
+        // Death returns to the same seat for both speeches. The intro has
+        // no cameraMove and the outro camera_death mark is in front of it.
+        private static bool DeathThrone(Magicka.Levels.GameScene hall, out Vector3 focus)
+        {
+            focus = Vector3.Zero;
+            Magicka.Levels.Triggers.Trigger enter, fight, outro, exit;
+            Matrix seat;
+            if (!hall.Triggers.TryGetValue(-1784794123, out enter) || // Move to the throne
+                !hall.Triggers.TryGetValue(-2140621659, out fight) || // dialogDone
+                !hall.Triggers.TryGetValue(1002983554, out outro) || // dialogoutro
+                !hall.Triggers.TryGetValue(-613876209, out exit) || // ExitMove
+                exit.HasTriggered || (!outro.HasTriggered && (!enter.HasTriggered || fight.HasTriggered)) ||
+                !hall.TryGetLocator(-2028790502, out seat)) return false; // dialog_death
+            focus = seat.Translation;
+            focus.Y += .60f; // chest height, keeping the hood below the boss title
+            return true;
+        }
+
         private static void FrameCutscene(PlayState state, Magicka.Graphics.MagickCamera camera,
             ref Vector3 eye, float delta, ref Vector3 shot)
         {
@@ -3471,8 +3594,13 @@ namespace MagickaFirstPerson
             }
             if (!pan && String.Equals(state.Level.CurrentScene.Name, "bf_s4bf", StringComparison.OrdinalIgnoreCase) &&
                 KhanFarewell(state, ref eye, ref shot)) return;
-            Vector3 focus;
-            if (pan || !PreferSpeaker(state.Level.CurrentScene.Name, behaviour) || !TrySpeakerFocus(state, out focus))
+            Vector3 focus = Vector3.Zero;
+            bool boss = !pan && state.GameType == GameType.Campaign &&
+                ((String.Equals(state.Level.CurrentScene.Name, "sw_s7BF", StringComparison.OrdinalIgnoreCase) &&
+                  VladFarewell.TryFocus(state, out focus)) ||
+                 (String.Equals(state.Level.CurrentScene.Name, "nh_s3BF", StringComparison.OrdinalIgnoreCase) &&
+                  DeathThrone(state.Level.CurrentScene, out focus)));
+            if (!boss && (pan || !PreferSpeaker(state.Level.CurrentScene.Name, behaviour) || !TrySpeakerFocus(state, out focus)))
             {
                 if (behaviour != "MoveToTarget" && behaviour != "FollowEntity") return;
                 focus = camera.GroundPosition;
@@ -3490,9 +3618,9 @@ namespace MagickaFirstPerson
             // The alchemist's camera_hole lies almost directly overhead.
             bool hole = pan && String.Equals(state.Level.CurrentScene.Name, "wc2_s1",
                 StringComparison.OrdinalIgnoreCase);
-            if (!(flat > 2.25f) && !hole) return;
+            if (!(flat > (boss ? .25f : 2.25f)) && !hole) return;
             float yaw = flat > .25f ? (float)Math.Atan2(offset.X, offset.Z) : sYaw;
-            float pitch = flat > 2.25f || Math.Abs(offset.Y) > 2f ?
+            float pitch = boss || flat > 2.25f || Math.Abs(offset.Y) > 2f ?
                 (float)Math.Atan2(offset.Y, Math.Sqrt(flat)) : 0f;
             float limit = hole ? 1.32f : .52f;
             sYaw = CutsceneTurn(sYaw, yaw, delta);

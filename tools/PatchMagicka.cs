@@ -636,6 +636,35 @@ internal static class PatchMagicka
         }
     }
 
+    private static MethodDefinition FairyBox(AssemblyDefinition game)
+    {
+        return game.MainModule.GetType("Magicka.Graphics.TextBox").Methods.Single(m =>
+            m.Name == "Initialize" && m.Parameters.Count == 7 &&
+            m.Parameters[5].ParameterType.FullName == "System.Int32");
+    }
+
+    private static void InstallFairyCaption(AssemblyDefinition game, AssemblyDefinition mod)
+    {
+        var box = FairyBox(game);
+        EnsureUnmodified(box);
+        box.Body.SimplifyMacros();
+        var body = box.Body.Instructions;
+        var line = body.Single(i => AimCall(i,"Magicka.Localization.LanguageManager","ParseReferences")).Next;
+        var name = body.Single(i => AimCall(i,"PolygonHead.Text","SetText") &&
+            AimField(i.Previous.Previous,OpCodes.Ldfld,"mOwnerName"));
+        if (!AimField(line,OpCodes.Stfld,"mString") ||
+            ((MethodReference)name.Operand).FullName != "System.Void PolygonHead.Text::SetText(System.String)")
+            throw new InvalidOperationException("Unexpected fairy dialogue layout");
+        var il = box.Body.GetILProcessor();
+        var hook = game.MainModule.ImportReference(GetHook(mod,"FairyCaption",2));
+        foreach (var target in new[]{line,name})
+        {
+            il.InsertBefore(target,il.Create(OpCodes.Ldarg,box.Parameters[5]));
+            il.InsertBefore(target,il.Create(OpCodes.Call,hook));
+        }
+        box.Body.OptimizeMacros();
+    }
+
     private static void InstallLocalDialog(AssemblyDefinition game, AssemblyDefinition mod)
     {
         var update = GetMethod(game,"Magicka.Graphics.TextBox","Update",3);
@@ -1772,6 +1801,7 @@ internal static class PatchMagicka
                     "Magicka.GameLogic.Entities.Character", "UpdateRenderData", 3), hideBody);
                 InstallAvatarOutlineHook(GetMethod(original,
                     "Magicka.GameLogic.Entities.Avatar", "Update", 2), hideBody);
+                InstallFairyCaption(original,mod);
                 InstallLocalDialog(original,mod);
                 InstallLocalWorldHud(original,original.MainModule.ImportReference(GetHook(mod,"HideLocalWorldHud",1)));
                 InstallElementKeys(original,mod);
@@ -1847,6 +1877,9 @@ internal static class PatchMagicka
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","InternalDamage",5,"DamageTaken",1);
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","CombineSpell",0,"CaptureSpellSlots",1);
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Character/SelfShield","Update",2,"HideLocalWorldHud",1);
+                if (FairyBox(verified).Body.Instructions.Count(i =>
+                    AimCall(i,"MagickaFirstPerson.RuntimeHooks","FairyCaption")) != 2)
+                    throw new InvalidOperationException("Missing fairy caption hooks");
                 VerifyAim(verified,"Magicka.Graphics.TextBox","Update",3,"PositionLocalDialog",1);
                 VerifyAim(verified,"Magicka.Graphics.TextBox/RenderData","PreRenderUpdate",5,"AvoidSpellIcons",1);
                 VerifyAim(verified,ElementHud,"Draw",1,"ShowUpperElementKeys",1);
