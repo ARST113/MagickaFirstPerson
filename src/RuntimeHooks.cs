@@ -32,7 +32,8 @@ namespace MagickaFirstPerson
             profile = "default";
             if (value == null) return true; // Missing INI option means default.
             string normalized = value.Trim().ToLowerInvariant();
-            if (normalized == "default" || normalized == "fps_5button" || normalized == "fps")
+            if (normalized == "default" || normalized == "fps_5button" ||
+                normalized == "fps" || normalized == "fps_dial")
             {
                 profile = normalized;
                 return true;
@@ -134,7 +135,7 @@ namespace MagickaFirstPerson
                             "Profile not applied; native bindings restored.");
                 }
 
-                if (normalized == "fps")
+                if (normalized == "fps" || normalized == "fps_dial")
                 {
                     // Set all 17 temporary bindings. A user's custom native
                     // Move/Shift/Block can otherwise overlap WASD or a spell.
@@ -240,6 +241,8 @@ namespace MagickaFirstPerson
         private static bool sRestorePending;
         private static string sSpellProfile = "default";
         private static readonly FpsButtons sButtons = new FpsButtons();
+        private static readonly SpellDial sDial = new SpellDial();
+        private static bool sDialTick;
         private static bool sButtonRoute, sInputAllowedAtStart;
         private static bool sHelpKey;
         private static volatile bool sControlHelp;
@@ -390,6 +393,35 @@ namespace MagickaFirstPerson
             return sRenderActive && sRemapped && owner != null && Object.ReferenceEquals(owner, HudAvatar);
         }
 
+        // Snapshot once for the eight native draws so a Shift edge cannot
+        // change labels half way through a frame on another render channel.
+        public static bool ShowUpperElementKeys()
+        {
+            return HudEnabled && sRemapped && LayeredSpells && SecondSpellLayer;
+        }
+
+        public static Vector4 ElementKeyColor(Vector4 color, int icon, bool upper, out int glyph)
+        {
+            glyph = icon;
+            if (!upper) return color;
+            // HUD atlas indices differ from KeyboardBindings. Borrow the
+            // existing Q E R F texts below, leaving both rows of icons intact.
+            switch (icon)
+            {
+                case 1: glyph = 4; break; // Water     <- Lightning
+                case 6: glyph = 5; break; // Life      <- Arcane
+                case 7: glyph = 0; break; // Shield    <- Earth
+                case 2: glyph = 3; break; // Cold      <- Fire
+                case 4: case 5: case 0: case 3: break;
+                default: return color;
+            }
+            float gain = glyph == icon ? .50f : 1.12f;
+            color.X *= gain;
+            color.Y *= gain;
+            color.Z *= gain;
+            return color;
+        }
+
         // Native bars and floating numbers project their anchors even when W is
         // negative. Filter only this draw's scratch batch. Retain the source
         // channel so turning around or leaving FPS can reveal it immediately.
@@ -433,12 +465,33 @@ namespace MagickaFirstPerson
             return sEnabled && sRemapped && sDrawActive ? none : original;
         }
         internal static bool ControlHelp { get { return sControlHelp; } }
-        internal static bool FpsLayout { get { return sSpellProfile == "fps"; } }
+        internal static bool FpsLayout { get { return sSpellProfile == "fps" || DialProfile; } }
+        internal static bool DialProfile { get { return sSpellProfile == "fps_dial"; } }
+        internal static bool LayeredSpells { get { return DialProfile && sRemapped && RenderActive; } }
+        internal static bool SecondSpellLayer { get { return LayeredSpells && sDial.Upper; } }
+        internal static int SpellWheelView { get { return LayeredSpells ? sDial.View : 0; } }
         internal static bool Swapped { get { return sSwapCastMoveButtons; } }
+
+        public static bool RouteElement(bool native, int action)
+        {
+            if (!sRemapped || !DialProfile) return native;
+            if (!sInputAllowedAtStart) return false;
+            // Keep normal elemental input when under native control e.g. panic.
+            bool pressed = sButtonRoute ? (sDial.Pressed & (1 << action)) != 0 : native;
+            if (!pressed || !Game.Instance.Focused) return false;
+            PlayState state = GameStateManager.Instance.CurrentState as PlayState;
+            return state != null && !state.IsPaused && !state.IsInCutscene;
+        }
+
+        public static bool RouteShortcut(bool native)
+        {
+            return native && !(sRemapped && DialProfile && sDialTick);
+        }
 
         public static bool RouteButton(bool native, int action, int edge)
         {
             if (!sRemapped || !FpsLayout) return native;
+            if (DialProfile && action == 13) native = false;
             return sButtonRoute && sButtons.Query(native, action, edge);
         }
 
@@ -630,13 +683,15 @@ namespace MagickaFirstPerson
         private static void ResetButtons()
         {
             sButtons.Reset();
+            sDial.Reset();
+            sDialTick = false;
             sButtonRoute = false;
             sAimCursor = 0;
             sGripped = sChantingMagick = false;
             sControlHelp = false;
         }
 
-        private static void PollActions(KeyboardState keys, Avatar avatar)
+        private static void PollActions(KeyboardState keys, Avatar avatar, ref int dx, ref int dy)
         {
             if (!FpsLayout || NativeOwnsLocomotion(avatar) || avatar.IsFocused)
             {
@@ -647,13 +702,36 @@ namespace MagickaFirstPerson
             bool left = mouse.LeftButton == ButtonState.Pressed;
             bool right = mouse.RightButton == ButtonState.Pressed;
             sRearTrigger = false;
-            sButtons.Update(sSwapCastMoveButtons ? right : left, sSwapCastMoveButtons ? left : right,
-                mouse.MiddleButton == ButtonState.Pressed || keys.IsKeyDown(Keys.C),
-                keys.IsKeyDown(Keys.V), keys.IsKeyDown(Keys.LeftShift),
-                sAimCursor > 0 && !avatar.Chanting);
-            sButtonRoute = true;
             if (keys.IsKeyDown(Keys.F1) && !sHelpKey) sControlHelp = !sControlHelp;
             sHelpKey = keys.IsKeyDown(Keys.F1);
+            bool primary = sSwapCastMoveButtons ? right : left;
+            bool secondary = sSwapCastMoveButtons ? left : right;
+            bool self = mouse.MiddleButton == ButtonState.Pressed || keys.IsKeyDown(Keys.C);
+            bool use = keys.IsKeyDown(Keys.V);
+            bool shift = keys.IsKeyDown(Keys.LeftShift);
+            bool area = DialProfile && mouse.XButton2 == ButtonState.Pressed;
+            if (DialProfile)
+            {
+                int physical = (keys.IsKeyDown(Keys.D1) ? 1 : 0) | (keys.IsKeyDown(Keys.D2) ? 2 : 0) |
+                    (keys.IsKeyDown(Keys.D3) ? 4 : 0) | (keys.IsKeyDown(Keys.D4) ? 8 : 0) |
+                    (keys.IsKeyDown(Keys.Q) ? 16 : 0) | (keys.IsKeyDown(Keys.E) ? 32 : 0) |
+                    (keys.IsKeyDown(Keys.R) ? 64 : 0) | (keys.IsKeyDown(Keys.F) ? 128 : 0);
+                sDialTick = sDial.Poll(physical, shift,
+                    keys.IsKeyDown(Keys.X) || mouse.XButton1 == ButtonState.Pressed,
+                    left, right, self || use || area || sButtons.Casting || sButtons.Attacking ||
+                    sControlHelp || keys.IsKeyDown(Keys.Escape) ||
+                    keys.IsKeyDown(Keys.Tab) || avatar.IsGripped || avatar.ChantingMagick, dx, dy);
+                if (sDialTick)
+                {
+                    dx = dy = 0;
+                    // Re-arm only on a neutral sample. No strike after a held
+                    // selection click, no cast on an RMB cancellation.
+                    sButtons.Reset();
+                }
+            }
+            sButtons.Update(primary, secondary || area, self, use, shift || area,
+                !DialProfile && sAimCursor > 0 && !avatar.Chanting);
+            sButtonRoute = true;
         }
         private static MethodInfo sIsValidMouseKey;
         private static Type sMouseButtonType;
@@ -3217,6 +3295,7 @@ namespace MagickaFirstPerson
                 LoadConfig();
                 sInputAllowedAtStart = false;
                 sButtonRoute = false;
+                sDialTick = false;
                 object controller = source;
                 PlayState current = GameStateManager.Instance.CurrentState as PlayState;
                 PrepareOpeningView(controller, current);
@@ -3337,12 +3416,12 @@ namespace MagickaFirstPerson
                 }
 
                 sInputAllowedAtStart = true;
-                PollActions(keys, avatar);
                 sGripped = avatar.IsGripped;
                 sChantingMagick = avatar.ChantingMagick;
                 sCaptureMouse = true;
                 int dx, dy;
                 sRelativeMouse.Consume(out dx, out dy);
+                PollActions(keys, avatar, ref dx, ref dy);
                 sYaw -= dx * sSensitivity;
                 sYaw = MathHelper.WrapAngle(sYaw);
                 sPitch = MathHelper.Clamp(sPitch - dy * sSensitivity, -1.32f, 1.32f);

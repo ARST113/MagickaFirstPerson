@@ -67,6 +67,15 @@ namespace MagickaFirstPerson
                     g.DrawString("Часто нажимайте G, чтобы вырваться.", label, ivory, 115, 445);
                     g.DrawString("Цель", key, gold, 23, 479);
                     g.DrawString("Подойдите и нажмите V, когда она появится над прицелом.", label, ivory, 115, 479);
+                    if (RuntimeHooks.DialProfile)
+                    {
+                        g.DrawLine(border, 26, 516, width-26, 516);
+                        g.DrawString("Shift", key, gold, 23, 527);
+                        g.DrawString("С Q E R F выбирает верхний ряд. Боковая X2 — площадь.", label, ivory, 115, 527);
+                        g.DrawString("X / X1", key, gold, 23, 558);
+                        g.DrawString("Держите, укажите стихию мышью и отпустите.", label, ivory, 115, 558);
+                        g.DrawString("Для серии нажимайте ЛКМ. ПКМ закрывает круг.", label, ivory, 115, 586);
+                    }
                 }
                 image.Save(data, System.Drawing.Imaging.ImageFormat.Png);
                 data.Position = 0;
@@ -153,13 +162,15 @@ namespace MagickaFirstPerson
                     if (tip != null) tip.Dispose();
                     if (escape != null) escape.Dispose();
                     if (magick != null) magick.Dispose();
+                    SpellDialView.Dispose();
                     owner = device;
                     sprites = new SpriteBatch(device);
-                    card = Make(device, 662, 524, null);
+                    card = Make(device, 662, RuntimeHooks.DialProfile ? 630 : 524, null);
                     escape = Make(device, 380, 36, "Часто нажимайте G, чтобы вырваться");
                     magick = Make(device, 44, 30, "G");
                     prompt = Make(device, 44, 30, "V");
-                    tip = Make(device, 194, 34, "F1    Управление");
+                    tip = RuntimeHooks.DialProfile ? Make(device, 428, 34, "X   Круг стихий        F1   Управление")
+                        : Make(device, 194, 34, "F1    Управление");
                     firstFrame = Environment.TickCount;
                 }
                 int w = device.Viewport.Width, h = device.Viewport.Height;
@@ -168,7 +179,9 @@ namespace MagickaFirstPerson
                     RuntimeHooks.MagickPrompt ? magick : RuntimeHooks.AimCursor > 0 ? prompt :
                     RuntimeHooks.FpsLayout && unchecked((uint)(Environment.TickCount - firstFrame)) < 8000u ? tip : null;
                 Magicka.GameLogic.Entities.Avatar avatar = help ? null : RuntimeHooks.HudAvatar;
-                if (t == null && avatar == null) return;
+                int wheel = help ? 0 : RuntimeHooks.SpellWheelView;
+                if (wheel != 0) t = null;
+                if (t == null && avatar == null && wheel == 0) return;
                 float scale = Math.Min(w / 1120f, h / 660f);
                 sprites.Begin(SpriteBlendMode.AlphaBlend, SpriteSortMode.Immediate, SaveStateMode.SaveState);
                 try
@@ -178,6 +191,9 @@ namespace MagickaFirstPerson
                         CombatHud.Draw(device, sprites, avatar);
                         DrawSpellQueue(device, sprites, avatar);
                     }
+                    if (wheel != 0)
+                        SpellDialView.Draw(device, sprites, QueueAtlasField == null ? null :
+                            QueueAtlasField.GetValue(null) as Texture2D, wheel);
                     if (t != null)
                     {
                         int tw = (int)(t.Width * scale), th = (int)(t.Height * scale);

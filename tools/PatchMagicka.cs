@@ -158,6 +158,9 @@ internal static class PatchMagicka
         var il = input.Body.GetILProcessor();
         int directions = 0, moves = 0, warps = 0, visibility = 0;
         int buttons = 0, targetQueries = 0, boostIcons = 0;
+        int elements = 0, shortcuts = 0;
+        var elementQuery = input.Module.ImportReference(GetHook(mod, "RouteElement", 2));
+        var shortcutQuery = input.Module.ImportReference(GetHook(mod, "RouteShortcut", 1));
         var glyphs = input.Module.GetType("Magicka.ButtonChar").Fields;
         int spaceIcon = Convert.ToInt32(glyphs.Single(f => f.Name == "SpaceBar").Constant);
         int noIcon = Convert.ToInt32(glyphs.Single(f => f.Name == "None").Constant);
@@ -187,6 +190,20 @@ internal static class PatchMagicka
                 if (key.OpCode != OpCodes.Ldc_I4 || instruction.Previous.OpCode != OpCodes.Ldloca)
                     throw new InvalidOperationException("Unexpected controller query");
                 int action = (int)key.Operand;
+                if (call.Name == "IsPressed" && action >= 0 && action < 8)
+                {
+                    if ((elements & (1 << action)) != 0 || instruction.Next.OpCode != OpCodes.Brfalse)
+                        throw new InvalidOperationException("Unexpected element input " + action);
+                    var slot = il.Create(OpCodes.Ldc_I4, action);
+                    il.InsertAfter(instruction, slot);
+                    il.InsertAfter(slot, il.Create(OpCodes.Call, elementQuery));
+                    elements |= 1 << action;
+                }
+                if (call.Name == "IsPressed" && (action == 10 || action == 15 || action == 16))
+                {
+                    il.InsertAfter(instruction, il.Create(OpCodes.Call, shortcutQuery));
+                    shortcuts++;
+                }
                 if (action == 8 || action == 9 || action == 11 || action == 13)
                 {
                     var binding = il.Create(OpCodes.Ldc_I4, action);
@@ -252,6 +269,8 @@ internal static class PatchMagicka
         if (boostIcons != 2) throw new InvalidOperationException("Unexpected boost prompts: " + boostIcons);
         if (targetQueries != 1) throw new InvalidOperationException("Unexpected interaction branch count: " + targetQueries);
         if (buttons != 12) throw new InvalidOperationException("Unexpected FPS action routes: " + buttons);
+        if (elements != 255 || shortcuts != 3)
+            throw new InvalidOperationException("Unexpected element/shortcut routes " + elements + "/" + shortcuts);
         Console.WriteLine("FPS button queries routed: " + buttons);
         if (directions != 2 || moves != 1 || warps != 1 || visibility < 1)
             throw new InvalidOperationException("Unexpected native mouse sites: " + directions + "/" + moves + "/" + warps + "/" + visibility);
@@ -461,6 +480,49 @@ internal static class PatchMagicka
         AimMode(game,il,at);
         il.InsertBefore(at,il.Create(OpCodes.Call,m.Module.ImportReference(GetHook(mod,"DamageTaken",6))));
         m.Body.OptimizeMacros();
+    }
+
+    private const string ElementHud = "Magicka.GameLogic.UI.KeyboardHUD/RenderData";
+
+    private static void InstallElementKeys(AssemblyDefinition game, AssemblyDefinition mod)
+    {
+        var draw = GetMethod(game,ElementHud,"Draw",1);
+        var icon = GetMethod(game,ElementHud,"DrawIcon",4);
+        EnsureUnmodified(draw);
+        EnsureUnmodified(icon);
+        icon.Body.SimplifyMacros();
+        var code = icon.Body.Instructions;
+        var color = code.Single(i => AimCall(i,"PolygonHead.Effects.GUIBasicEffect","set_Color"));
+        var glyph = code.Single(i => AimField(i,OpCodes.Ldfld,"mKeyTexts")).Next;
+        if (draw.Body.Instructions.Count(i => AimCall(i,ElementHud,"DrawIcon")) != 8 ||
+            icon.Parameters[1].ParameterType.MetadataType != MetadataType.Int32 ||
+            color.Previous.OpCode != OpCodes.Newobj || color.Offset >= glyph.Offset ||
+            ((MethodReference)color.Previous.Operand).DeclaringType.FullName != "Microsoft.Xna.Framework.Vector4" ||
+            glyph.OpCode != OpCodes.Ldarg || glyph.Operand != icon.Parameters[1] ||
+            glyph.Next.OpCode != OpCodes.Ldelem_Ref)
+            throw new InvalidOperationException("Unexpected keyboard element HUD");
+
+        var layer = new FieldDefinition("mFpsUpperKeys",FieldAttributes.Private,game.MainModule.TypeSystem.Boolean);
+        draw.DeclaringType.Fields.Add(layer);
+        var pre = draw.Body.GetILProcessor();
+        var at = draw.Body.Instructions.First();
+        pre.InsertBefore(at,pre.Create(OpCodes.Ldarg_0));
+        pre.InsertBefore(at,pre.Create(OpCodes.Call,game.MainModule.ImportReference(GetHook(mod,"ShowUpperElementKeys",0))));
+        pre.InsertBefore(at,pre.Create(OpCodes.Stfld,layer));
+
+        // Keep the original icon, texture and cooldown indices. Only change
+        // the transient RGB and the final lookup into the native text cache.
+        var text = new VariableDefinition(game.MainModule.TypeSystem.Int32);
+        icon.Body.Variables.Add(text);
+        var il = icon.Body.GetILProcessor();
+        il.InsertBefore(color,il.Create(OpCodes.Ldarg,icon.Parameters[1]));
+        il.InsertBefore(color,il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(color,il.Create(OpCodes.Ldfld,layer));
+        il.InsertBefore(color,il.Create(OpCodes.Ldloca,text));
+        il.InsertBefore(color,il.Create(OpCodes.Call,game.MainModule.ImportReference(GetHook(mod,"ElementKeyColor",4))));
+        glyph.OpCode = OpCodes.Ldloc;
+        glyph.Operand = text;
+        icon.Body.OptimizeMacros();
     }
 
     private const string WorldBars = "Magicka.GameLogic.UI.Healthbars/RenderData";
@@ -1576,6 +1638,7 @@ internal static class PatchMagicka
                 InstallAvatarOutlineHook(GetMethod(original,
                     "Magicka.GameLogic.Entities.Avatar", "Update", 2), hideBody);
                 InstallLocalWorldHud(original,original.MainModule.ImportReference(GetHook(mod,"HideLocalWorldHud",1)));
+                InstallElementKeys(original,mod);
                 InstallWorldIndicators(original,mod);
                 InstallDamageCue(original,mod);
                 InstallItemWorldRenderHook(GetMethod(original,
@@ -1632,6 +1695,8 @@ internal static class PatchMagicka
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","Update",2,"HideLocalWorldHud",1);
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","InternalDamage",5,"DamageTaken",1);
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Character/SelfShield","Update",2,"HideLocalWorldHud",1);
+                VerifyAim(verified,ElementHud,"Draw",1,"ShowUpperElementKeys",1);
+                VerifyAim(verified,ElementHud,"DrawIcon",4,"ElementKeyColor",1);
                 VerifyAim(verified,WorldBars,"Draw",1,"VisibleWorldIndicators",1);
                 VerifyAim(verified,WorldNumbers,"Draw",1,"VisibleWorldIndicators",1);
                 VerifyAim(verified,"Magicka.GameLogic.UI.IconRenderer","Update",2,"HideLocalWorldHud",1);

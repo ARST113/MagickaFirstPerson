@@ -48,6 +48,8 @@ try {
         (Join-Path $root 'src\CombatHud.cs'),
         (Join-Path $root 'src\RuntimeHooks.cs'),
         (Join-Path $root 'src\FpsButtons.cs'),
+        (Join-Path $root 'src\SpellDial.cs'),
+        (Join-Path $root 'src\SpellDialView.cs'),
         (Join-Path $root 'src\SemanticBridge.cs'),
         (Join-Path $root 'src\SemanticSceneCatalog.cs'),
         (Join-Path $root 'src\SemanticProtocol.cs'),
