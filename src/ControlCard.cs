@@ -3,6 +3,7 @@ using System.IO;
 using Gdi = System.Drawing;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using Magicka.Localization;
 
 namespace MagickaFirstPerson
 {
@@ -15,6 +16,34 @@ namespace MagickaFirstPerson
         private static Texture2D card, prompt, tip, escape, magick;
         private static int firstFrame;
         private static bool failed;
+
+        // Negative cursor = the native picker highlights the target but has not
+        // accepted it for interaction. Keep its original name and highlight.
+        private static Texture2D approach;
+        private static Language approachLanguage;
+        private static Texture2D InteractionPrompt(GraphicsDevice device, int aim)
+        {
+            if (aim > 0) return prompt;
+            if (aim == 0 || !RuntimeHooks.FpsLayout) return null;
+            Language language = LanguageManager.Instance.CurrentLanguage;
+            if (approach != null && !approach.IsDisposed && approachLanguage == language)
+                return approach;
+            if (approach != null) approach.Dispose();
+            string text;
+            switch (language)
+            {
+                case Language.rus: text = "Подойдите ближе"; break;
+                case Language.deu: text = "Näher herangehen"; break;
+                case Language.fra: text = "Approchez-vous"; break;
+                case Language.hun: text = "Menj közelebb"; break;
+                case Language.ita: text = "Avvicinati"; break;
+                case Language.pol: text = "Podejdź bliżej"; break;
+                case Language.spa: text = "Acércate"; break;
+                default: text = "Move closer"; break;
+            }
+            approachLanguage = language;
+            return approach = Make(device, 194, 32, text);
+        }
 
         private static Texture2D Make(GraphicsDevice device, int width, int height, string caption)
         {
@@ -159,6 +188,7 @@ namespace MagickaFirstPerson
                     if (sprites != null) sprites.Dispose();
                     if (card != null) card.Dispose();
                     if (prompt != null) prompt.Dispose();
+                    if (approach != null) { approach.Dispose(); approach = null; }
                     if (tip != null) tip.Dispose();
                     if (escape != null) escape.Dispose();
                     if (magick != null) magick.Dispose();
@@ -176,8 +206,9 @@ namespace MagickaFirstPerson
                 int w = device.Viewport.Width, h = device.Viewport.Height;
                 bool help = RuntimeHooks.FpsLayout && RuntimeHooks.ControlHelp;
                 Texture2D t = help ? card : RuntimeHooks.EscapePrompt ? escape :
-                    RuntimeHooks.MagickPrompt ? magick : RuntimeHooks.AimCursor > 0 ? prompt :
-                    RuntimeHooks.FpsLayout && unchecked((uint)(Environment.TickCount - firstFrame)) < 8000u ? tip : null;
+                    RuntimeHooks.MagickPrompt ? magick : InteractionPrompt(device, RuntimeHooks.AimCursor);
+                if (t == null && RuntimeHooks.FpsLayout && unchecked((uint)(Environment.TickCount - firstFrame)) < 8000u)
+                    t = tip;
                 Magicka.GameLogic.Entities.Avatar avatar = help ? null : RuntimeHooks.HudAvatar;
                 int wheel = help ? 0 : RuntimeHooks.SpellWheelView;
                 if (wheel != 0) t = null;
@@ -197,7 +228,8 @@ namespace MagickaFirstPerson
                     if (t != null)
                     {
                         int tw = (int)(t.Width * scale), th = (int)(t.Height * scale);
-                        int y = help ? (h-th)/2 : t == tip ? 20 : h/2 - th - (int)(20*scale);
+                        int y = help ? (h-th)/2 : t == tip ? 20 :
+                            t == approach ? h/2 + Math.Max(42, h/10) : h/2 - th - (int)(20*scale);
                         sprites.Draw(t, new Rectangle((w-tw)/2, y, tw, th), Color.White);
                     }
                 }

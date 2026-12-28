@@ -1553,6 +1553,202 @@ namespace MagickaFirstPerson
             };
         }
 
+        // Only the three copies in the hidden Thunders chamber use this
+        // buffer. The original cliff's UV island covers just a few texels
+        // and its black vertex tint conceals the closed end from above.
+        private VertexBuffer alcoveVertices;
+
+        private static void TileAlcove(float[] vertices)
+        {
+            // mi_s1 tree 5: 80-byte stride, UV0 at 24, RGBA at 32, UV1 at 48.
+            for (int i=0; i<vertices.Length; i+=20)
+            {
+                vertices[i+6] *= 22f;
+                vertices[i+7] *= 22f;
+                vertices[i+12] *= 15f;
+                vertices[i+13] *= 15f;
+                for (int j=8; j<=10; ++j)
+                    vertices[i+j] = .72f + .28f * vertices[i+j];
+                vertices[i+11] *= .26f;
+            }
+        }
+
+        private void PrepareAlcove(GameScene scene)
+        {
+            BiTreeRootNode cliff = (BiTreeRootNode)scene.Model.Trees[5];
+            VertexBuffer source = cliff.VertexBuffer;
+            if (cliff.VertexStride == 80 && source.SizeInBytes == 895 * 80 &&
+                source.BufferUsage == BufferUsage.None)
+            {
+                VertexBuffer copy = null;
+                try
+                {
+                    float[] data = new float[source.SizeInBytes / 4];
+                    source.GetData<float>(data);
+                    TileAlcove(data);
+                    copy = new VertexBuffer(source.GraphicsDevice,source.SizeInBytes,BufferUsage.None);
+                    copy.SetData<float>(data);
+                    alcoveVertices = copy;
+                    copy = null;
+                    PrepareOpening(scene,cliff,data);
+                }
+                catch (InvalidOperationException) { }
+                catch (NotSupportedException) { }
+                finally { if (copy != null) copy.Dispose(); }
+            }
+            // Keep the rock arch and back wall. Continue the path material
+            // under the book without switching the two wall surfaces to moss.
+            RenderDeferredEffect path = ((BiTreeRootNode)scene.Model.Trees[1]).Effect as RenderDeferredEffect;
+            for (int i=0; i<surfaces.Length; ++i)
+                surfaces[i].AlcoveMaterial(alcoveVertices,i == 1 ? path : null);
+        }
+
+        // A seven-triangle cap in the stock cliff hides the space behind
+        // the book. Leave the native tree, its buffers and collision alone.
+        // The per-channel adapter only substitutes indices on this FPS frame.
+        private GameScene alcoveOwner;
+        private IndexBuffer alcoveOpening;
+        private AlcoveDraw[] alcoveDraws;
+        private VertexBuffer alcoveRim;
+        private Surface alcoveCollar;
+
+        private void PrepareOpening(GameScene scene, BiTreeRootNode cliff, float[] data)
+        {
+            IndexBuffer opening = AlcoveDraw.Open(cliff.IndexBuffer);
+            if (opening == null) return;
+            VertexBuffer lining = null;
+            try
+            {
+                // Refit the same 42 mouth triangles between their original
+                // inner edge and the enlarged chamber. Keep both seams exact.
+                Matrix axis = Matrix.CreateRotationY(-.57595865f);
+                Matrix into = Matrix.CreateTranslation(22,0,-9) * axis;
+                Matrix back = Matrix.Transpose(axis) * Matrix.CreateTranslation(-22,0,9);
+                for (int i=0; i<data.Length; i+=20)
+                {
+                    Vector3 p = Vector3.Transform(new Vector3(data[i],data[i+1],data[i+2]),into);
+                    if (p.Z < .7f) continue;
+                    Vector3 q = new Vector3(p.X*3.35f-1.3f,p.Y*2.46f+.14f,p.Z*4.61f-8.97f);
+                    if (p.Z <= 1.7f)
+                    {
+                        q = Vector3.Lerp(p,q,.5f);
+                        q.Z = .34f + .5f*(p.Z-1);
+                    }
+                    q = Vector3.Transform(q,back);
+                    data[i] = q.X; data[i+1] = q.Y; data[i+2] = q.Z;
+                }
+                lining = new VertexBuffer(cliff.VertexBuffer.GraphicsDevice,data.Length*4,BufferUsage.None);
+                lining.SetData<float>(data);
+                alcoveCollar = new Surface(cliff,new int[]{966,42},Matrix.Identity,
+                    new BoundingBox(new Vector3(-26.1f,-1.8f,6.3f),new Vector3(-16.5f,5,11.8f)));
+                alcoveCollar.AlcoveMaterial(lining,null);
+                alcoveOwner = scene;
+                alcoveDraws = new AlcoveDraw[3];
+                alcoveRim = lining;
+                alcoveOpening = opening;
+                lining = null;
+                opening = null;
+            }
+            finally
+            {
+                if (lining != null) lining.Dispose();
+                if (opening != null) opening.Dispose();
+            }
+        }
+
+        private sealed class AlcoveDraw : IRenderableObject
+        {
+            private static readonly FieldInfo QueueField = typeof(Scene).GetField(
+                "mRenderableObjects",BindingFlags.Instance | BindingFlags.NonPublic);
+            private static readonly Type NativeDraw = typeof(BiTreeModel).GetNestedType(
+                "RenderData",BindingFlags.NonPublic);
+            private readonly CastleDungeon room;
+            private readonly DataChannel channel;
+            private readonly IRenderableObject native;
+
+            private AlcoveDraw(CastleDungeon owner, DataChannel selected, IRenderableObject original)
+            {
+                room = owner;
+                channel = selected;
+                native = original;
+            }
+
+            internal static IndexBuffer Open(IndexBuffer source)
+            {
+                if (QueueField == null || NativeDraw == null ||
+                    source.IndexElementSize != IndexElementSize.SixteenBits ||
+                    source.BufferUsage != BufferUsage.None || source.SizeInBytes != 1179 * 6)
+                    return null;
+                IndexBuffer copy = null;
+                try
+                {
+                    short[] data = new short[1179 * 3];
+                    source.GetData<short>(data);
+                    // Collapse only 890..895 and 909, preserving every draw
+                    // range and start index in the renderer's spatial tree.
+                    for (int i=890; i<=909; ++i)
+                        if (i<=895 || i==909)
+                            data[3*i+1] = data[3*i+2] = data[3*i];
+                    copy = new IndexBuffer(source.GraphicsDevice,source.SizeInBytes,
+                        BufferUsage.None,source.IndexElementSize);
+                    copy.SetData<short>(data);
+                    IndexBuffer result = copy;
+                    copy = null;
+                    return result;
+                }
+                catch (InvalidOperationException) { return null; }
+                catch (NotSupportedException) { return null; }
+                finally { if (copy != null) copy.Dispose(); }
+            }
+
+            internal static bool Attach(CastleDungeon room, Scene scene, DataChannel channel)
+            {
+                int n = (int)channel;
+                if (n < 0 || n >= room.alcoveDraws.Length) return false;
+                System.Collections.Generic.List<IRenderableObject>[] slots =
+                    QueueField.GetValue(scene) as System.Collections.Generic.List<IRenderableObject>[];
+                if (slots == null || n >= slots.Length || slots[n] == null) return false;
+                BiTreeRootNode cliff = (BiTreeRootNode)room.alcoveOwner.Model.Trees[5];
+                // Before RenderScene, under the same channel lock used by
+                // AddRenderableObject. ClearObjects discards the frame entry.
+                lock (slots[n])
+                {
+                    for (int i=0; i<slots[n].Count; ++i)
+                    {
+                        IRenderableObject item = slots[n][i];
+                        AlcoveDraw prior = item as AlcoveDraw;
+                        if (prior != null) item = prior.native;
+                        if (item == null || item.GetType() != NativeDraw ||
+                            !Object.ReferenceEquals(item.Vertices,cliff.VertexBuffer) ||
+                            !Object.ReferenceEquals(item.Indices,cliff.IndexBuffer)) continue;
+                        AlcoveDraw draw = room.alcoveDraws[n];
+                        if (draw == null || !Object.ReferenceEquals(draw.native,item))
+                            room.alcoveDraws[n] = draw = new AlcoveDraw(room,channel,item);
+                        slots[n][i] = draw;
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            public IndexBuffer Indices
+            {
+                get { return room.alcoveOpening != null && RuntimeHooks.RenderActive &&
+                    LevelGeometryOverlay.HasRoom(room.alcoveOwner,channel) ? room.alcoveOpening : native.Indices; }
+            }
+            public int Effect { get { return native.Effect; } }
+            public int Technique { get { return native.Technique; } }
+            public int DepthTechnique { get { return native.DepthTechnique; } }
+            public int ShadowTechnique { get { return native.ShadowTechnique; } }
+            public VertexBuffer Vertices { get { return native.Vertices; } }
+            public VertexDeclaration VertexDeclaration { get { return native.VertexDeclaration; } }
+            public int VertexStride { get { return native.VertexStride; } }
+            public int VerticesHashCode { get { return native.VerticesHashCode; } }
+            public bool Cull(BoundingFrustum view) { return native.Cull(view); }
+            public void Draw(Effect effect, BoundingFrustum view) { native.Draw(effect,view); }
+            public void DrawShadow(Effect effect, BoundingFrustum view) { native.DrawShadow(effect,view); }
+        }
+
         private CastleDungeon(GameScene scene, string model)
         {
             if (model == RuneGate)
@@ -1613,6 +1809,7 @@ namespace MagickaFirstPerson
             if (model == MineAlcove)
             {
                 surfaces = AmbushAlcove(scene);
+                PrepareAlcove(scene);
                 return;
             }
             if (model == MineDrift)
@@ -1919,10 +2116,16 @@ namespace MagickaFirstPerson
         internal void Queue(Scene scene, DataChannel channel)
         {
             foreach (Surface surface in surfaces) scene.AddRenderableObject(channel, surface);
+            if (alcoveOpening != null && AlcoveDraw.Attach(this,scene,channel))
+                scene.AddRenderableObject(channel,alcoveCollar);
         }
 
-        // All graphics resources are borrowed from the native level.
-        public void Dispose() { }
+        public void Dispose()
+        {
+            if (alcoveRim != null) { alcoveRim.Dispose(); alcoveRim = null; }
+            if (alcoveOpening != null) { alcoveOpening.Dispose(); alcoveOpening = null; }
+            if (alcoveVertices != null) { alcoveVertices.Dispose(); alcoveVertices = null; }
+        }
 
         private sealed class Surface : IRenderableObject
         {
@@ -1977,7 +2180,24 @@ namespace MagickaFirstPerson
             public int Technique { get { return material.DiffuseTexture1 == null ? 0 : 1; } }
             public int DepthTechnique { get { return 4; } }
             public int ShadowTechnique { get { return -1; } }
-            public VertexBuffer Vertices { get { return root.VertexBuffer; } }
+            private VertexBuffer tiled;
+            internal void AlcoveMaterial(VertexBuffer copy, RenderDeferredEffect path)
+            {
+                if (path != null && path.DiffuseTexture0 != null)
+                {
+                    Matrix world = material.WorldTransform;
+                    material.FetchFromEffect(path);
+                    material.WorldTransform = world;
+                }
+                tiled = copy;
+                // With no tint the second texture wins. If a driver refuses
+                // readback, keep the first diffuse map instead of solid moss.
+                material.VertexColorEnabled = copy != null;
+                if (copy == null) material.DiffuseTexture1 = null;
+                material.EmissiveAmount0 = Math.Max(material.EmissiveAmount0,.14f);
+                material.EmissiveAmount1 = Math.Max(material.EmissiveAmount1,.10f);
+            }
+            public VertexBuffer Vertices { get { return tiled ?? root.VertexBuffer; } }
             public IndexBuffer Indices { get { return root.IndexBuffer; } }
             public VertexDeclaration VertexDeclaration { get { return root.VertexDeclaration; } }
             public int VertexStride { get { return root.VertexStride; } }
@@ -1986,6 +2206,7 @@ namespace MagickaFirstPerson
                 new Vector3(-22f,-4.5f,-28f), new Vector3(35f,5.1f,51f));
             public bool Cull(BoundingFrustum frustum)
             {
+                if (tiled != null && (tiled.IsDisposed || !RuntimeHooks.RenderActive)) return true;
                 return frustum.Contains(bounds) == ContainmentType.Disjoint;
             }
             public void Draw(Effect effect, BoundingFrustum frustum) { DrawRanges((RenderDeferredEffect)effect,false); }
