@@ -24,6 +24,13 @@ namespace MagickaFirstPerson
             return canUse;
         }
 
+        internal bool TryMeleePress()
+        {
+            if ((current & ~previous & Primary) == 0) return false;
+            melee = true;
+            return true;
+        }
+
         internal void Reset()
         {
             UseFallback = false;

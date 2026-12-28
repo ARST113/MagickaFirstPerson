@@ -113,6 +113,45 @@ internal static class PatchMagicka
         Console.WriteLine("KeyboardMouseController.GetMousePick: FPS ray fallback hook=1");
     }
 
+    private static MethodDefinition TriggerPicker(MethodDefinition input)
+    {
+        return input.DeclaringType.Methods.Single(m => m.Name == "FindInteractable" &&
+            m.Parameters.Count == 1 && m.Parameters[0].ParameterType.FullName == "JigLibX.Geometry.Segment&");
+    }
+
+    private static void InstallRearTrigger(MethodDefinition input, AssemblyDefinition mod, VariableDefinition usable)
+    {
+        var pick = TriggerPicker(input);
+        EnsureUnmodified(pick);
+        pick.Body.SimplifyMacros();
+        var distance = pick.Body.Instructions.Single(i =>
+            AimCall(i,"JigLibX.Geometry.Distance","PointSegmentDistanceSq"));
+        var locator = distance.Next.Next.Next;
+        if (distance.Previous.OpCode != OpCodes.Ldobj || locator.OpCode != OpCodes.Ldloca ||
+            !AimField(locator.Next,OpCodes.Ldfld,"Radius") ||
+            ((VariableDefinition)locator.Operand).VariableType.FullName != "Magicka.Levels.Locator")
+            throw new InvalidOperationException("Unexpected trigger distance");
+        var il = pick.Body.GetILProcessor();
+        il.InsertBefore(distance,il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(distance,il.Create(OpCodes.Ldloca,(VariableDefinition)locator.Operand));
+        il.InsertBefore(distance,il.Create(OpCodes.Ldfld,(FieldReference)locator.Next.Operand));
+        distance.Operand = input.Module.ImportReference(GetHook(mod,"TriggerDistance",4));
+        pick.Body.OptimizeMacros();
+
+        // Resolve only the final Shift branch, after this tick's native range checks.
+        var release = input.Body.Instructions.First(i =>
+            AimCall(i,"Magicka.GameLogic.Entities.Avatar","ForceReleased"));
+        var shift = release.Previous.Previous.Previous.Previous;
+        if (shift.OpCode != OpCodes.Ldloc || shift.Next.OpCode != OpCodes.Brfalse ||
+            ((VariableDefinition)shift.Operand).VariableType.MetadataType != MetadataType.Boolean ||
+            !AimCall(shift.Previous.Previous,"Magicka.GameLogic.GameStates.PlayState","get_IsInCutscene"))
+            throw new InvalidOperationException("Unexpected weapon guard");
+        il = input.Body.GetILProcessor();
+        var check = il.Create(OpCodes.Ldloc,usable);
+        il.InsertAfter(shift,check);
+        il.InsertAfter(check,il.Create(OpCodes.Call,input.Module.ImportReference(GetHook(mod,"ResolveRearPress",2))));
+    }
+
     private static void InstallNativeMouseRouting(MethodDefinition input, AssemblyDefinition mod)
     {
         input.Body.SimplifyMacros();
@@ -177,6 +216,7 @@ internal static class PatchMagicka
                             il.InsertAfter(routed, target);
                             il.InsertAfter(target, il.Create(OpCodes.Call,
                                 input.Module.ImportReference(GetHook(mod, "RouteUse", 2))));
+                            InstallRearTrigger(input,mod,local);
                             targetQueries++;
                         }
                     }
@@ -421,6 +461,82 @@ internal static class PatchMagicka
         AimMode(game,il,at);
         il.InsertBefore(at,il.Create(OpCodes.Call,m.Module.ImportReference(GetHook(mod,"DamageTaken",6))));
         m.Body.OptimizeMacros();
+    }
+
+    private const string WorldBars = "Magicka.GameLogic.UI.Healthbars/RenderData";
+    private const string WorldNumbers = "Magicka.GameLogic.UI.FloatingTextManager/RenderData";
+
+    private static void InstallWorldIndicators(AssemblyDefinition game, AssemblyDefinition mod)
+    {
+        var hook = game.MainModule.ImportReference(GetHook(mod,"VisibleWorldIndicators",10));
+        foreach (string type in new[] { WorldBars, WorldNumbers })
+        {
+            bool bars = type == WorldBars;
+            var prepare = GetMethod(game,type,"PreRenderUpdate",5);
+            var draw = GetMethod(game,type,"Draw",1);
+            EnsureUnmodified(prepare);
+            EnsureUnmodified(draw);
+            var owner = draw.DeclaringType;
+            var vp = prepare.Parameters[2];
+            if (vp.ParameterType.FullName != "Microsoft.Xna.Framework.Matrix&" ||
+                owner.Fields.Any(f => f.Name == "mFpsIndicatorProjection"))
+                throw new InvalidOperationException("Unexpected indicator projection in " + type);
+
+            // Each render-data channel owns its own camera matrix. Do not query
+            // the next logic frame's camera or read back an EffectParameter.
+            var matrix = new FieldDefinition("mFpsIndicatorProjection", FieldAttributes.Private,
+                ((ByReferenceType)vp.ParameterType).ElementType);
+            owner.Fields.Add(matrix);
+            var save = prepare.Body.GetILProcessor();
+            var entry = prepare.Body.Instructions.First();
+            save.InsertBefore(entry,save.Create(OpCodes.Ldarg_0));
+            save.InsertBefore(entry,save.Create(OpCodes.Ldarg,vp));
+            save.InsertBefore(entry,save.Create(OpCodes.Ldobj,matrix.FieldType));
+            save.InsertBefore(entry,save.Create(OpCodes.Stfld,matrix));
+
+            draw.Body.SimplifyMacros();
+            var il = draw.Body.GetILProcessor();
+            var code = draw.Body.Instructions;
+            var index = draw.Body.Variables[0];
+            var count = draw.Body.Variables[1];
+            var copies = code.Where(i => AimCall(i,"System.Array","Copy")).ToArray();
+            var advance = code.Single(i => i.OpCode == OpCodes.Ldloc && i.Operand == index &&
+                i.Next.OpCode == OpCodes.Ldc_I4 && (int)i.Next.Operand == 40 &&
+                i.Next.Next.OpCode == OpCodes.Add && i.Next.Next.Next.OpCode == OpCodes.Stloc &&
+                i.Next.Next.Next.Operand == index);
+            if (copies.Length != 4 || copies.Any(i => i.Previous.OpCode != OpCodes.Ldloc ||
+                i.Previous.Operand != count) || copies[3].Offset >= advance.Offset ||
+                !AimField(copies[3].Next.Next,OpCodes.Ldfld,"mEffect") ||
+                count.VariableType.MetadataType != MetadataType.Int32 ||
+                index.VariableType.MetadataType != MetadataType.Int32)
+                throw new InvalidOperationException("Unexpected indicator batch in " + type);
+
+            // Compact the four temporary arrays after Array.Copy and before
+            // uploading the effect. Skip empty batches via the native increment.
+            var at = copies[3].Next;
+            il.InsertBefore(at,il.Create(OpCodes.Ldarg_0));
+            il.InsertBefore(at,il.Create(OpCodes.Ldflda,matrix));
+            il.InsertBefore(at,il.Create(OpCodes.Ldloc,count));
+            il.InsertBefore(at,il.Create(OpCodes.Ldloc,index));
+            string[] fields = { bars ? "mHealthbarsToDraw" : "mNrOfNumbers",
+                "mWorldPositions","mBatchScales","mBatchColors",
+                bars ? "mBatchOffsets" : "mBatchValues",
+                bars ? "mBatchPositions" : null, bars ? null : "mBatchPositions" };
+            for (int j = 0; j < fields.Length; ++j)
+            {
+                if (fields[j] == null) { il.InsertBefore(at,il.Create(OpCodes.Ldnull)); continue; }
+                var field = owner.Fields.Single(f => f.Name == fields[j]);
+                if (field.FieldType.FullName != hook.Parameters[j + 3].ParameterType.FullName)
+                    throw new InvalidOperationException("Unexpected indicator field " + field.FullName);
+                il.InsertBefore(at,il.Create(OpCodes.Ldarg_0));
+                il.InsertBefore(at,il.Create(OpCodes.Ldfld,field));
+            }
+            il.InsertBefore(at,il.Create(OpCodes.Call,hook));
+            il.InsertBefore(at,il.Create(OpCodes.Stloc,count));
+            il.InsertBefore(at,il.Create(OpCodes.Ldloc,count));
+            il.InsertBefore(at,il.Create(OpCodes.Brfalse,advance));
+            draw.Body.OptimizeMacros();
+        }
     }
 
     private static void InstallLocalWorldHud(AssemblyDefinition game, MethodReference hook)
@@ -825,6 +941,32 @@ internal static class PatchMagicka
         il.InsertBefore(first,il.Create(OpCodes.Call,m.Module.ImportReference(hook)));
         m.Body.OptimizeMacros();
         Console.WriteLine("SpraySpell." + m.Name + " particle anchor=1");
+    }
+
+    private const string BlizzardDrawType = "Magicka.GameLogic.Entities.Abilities.SpecialAbilities.Blizzard/RenderData";
+    private static void InstallBlizzardSky(AssemblyDefinition game, AssemblyDefinition mod)
+    {
+        var m = GetMethod(game,BlizzardDrawType,"Draw",7);
+        EnsureUnmodified(m);
+        m.Body.SimplifyMacros();
+        var fog = m.DeclaringType.Fields.Single(f => f.Name == "mEffect" &&
+            f.FieldType.FullName == "PolygonHead.Effects.FogEffect");
+        var draw = m.Body.Instructions.Single(i => AimCall(i,
+            "Microsoft.Xna.Framework.Graphics.GraphicsDevice","DrawPrimitives"));
+        var get = draw.Previous.Previous.Previous.Previous;
+        if (!AimCall(get,"Microsoft.Xna.Framework.Graphics.Effect","get_GraphicsDevice") ||
+            !AimField(get.Previous,OpCodes.Ldfld,"mEffect") ||
+            draw.OpCode != OpCodes.Callvirt || draw.Previous.OpCode != OpCodes.Ldc_I4 ||
+            (int)draw.Previous.Operand != 2 || draw.Previous.Previous.OpCode != OpCodes.Ldc_I4 ||
+            (int)draw.Previous.Previous.Operand != 0 ||
+            !AimCall(get.Previous.Previous.Previous,"Microsoft.Xna.Framework.Graphics.EffectPass","Begin"))
+            throw new InvalidOperationException("Unexpected Blizzard pass layout");
+        var il = m.Body.GetILProcessor();
+        il.InsertBefore(draw,il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(draw,il.Create(OpCodes.Ldfld,fog));
+        draw.OpCode = OpCodes.Call;
+        draw.Operand = m.Module.ImportReference(GetHook(mod,"DrawBlizzardFog",5));
+        m.Body.OptimizeMacros();
     }
 
     private const string CastEffectType = "Magicka.GameLogic.Entities.AnimationActions.PlayEffect";
@@ -1434,6 +1576,7 @@ internal static class PatchMagicka
                 InstallAvatarOutlineHook(GetMethod(original,
                     "Magicka.GameLogic.Entities.Avatar", "Update", 2), hideBody);
                 InstallLocalWorldHud(original,original.MainModule.ImportReference(GetHook(mod,"HideLocalWorldHud",1)));
+                InstallWorldIndicators(original,mod);
                 InstallDamageCue(original,mod);
                 InstallItemWorldRenderHook(GetMethod(original,
                     "Magicka.GameLogic.Entities.Items.Pickable", "Update", 2), hideItem);
@@ -1443,6 +1586,7 @@ internal static class PatchMagicka
         InstallBeamVisual(original,mod);
                 InstallNearArcane(original,mod);
                 InstallThunderPulse(original,mod);
+                InstallBlizzardSky(original,mod);
                 InstallThunderCast(original,mod);
                 InstallBeamAim(original,mod);
                 InstallSprayAim(original,mod);
@@ -1476,6 +1620,9 @@ internal static class PatchMagicka
                     "Magicka.GameLogic.Controls.KeyboardMouseController", "Update", 2);
                 var mousePick = GetMethod(verified,
                     "Magicka.GameLogic.Controls.KeyboardMouseController", "GetMousePick", 4);
+                if (TriggerPicker(input).Body.Instructions.Count(i => AimCall(i,"MagickaFirstPerson.RuntimeHooks","TriggerDistance")) != 1 ||
+                    input.Body.Instructions.Count(i => AimCall(i,"MagickaFirstPerson.RuntimeHooks","ResolveRearPress")) != 1)
+                    throw new InvalidOperationException("Missing rear trigger guards");
                 var camera = GetMethod(verified, "Magicka.Graphics.MagickCamera", "Update", 2);
                 var character = GetMethod(verified,
                     "Magicka.GameLogic.Entities.Character", "UpdateRenderData", 3);
@@ -1485,6 +1632,8 @@ internal static class PatchMagicka
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","Update",2,"HideLocalWorldHud",1);
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","InternalDamage",5,"DamageTaken",1);
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Character/SelfShield","Update",2,"HideLocalWorldHud",1);
+                VerifyAim(verified,WorldBars,"Draw",1,"VisibleWorldIndicators",1);
+                VerifyAim(verified,WorldNumbers,"Draw",1,"VisibleWorldIndicators",1);
                 VerifyAim(verified,"Magicka.GameLogic.UI.IconRenderer","Update",2,"HideLocalWorldHud",1);
                 VerifyAim(verified,"Magicka.GameLogic.Spells.Railgun","Update",2,"BeginRailContact",1);
                 VerifyAim(verified,"Magicka.GameLogic.Spells.Railgun","Update",2,"EndRailContact",1);
@@ -1495,6 +1644,7 @@ internal static class PatchMagicka
                     throw new InvalidOperationException("Missing primary arcane impact guard");
                 VerifyAim(verified,AimRailType,"CastUpdate",3,"AimBeam",1);
                 VerifyAim(verified,ThunderType,"Execute",3,"ThunderPulse",1);
+                VerifyAim(verified,BlizzardDrawType,"Draw",7,"DrawBlizzardFog",1);
                 VerifyAim(verified,CastEffectType,"InternalExecute",2,"ThunderCastVisual",1);
                 VerifyAim(verified,SprayType,"Execute",2,"AimSpray",1);
                 VerifyAim(verified,SprayType,"Execute",2,"AimSprayArc",2);

@@ -390,6 +390,38 @@ namespace MagickaFirstPerson
             return sRenderActive && sRemapped && owner != null && Object.ReferenceEquals(owner, HudAvatar);
         }
 
+        // Native bars and floating numbers project their anchors even when W is
+        // negative. Filter only this draw's scratch batch. Retain the source
+        // channel so turning around or leaving FPS can reveal it immediately.
+        public static int VisibleWorldIndicators(ref Matrix viewProjection, int requested,
+            int first, int total, Vector3[] world, Vector3[] scales, Vector4[] colors,
+            Vector2[] details, Vector3[] bars, Vector2[] numbers)
+        {
+            if (!RenderActive || !sRemapped || (viewProjection.M14 == 0f &&
+                viewProjection.M24 == 0f && viewProjection.M34 == 0f)) return requested;
+
+            // The native last batch can copy inactive slots past the live count.
+            int count = Math.Min(requested, total - first);
+            int visible = 0;
+            for (int i = 0; i < count; ++i)
+            {
+                Vector4 clip;
+                Vector4.Transform(ref world[first + i], ref viewProjection, out clip);
+                // XNA depth is [0, W]. Keep labels that straddle a screen edge.
+                if (!(clip.W > 0f && clip.Z >= 0f && clip.Z <= clip.W)) continue;
+                if (visible != i)
+                {
+                    if (bars != null) bars[visible] = bars[i];
+                    else numbers[visible] = numbers[i];
+                    scales[visible] = scales[i];
+                    colors[visible] = colors[i];
+                    details[visible] = details[i];
+                }
+                ++visible;
+            }
+            return visible;
+        }
+
         private static volatile bool sGripped, sChantingMagick;
         internal static bool EscapePrompt { get { return sGripped; } }
         internal static bool MagickPrompt { get { return sChantingMagick; } }
@@ -414,6 +446,31 @@ namespace MagickaFirstPerson
         {
             if (!sButtonRoute || !sRemapped || !FpsLayout) return movePressed;
             return sButtons.RouteUse(movePressed, canUse);
+        }
+
+        // A trigger sphere can enclose the eye even after a 180 degree turn.
+        // Filter candidates before the picker ranks them, not the HUD strings.
+        private static bool sRearTrigger;
+        public static float TriggerDistance(Vector3 point, Segment ray, object controller, float radius)
+        {
+            float d = JigLibX.Geometry.Distance.PointSegmentDistanceSq(point, ray);
+            if (sButtonRoute && sRemapped && Object.ReferenceEquals(controller, sController) &&
+                !sButtons.UsePressed && d <= radius * radius &&
+                (point.X - ray.Origin.X) * ray.Delta.X +
+                (point.Z - ray.Origin.Z) * ray.Delta.Z < 0f)
+            {
+                sRearTrigger = true;
+                return float.PositiveInfinity;
+            }
+            return d;
+        }
+
+        // PollActions used the previous cursor. If this very press lost
+        // its target on a turn, take the native weapon branch immediately.
+        public static bool ResolveRearPress(bool shifted, bool usable)
+        {
+            return shifted || (sButtonRoute && sRemapped && sRearTrigger &&
+                !usable && sButtons.TryMeleePress());
         }
 
         // Native hint backgrounds use half the current fade alpha. Keep the
@@ -589,6 +646,7 @@ namespace MagickaFirstPerson
             MouseState mouse = Game.Instance.MouseState;
             bool left = mouse.LeftButton == ButtonState.Pressed;
             bool right = mouse.RightButton == ButtonState.Pressed;
+            sRearTrigger = false;
             sButtons.Update(sSwapCastMoveButtons ? right : left, sSwapCastMoveButtons ? left : right,
                 mouse.MiddleButton == ButtonState.Pressed || keys.IsKeyDown(Keys.C),
                 keys.IsKeyDown(Keys.V), keys.IsKeyDown(Keys.LeftShift),
@@ -1597,11 +1655,64 @@ namespace MagickaFirstPerson
             return target.ArcIntersect(out hit,origin,direction,range,angle,height);
         }
 
+        // Only Blizzard.RenderData.Draw uses this call. PolygonHead's post
+        // quad is at z=w=1. The FPS opaque pass leaves empty sky at 1.
+        public static void DrawBlizzardFog(GraphicsDevice device,
+            Microsoft.Xna.Framework.Graphics.PrimitiveType primitive, int start, int count,
+            PolygonHead.Effects.FogEffect fog)
+        {
+            PlayState state = RenderActive ? GameStateManager.Instance.CurrentState as PlayState : null;
+            if (state == null || !state.Initialized || state.IsPaused || state.IsInCutscene ||
+                device.DepthStencilBuffer == null || fog == null || !(fog.Alpha > 0f))
+            {
+                device.DrawPrimitives(primitive, start, count);
+                return;
+            }
+
+            float alpha = fog.Alpha;
+            bool enabled = device.RenderState.DepthBufferEnable;
+            bool write = device.RenderState.DepthBufferWriteEnable;
+            CompareFunction compare = device.RenderState.DepthBufferFunction;
+            try
+            {
+                // All opaque world pixels retain the native 180..240 fog.
+                device.RenderState.DepthBufferWriteEnable = false;
+                device.RenderState.DepthBufferEnable = true;
+                device.RenderState.DepthBufferFunction = CompareFunction.NotEqual;
+                device.DrawPrimitives(primitive, start, count);
+
+                // Reuse the two drifting snow samples and the unmodified
+                // fade envelope. Reduce only their peak over the sky.
+                try
+                {
+                    fog.Alpha = alpha * .42f;
+                    fog.CommitChanges();
+                    device.RenderState.DepthBufferWriteEnable = false;
+                    device.RenderState.DepthBufferEnable = true;
+                    device.RenderState.DepthBufferFunction = CompareFunction.Equal;
+                    device.DrawPrimitives(primitive, start, count);
+                }
+                finally
+                {
+                    fog.Alpha = alpha;
+                    fog.CommitChanges();
+                }
+            }
+            finally
+            {
+                device.RenderState.DepthBufferFunction = compare;
+                device.RenderState.DepthBufferEnable = enabled;
+                device.RenderState.DepthBufferWriteEnable = write;
+            }
+        }
+
         // cast_magick_direct starts magick_generic_2 on the hips half a
         // second before the strike. Two late white emitters cross the eye.
         // Leave the runes, other animations, target hit and lights alone.
         private static string sThunderCast;
         private static bool sThunderLogged;
+        private static bool sBlizzardLogged;
+        private static ParticleEmitterCollection sBlizzardOriginal, sBlizzardLimited;
         private static ParticleEmitterCollection sThunderOriginal, sThunderLimited;
 
         private static bool LocalThunder(ISpellCaster caster, Magicka.Network.NetworkState mode)
@@ -1622,10 +1733,11 @@ namespace MagickaFirstPerson
             return local == 1;
         }
 
-        private static ParticleEmitterCollection ThunderEmitters(ParticleEmitterCollection source)
+        private static ParticleEmitterCollection CastEmitters(ParticleEmitterCollection source,
+            bool blizzard, ref ParticleEmitterCollection original, ref ParticleEmitterCollection limited)
         {
             if (source == null || source.Count != 14) return null;
-            if (Object.ReferenceEquals(source, sThunderOriginal)) return sThunderLimited;
+            if (Object.ReferenceEquals(source, original)) return limited;
             const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
             Type type = typeof(ContinuousEmitter);
             ParticleEmitterCollection result = new ParticleEmitterCollection();
@@ -1643,14 +1755,14 @@ namespace MagickaFirstPerson
                     KeyedValue[] keys = alpha.GetValue(emitter) as KeyedValue[];
                     if (keys == null || keys.Length != 1 || keys[0].Value != 1f) return null;
                     keys = (KeyedValue[])keys.Clone();
-                    keys[0].Value = i == 12 ? .12f : .03f;
+                    keys[0].Value = blizzard ? (i == 12 ? .06f : .03f) : (i == 12 ? .12f : .03f);
                     alpha.SetValue(clone, keys);
                 }
                 result[i] = (ContinuousEmitter)clone;
             }
             // Keep the limited emitters' own random offsets advancing across casts.
-            sThunderOriginal = source;
-            return sThunderLimited = result;
+            original = source;
+            return limited = result;
         }
 
         public static void ThunderCastVisual(ISpellCaster caster, int hash,
@@ -1659,24 +1771,35 @@ namespace MagickaFirstPerson
             if (sAvatar == null || !Object.ReferenceEquals(caster, sAvatar)) return;
             try
             {
-                if (!(sAvatar.Magick is Magicka.GameLogic.Entities.Abilities.SpecialAbilities.Thunderbolt)) return;
-                sThunderCast = "context";
+                // cast_magick_global puts magick_generic on the head at t=0.
+                // Its last two emitters start at 1.8 s, after Blizzard.Execute.
+                bool snow = hash == 896624534 &&
+                    sAvatar.Magick is Magicka.GameLogic.Entities.Abilities.SpecialAbilities.Blizzard;
+                if (!snow && !(sAvatar.Magick is Magicka.GameLogic.Entities.Abilities.SpecialAbilities.Thunderbolt)) return;
+                if (!snow) sThunderCast = "context";
                 if (id.ID < 0 || id.Hash == 0 || !LocalThunder(caster, mode)) return;
-                sThunderCast = "template";
+                if (!snow) sThunderCast = "template";
                 Magicka.Graphics.EffectManager manager = Magicka.Graphics.EffectManager.Instance;
                 const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
                 VisualEffect[] pool = (VisualEffect[])manager.GetType().GetField("mEffects", hidden).GetValue(manager);
                 VisualEffect source;
                 if (pool == null || id.ID >= pool.Length || !manager.IsActive(ref id) ||
-                    !manager.TryGetEffect(hash, out source) || source.Duration != .6f ||
+                    !manager.TryGetEffect(hash, out source) || source.Duration != (snow ? 2f : .6f) ||
                     !Object.ReferenceEquals(source.Emitters, pool[id.ID].Emitters)) return;
-                ParticleEmitterCollection emitters = ThunderEmitters(source.Emitters);
+                ParticleEmitterCollection emitters = snow
+                    ? CastEmitters(source.Emitters, true, ref sBlizzardOriginal, ref sBlizzardLimited)
+                    : CastEmitters(source.Emitters, false, ref sThunderOriginal, ref sThunderLimited);
                 if (emitters == null) return;
                 object copy = pool[id.ID];
                 typeof(VisualEffect).GetField("mEmitters", hidden).SetValue(copy, emitters);
                 if (!manager.IsActive(ref id)) return;
                 pool[id.ID] = (VisualEffect)copy;
-                sThunderCast = "78/79";
+                if (!snow) sThunderCast = "78/79";
+                else if (!sBlizzardLogged)
+                {
+                    sBlizzardLogged = true;
+                    LogSpellProfileDiagnostic("Blizzard cast=78/79");
+                }
             }
             catch (Exception error) { LogError(error); }
         }
