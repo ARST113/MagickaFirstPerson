@@ -219,9 +219,17 @@ namespace FirstPersonMod.Research.Hands
         // starting/return key changes, with the original contact and follow-up.
         internal static SwordStroke Chill(float time, float contact, SwordCut cut, float fov)
         {
+            return LongBlade(time, contact, cut, fov, 6f, 18f);
+        }
+
+        internal static SwordStroke LongBlade(float time, float contact, SwordCut cut,
+            float fov, float degreesAt72, float limit)
+        {
             SwordStroke guard = Ready;
-            float tilt = MathHelper.Clamp(MathHelper.ToRadians(6f) +
-                .65f * (MathHelper.ToRadians(72f) - fov), 0f, MathHelper.ToRadians(18f));
+            float tilt = MathHelper.Clamp(MathHelper.ToRadians(degreesAt72) +
+                (degreesAt72 == 0f ? .95f : .65f) * (MathHelper.ToRadians(72f) - fov),
+                0f, MathHelper.ToRadians(limit));
+            if (tilt <= 0f) return Sample(time, contact, cut);
             guard.Blade = Vector3.TransformNormal(guard.Blade, Matrix.CreateRotationX(-tilt));
             return Sample(time, contact, cut, guard);
         }
