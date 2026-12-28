@@ -65,6 +65,8 @@ namespace MagickaFirstPerson
                     g.DrawString("Без движения взмахи чередуются.", label, ivory, 115, 407);
                     g.DrawString("Захват", key, gold, 23, 445);
                     g.DrawString("Часто нажимайте G, чтобы вырваться.", label, ivory, 115, 445);
+                    g.DrawString("Цель", key, gold, 23, 479);
+                    g.DrawString("Подойдите и нажмите V, когда она появится над прицелом.", label, ivory, 115, 479);
                 }
                 image.Save(data, System.Drawing.Imaging.ImageFormat.Png);
                 data.Position = 0;
@@ -153,7 +155,7 @@ namespace MagickaFirstPerson
                     if (magick != null) magick.Dispose();
                     owner = device;
                     sprites = new SpriteBatch(device);
-                    card = Make(device, 662, 490, null);
+                    card = Make(device, 662, 524, null);
                     escape = Make(device, 380, 36, "Часто нажимайте G, чтобы вырваться");
                     magick = Make(device, 44, 30, "G");
                     prompt = Make(device, 44, 30, "V");

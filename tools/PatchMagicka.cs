@@ -636,6 +636,34 @@ internal static class PatchMagicka
         }
     }
 
+    private const string DreamBoss = "Magicka.GameLogic.Entities.Bosses.Grimnir";
+
+    private static void InstallDreamArrival(AssemblyDefinition game, AssemblyDefinition mod)
+    {
+        var m = GetMethod(game,DreamBoss,"TeleportPlayers",1);
+        EnsureUnmodified(m);
+        m.Body.SimplifyMacros();
+        var il = m.Body.GetILProcessor();
+        var move = m.Body.Instructions.Single(i => AimCall(i,"JigLibX.Physics.Body","MoveTo"));
+        var body = move.Previous.Previous.Previous;
+        var ids = m.DeclaringType.Fields.Single(f => f.IsStatic && f.Name == "MINION_SPAWN_HASH");
+        if (!AimCall(body,"Magicka.GameLogic.Entities.Entity","get_Body") ||
+            !AimCall(body.Previous,"Magicka.GameLogic.Player","get_Avatar") ||
+            move.Previous.OpCode != OpCodes.Ldloc || move.Previous.Previous.OpCode != OpCodes.Ldloc ||
+            m.Parameters[0].ParameterType.MetadataType != MetadataType.Int32 ||
+            !(ids.FieldType is ArrayType) || ((ArrayType)ids.FieldType).Rank != 2)
+            throw new InvalidOperationException("Unexpected dream teleport layout");
+        // Preserve the very same player on stack while native MoveTo runs.
+        // Dead / inactive player branches keep targeting the loop increment.
+        il.InsertBefore(body,il.Create(OpCodes.Dup));
+        var after = move.Next;
+        il.InsertBefore(after,il.Create(OpCodes.Ldarg,m.Parameters[0]));
+        il.InsertBefore(after,il.Create(OpCodes.Ldsfld,ids));
+        AimMode(game,il,after);
+        il.InsertBefore(after,il.Create(OpCodes.Call,m.Module.ImportReference(GetHook(mod,"DreamArrival",4))));
+        m.Body.OptimizeMacros();
+    }
+
     private static void InstallMissileAim(AssemblyDefinition game, AssemblyDefinition mod)
     {
         var m = GetMethod(game,AimProjectileType,"CastUpdate",3);
@@ -1254,6 +1282,7 @@ internal static class PatchMagicka
                 InstallBeamAim(original,mod);
                 InstallSprayAim(original,mod);
                 InstallMissileAim(original,mod);
+                InstallDreamArrival(original,mod);
                 InstallPistolAim(original,mod);
                 var draw = GetMethod(original, "Magicka.Game", "Draw", 1);
                 var renderArgs = InstallReticleDrawHook(draw, hands);
@@ -1301,6 +1330,7 @@ internal static class PatchMagicka
                 VerifyAim(verified,SprayType,"Execute",2,"AimSprayArc",2);
                 VerifyAim(verified,SprayType,"CastUpdate",3,"AimSpray",1);
                 VerifyAim(verified,AimProjectileType,"CastUpdate",3,"AimMissile",1);
+                VerifyAim(verified,DreamBoss,"TeleportPlayers",1,"DreamArrival",1);
                 VerifyAim(verified,AimProjectileType,"CastUpdate",3,"IceVolleyVisual",1);
                 VerifyAim(verified,AimItemType,"Update",2,"AimSpacePistol",1);
                 Console.WriteLine("Verified vertical aim: 8 hooks, 6 methods");
