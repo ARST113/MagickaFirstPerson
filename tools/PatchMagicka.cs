@@ -303,6 +303,41 @@ internal static class PatchMagicka
         Console.WriteLine("AnimationActions.Move: FPS animation push suppression hook=1");
     }
 
+    private static void InstallNativeFocus(AssemblyDefinition game, AssemblyDefinition mod)
+    {
+        const string special = "Magicka.GameLogic.Entities.Abilities.SpecialAbilities.";
+        var hook = game.MainModule.ImportReference(GetHook(mod, "NativeFocusCamera", 1));
+        foreach (var method in new[] {
+            GetMethod(game, "Magicka.GameLogic.GameStates.PlayState", "BeginCutscene", 3),
+            GetMethod(game, "Magicka.GameLogic.Entities.Bosses.Grimnir", "UpdateBoss", 3),
+            GetMethod(game, special + "SummonDeath", "Execute", 1),
+            GetMethod(game, special + "Rain", "Execute", 0),
+            GetMethod(game, special + "Rain", "Update", 2),
+            GetMethod(game, special + "HealingRain", "Execute", 0),
+            GetMethod(game, special + "HealingRain", "Update", 2)
+        })
+        {
+            EnsureUnmodified(method);
+            var code = method.Body.Instructions;
+            var offset = code.Single(i => i.OpCode == OpCodes.Ldsfld &&
+                ((FieldReference)i.Operand).FullName ==
+                "Microsoft.Xna.Framework.Vector3 Magicka.Graphics.MagickCamera::CAMERAOFFSET");
+            var read = code.Single(i => i.OpCode == OpCodes.Callvirt &&
+                ((MethodReference)i.Operand).FullName ==
+                "Microsoft.Xna.Framework.Vector3 PolygonHead.Camera::get_Position()");
+            if (Math.Abs(read.Offset - offset.Offset) > 24 ||
+                (read.Previous.OpCode != OpCodes.Ldfld && read.Previous.OpCode != OpCodes.Callvirt) ||
+                (read.Previous.OpCode == OpCodes.Ldfld ?
+                    ((FieldReference)read.Previous.Operand).FieldType.FullName :
+                    ((MethodReference)read.Previous.Operand).ReturnType.FullName) !=
+                    "Magicka.Graphics.MagickCamera")
+                throw new InvalidOperationException("Unexpected camera source in " + method.FullName);
+            // Same stack signature, leave the game's own offset math intact.
+            read.OpCode = OpCodes.Call;
+            read.Operand = hook;
+        }
+    }
+
     private static void InstallCameraHook(MethodDefinition method, MethodReference hook)
     {
         EnsureUnmodified(method);
@@ -1123,6 +1158,18 @@ internal static class PatchMagicka
                     hintBody.Variables[3].VariableType.MetadataType != MetadataType.Single)
                     throw new InvalidOperationException("Unexpected tutorial placement");
                 var hudIl = hintBody.GetILProcessor();
+                // Picking up a spell book uses Position.Top (screen height - 90%).
+                var topMargin = hintBody.Instructions.Single(i => i.OpCode == OpCodes.Ldc_R4 &&
+                    (float)i.Operand == .9f && i.Previous.OpCode == OpCodes.Conv_R4 &&
+                    i.Previous.Previous.Operand is FieldReference &&
+                    ((FieldReference)i.Previous.Previous.Operand).FullName == "System.Int32 Microsoft.Xna.Framework.Point::Y");
+                var topY = hintBody.Instructions.SkipWhile(i => i != topMargin).First(i => i.OpCode == OpCodes.Stloc);
+                if (topY.Operand != hintBody.Variables[3] || topY.Previous.OpCode != OpCodes.Conv_R4)
+                    throw new InvalidOperationException("Unexpected spell-book hint placement");
+                hudIl.InsertBefore(topY, hudIl.Create(OpCodes.Ldloc, hintBody.Variables[0]));
+                hudIl.InsertBefore(topY, hudIl.Create(OpCodes.Ldloc, hintBody.Variables[1]));
+                hudIl.InsertBefore(topY, hudIl.Create(OpCodes.Call,
+                    original.MainModule.ImportReference(GetHook(mod, "TopHintY", 3))));
                 hudIl.InsertBefore(storeY, hudIl.Create(OpCodes.Ldloc, hintBody.Variables[0]));
                 hudIl.InsertBefore(storeY, hudIl.Create(OpCodes.Ldloc, hintBody.Variables[1]));
                 hudIl.InsertBefore(storeY, hudIl.Create(OpCodes.Call,
@@ -1155,6 +1202,7 @@ internal static class PatchMagicka
                 hintIl.InsertBefore(entry, hintIl.Create(OpCodes.Starg, hint.Parameters[2]));
                 InstallMousePickHook(GetMethod(original,
                     "Magicka.GameLogic.Controls.KeyboardMouseController", "GetMousePick", 4), pick);
+                InstallNativeFocus(original, mod);
                 InstallCameraHook(GetMethod(original, "Magicka.Graphics.MagickCamera", "Update", 2),
                     camera);
                 InstallBodyRenderHook(GetMethod(original,

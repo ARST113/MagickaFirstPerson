@@ -17,6 +17,7 @@ using Microsoft.Xna.Framework.Input;
 using PolygonHead;
 using PolygonHead.ParticleEffects;
 using Game = Magicka.Game;
+using GameItem = Magicka.GameLogic.Entities.Items.Item;
 
 namespace MagickaFirstPerson
 {
@@ -298,13 +299,29 @@ namespace MagickaFirstPerson
             return new Vector4(.30f, .29f, .27f, Math.Min(1f, 1.94f * original.W));
         }
 
-        // Position is the centre of the text box. The boss bar ends at y=32.
-        // Leave space for the frame and the icon even on single-line hints.
+        // Center the long native spell-book messages below both health bars.
+        // Narrow boxes that fit between the HUD and the right edge can stay high.
+        public static float TopHintY(float original, Vector2 size, Point screen)
+        {
+            if (!RenderActive) return original;
+            return HintCenter(original, size, screen, (screen.X-size.X)*.5f);
+        }
+
         public static float TutorialHintY(float original, Vector2 size, Point screen)
         {
             if (!RenderActive) return original;
+            return HintCenter(original, size, screen, screen.X*.95f-size.X);
+        }
+
+        internal static float HintCenter(float original, Vector2 size, Point screen, float left)
+        {
             float half = Math.Max(40f, size.Y * .5f);
-            float y = (float)Math.Ceiling(Math.Max(64f, screen.Y * .075f) + half);
+            float s = Math.Min(screen.X/1120f, screen.Y/720f);
+            float top = Math.Max(64f, screen.Y * .075f);
+            // CombatHud draws its shield at y=53..85 and one status to 112.
+            if (sCombatHud && left < 240f*s + 20f)
+                top = Math.Max(top, 112f*s + 18f);
+            float y = (float)Math.Ceiling(top + half);
             return y + half + 12f <= screen.Y ? y : original;
         }
 
@@ -2344,8 +2361,22 @@ namespace MagickaFirstPerson
                 String.Equals(state.Level.CurrentScene.Name, "wc_s2", StringComparison.OrdinalIgnoreCase))
                 return;
             string behaviour = CameraBehaviour.GetValue(camera, null).ToString();
+            // Some POIs and the Cult's spectator pans lock input without
+            // entering PlayState.BeginCutscene. Preserve all free-look shots.
+            bool pan = !state.IsInCutscene;
+            if (pan)
+            {
+                string name = state.Level.CurrentScene.Name;
+                bool cult = String.Equals(name, "mi_s5bf", StringComparison.OrdinalIgnoreCase);
+                bool lockedMove = camera.LockInput && behaviour == "MoveToTarget" &&
+                    (cult || String.Equals(name, "mi_s3", StringComparison.OrdinalIgnoreCase) ||
+                     String.Equals(name, "wc2_s1", StringComparison.OrdinalIgnoreCase) ||
+                     String.Equals(name, "ru_s3", StringComparison.OrdinalIgnoreCase));
+                if (!lockedMove && !(cult && behaviour == "FollowEntity" && camera.TargetEntity != null))
+                    return;
+            }
             Vector3 focus;
-            if (!PreferSpeaker(state.Level.CurrentScene.Name, behaviour) || !TrySpeakerFocus(state, out focus))
+            if (pan || !PreferSpeaker(state.Level.CurrentScene.Name, behaviour) || !TrySpeakerFocus(state, out focus))
             {
                 if (behaviour != "MoveToTarget" && behaviour != "FollowEntity") return;
                 focus = camera.GroundPosition;
@@ -2359,11 +2390,17 @@ namespace MagickaFirstPerson
             }
             Vector3 offset = focus - eye;
             float flat = offset.X*offset.X + offset.Z*offset.Z;
-            if (!(flat > 2.25f && flat < 40000f && Math.Abs(offset.Y) < 70f)) return;
-            float yaw = (float)Math.Atan2(offset.X, offset.Z);
-            float pitch = (float)Math.Atan2(offset.Y, Math.Sqrt(flat));
+            if (!(flat < 40000f && Math.Abs(offset.Y) < 70f)) return;
+            // The alchemist's camera_hole lies almost directly overhead.
+            bool hole = pan && String.Equals(state.Level.CurrentScene.Name, "wc2_s1",
+                StringComparison.OrdinalIgnoreCase);
+            if (!(flat > 2.25f) && !hole) return;
+            float yaw = flat > .25f ? (float)Math.Atan2(offset.X, offset.Z) : sYaw;
+            float pitch = flat > 2.25f || Math.Abs(offset.Y) > 2f ?
+                (float)Math.Atan2(offset.Y, Math.Sqrt(flat)) : 0f;
+            float limit = hole ? 1.32f : .52f;
             sYaw = CutsceneTurn(sYaw, yaw, delta);
-            sPitch = CutsceneTurn(sPitch, MathHelper.Clamp(pitch, -.52f, .52f), delta);
+            sPitch = CutsceneTurn(sPitch, MathHelper.Clamp(pitch, -limit, limit), delta);
             sHaveYaw = true;
 
             // The local eye -> move_chieftain line crosses house02. Use the
@@ -2904,6 +2941,166 @@ namespace MagickaFirstPerson
             }
         }
 
+        // Item.Update attaches the return spark to the hidden overhead spear.
+        // Its native axial spread is +/-1.4 m. A local emitter must not touch
+        // either the missile or the globally shared particle-zero template.
+        internal sealed class GungnirGlow : IParticleEmitter
+        {
+            private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+            private delegate Magicka.Network.NetworkState ReadMode();
+            private static GungnirGlow current;
+            private static bool failed;
+            private readonly WeakReference weapon;
+            private readonly ReadMode mode;
+            private Magicka.Graphics.VisualEffectReference token;
+            private readonly ContinuousEmitter normal, close;
+
+            private static readonly WeakReference gripItem = new WeakReference(null);
+            private static int gripTick;
+            private static Matrix gripPose;
+            private static float gripProjection;
+
+            internal static void Remember(GameItem item, Matrix grip, float projection)
+            {
+                lock (gripItem)
+                {
+                    if (!Object.ReferenceEquals(gripItem.Target, item)) gripItem.Target = item;
+                    gripPose = grip;
+                    gripProjection = projection;
+                    gripTick = Environment.TickCount;
+                }
+            }
+
+            // Convert the viewmodel socket and shaft into the world camera's
+            // projection. Do not retain world coordinates across camera turns.
+            private static bool AtGrip(GameItem item, Camera camera, out Matrix aligned)
+            {
+                aligned = Matrix.Identity;
+                Matrix grip;
+                float scale;
+                lock (gripItem)
+                {
+                    if (!Object.ReferenceEquals(gripItem.Target, item) ||
+                        unchecked((uint)(Environment.TickCount - gripTick)) > 150u) return false;
+                    grip = gripPose;
+                    scale = gripProjection * (float)Math.Tan(camera.Fov * .5f);
+                }
+                Vector3 look = camera.Direction;
+                Vector3 right = Vector3.Cross(look, Vector3.Up);
+                if (!(scale > .1f && scale < 6f && right.LengthSquared() > .001f)) return false;
+                right.Normalize();
+                Vector3 up = Vector3.Cross(right, look);
+                Vector3 p = grip.Translation + grip.Up * .18f;
+                if (!(p.Z < -.28f && p.Z > -4f)) return false;
+                Vector3 origin = camera.Position + ((right * p.X + up * p.Y) * (scale / -p.Z) + look) * .85f;
+                Vector3 shaft = (right * grip.Up.X + up * grip.Up.Y) * scale - look * grip.Up.Z;
+                if (!(shaft.LengthSquared() > .001f)) return false;
+                shaft.Normalize();
+                aligned = Matrix.CreateWorld(origin, shaft, Math.Abs(Vector3.Dot(shaft, up)) < .95f ? up : right);
+                return true;
+            }
+
+            private GungnirGlow(GameItem item, ReadMode read, ContinuousEmitter emitter)
+            {
+                weapon = new WeakReference(item);
+                mode = read;
+                normal = emitter;
+                close = (ContinuousEmitter)typeof(object).GetMethod("MemberwiseClone", Hidden).Invoke(emitter, null);
+                Scale("mParticlesPerSecond", .048f); // 120/s, six live at 50 ms
+                Scale("mPositionZOffset", .10f);
+                Scale("mSizeStartMin", .22f); Scale("mSizeStartMax", .22f);
+                Scale("mSizeEndMin", .22f); Scale("mSizeEndMax", .22f);
+                Scale("mValueMin", .45f); Scale("mValueMax", .45f);
+                Scale("mAlphaMin", .48f); Scale("mAlphaMax", .48f);
+            }
+
+            private void Scale(string name, float factor)
+            {
+                FieldInfo field = typeof(ContinuousEmitter).GetField(name, Hidden);
+                KeyedValue[] keys = (KeyedValue[])((KeyedValue[])field.GetValue(normal)).Clone();
+                for (int i = 0; i < keys.Length; ++i) keys[i].Value *= factor;
+                field.SetValue(close, keys);
+            }
+
+            private static bool Equipped(GameItem item, Avatar player)
+            {
+                return item != null && item.Attached && Object.ReferenceEquals(item.Owner, player) &&
+                    String.Equals(item.Name, "weapon_gungnr", StringComparison.OrdinalIgnoreCase) &&
+                    Object.ReferenceEquals(item, FirstPersonMod.Research.Hands.NativeGeometryProbe.EquippedItem(player, 0));
+            }
+
+            internal static void Bind(Avatar player)
+            {
+                if (failed) return;
+                try
+                {
+                    GameItem item = FirstPersonMod.Research.Hands.NativeGeometryProbe.EquippedItem(player, 0);
+                    // The original hides the model during flight, well before
+                    // the first nonzero key at 0.5 s. Bind once per throw.
+                    if (item == null || item.Visible || !Equipped(item, player)) return;
+                    Magicka.Graphics.EffectManager manager = Magicka.Graphics.EffectManager.Instance;
+                    if (current != null && Object.ReferenceEquals(current.weapon.Target, item) &&
+                        manager.IsActive(ref current.token)) return;
+                    Magicka.Graphics.VisualEffectReference id = (Magicka.Graphics.VisualEffectReference)
+                        typeof(GameItem).GetField("mPassiveAbilityEffect", Hidden).GetValue(item);
+                    VisualEffect[] pool = (VisualEffect[])manager.GetType().GetField("mEffects", Hidden).GetValue(manager);
+                    if (id.ID < 0 || id.ID >= pool.Length || id.Hash == 0 || !manager.IsActive(ref id)) return;
+                    Assembly game = typeof(Avatar).Assembly;
+                    Type network = game.GetType("Magicka.Network.NetworkManager");
+                    ReadMode read = (ReadMode)Delegate.CreateDelegate(typeof(ReadMode),
+                        network.GetProperty("Instance").GetValue(null, null), network.GetProperty("State").GetGetMethod());
+                    if (read() != Magicka.Network.NetworkState.Offline) return;
+                    int hash = (int)game.GetType("Magicka.Helper").GetMethod("GetHashCodeCustom")
+                        .Invoke(null, new object[] { "gungner" });
+                    VisualEffect template;
+                    if (!manager.TryGetEffect(hash, out template) || template.Emitters == null ||
+                        template.Emitters.Count != 1 || !Object.ReferenceEquals(template.Emitters, pool[id.ID].Emitters)) return;
+                    ContinuousEmitter spark = template.Emitters[0] as ContinuousEmitter;
+                    if (spark == null || (byte)typeof(ContinuousEmitter).GetField("mParticle", Hidden).GetValue(spark) != 0 ||
+                        !(bool)typeof(ContinuousEmitter).GetField("mHSV", Hidden).GetValue(spark)) return;
+                    GungnirGlow instance = new GungnirGlow(item, read, spark);
+                    instance.token = id;
+                    ParticleEmitterCollection local = new ParticleEmitterCollection();
+                    local.Add(instance);
+                    object copy = pool[id.ID];
+                    typeof(VisualEffect).GetField("mEmitters", Hidden).SetValue(copy, local);
+                    if (!manager.IsActive(ref id)) return;
+                    pool[id.ID] = (VisualEffect)copy;
+                    current = instance;
+                }
+                catch (Exception error) { failed = true; LogError(error); }
+            }
+
+            public void Update(float dt, float prev, float now, float time, float last, ref Matrix pose, ref Matrix oldPose)
+            {
+                GameItem item = weapon.Target as GameItem;
+                if (current == this && RenderActive && sRemapped && sSavedCamera != null &&
+                    sAvatar != null && !sAvatar.Dead && Equipped(item, sAvatar) &&
+                    mode() == Magicka.Network.NetworkState.Offline &&
+                    Vector3.DistanceSquared(pose.Translation, sSavedCamera.Position) < 9f)
+                {
+                    Matrix aligned;
+                    if (HandsRenderAllowed && AtGrip(item, sSavedCamera, out aligned))
+                    {
+                        Matrix previous = aligned;
+                        close.Update(dt, prev, now, time, last, ref aligned, ref previous);
+                    }
+                    else close.Update(dt, prev, now, time, last, ref pose, ref oldPose);
+                    return;
+                }
+                normal.Update(dt, prev, now, time, last, ref pose, ref oldPose);
+            }
+        }
+
+        // A few native systems recover the game focus by subtracting
+        // CAMERAOFFSET from Position. CameraPose overrides only the eye.
+        public static Vector3 NativeFocusCamera(Magicka.Graphics.MagickCamera camera)
+        {
+            if (RenderActive && Object.ReferenceEquals(camera, sSavedCamera))
+                return camera.GroundPosition + Magicka.Graphics.MagickCamera.CAMERAOFFSET;
+            return camera.Position;
+        }
+
         public static void CameraPose(Camera camera, DataChannel channel, float deltaTime)
         {
             try
@@ -2958,7 +3155,9 @@ namespace MagickaFirstPerson
                     sAvatar.Capsule.Radius * 0.35f, 2.5f);
                 if (sLecture && state.IsInCutscene && IsLectureHall(state)) position += LectureLean;
                 Vector3 shot = Vector3.Zero;
-                if (state.IsInCutscene) FrameCutscene(state, fpsCamera, ref position, deltaTime, ref shot);
+                if (state.IsInCutscene || (!sCaptureMouse && fpsCamera != null &&
+                    (fpsCamera.LockInput || fpsCamera.TargetEntity != null)))
+                    FrameCutscene(state, fpsCamera, ref position, deltaTime, ref shot);
                 float cp = (float)Math.Cos(sPitch);
                 Vector3 look = new Vector3((float)Math.Sin(sYaw) * cp,
                     (float)Math.Sin(sPitch), (float)Math.Cos(sYaw) * cp);
@@ -2979,6 +3178,7 @@ namespace MagickaFirstPerson
 #endif
                 sRenderActive = true;
                 FairyGlow.Bind(sAvatar);
+                GungnirGlow.Bind(sAvatar);
                 // Caller immediately executes PolygonHead.Camera.Update and
                 // refreshes all three XNA camera state buffers and frusta.
             }

@@ -636,6 +636,7 @@ namespace FirstPersonMod.Research.Hands
                 Matrix grip = stroke.Transform(
                     NativeFirstPersonAnimation.CameraRotation(sAnimationPose.RightHand.Rotation),
                     sAnimationPose.RightHand.Translation);
+                if (IsGungnir(weapon)) RuntimeHooks.GungnirGlow.Remember(weapon, grip, projection.M22);
                 rightView = sRight.GripSpace * grip;
                 Matrix model = weapon.Transform;
                 Vector3 axis = weapon.AttachAbsoluteTransform.Translation - model.Translation;
