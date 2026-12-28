@@ -78,7 +78,7 @@ namespace MagickaFirstPerson
                     string hit = RuntimeHooks.Swapped ? "ПКМ" : "ЛКМ";
                     string cast = RuntimeHooks.Swapped ? "ЛКМ" : "ПКМ";
                     string[] keys = { "WASD", "Пробел", "V", "Ctrl", "Tab", "F8 / F9",
-                        hit, cast, "Shift + "+cast, "C / СКМ", "G", "Колесо" };
+                        hit, cast, RuntimeHooks.DialProfile ? "Z / X2" : "Shift + "+cast, "C / СКМ", "G", "Колесо" };
                     string[] labels = { "Движение", "Прыжок", "Взаимодействие", "Блок",
                         "Инвентарь", "Камера / руки", "Удар или чары оружия", "Чары вперёд",
                         "По площади", "На себя", "Магика / усиление", "Рецепты магик" };
@@ -100,7 +100,7 @@ namespace MagickaFirstPerson
                     {
                         g.DrawLine(border, 26, 516, width-26, 516);
                         g.DrawString("Shift", key, gold, 23, 527);
-                        g.DrawString("С Q E R F выбирает верхний ряд. Боковая X2 — площадь.", label, ivory, 115, 527);
+                        g.DrawString("С Q E R F выбирает верхний ряд, с "+cast+" — площадь.", label, ivory, 115, 527);
                         g.DrawString("X / X1", key, gold, 23, 558);
                         g.DrawString("Держите, укажите стихию мышью и отпустите.", label, ivory, 115, 558);
                         g.DrawString("Для серии нажимайте ЛКМ. ПКМ закрывает круг.", label, ivory, 115, 586);

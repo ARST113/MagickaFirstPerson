@@ -2454,6 +2454,28 @@ namespace MagickaFirstPerson
                 backOnly = true;
                 return this;
             }
+            // Only used on opaque, single-material spans. For the upper castle
+            // stonework UV0 and UV1 are identical. Its tint is zero but the
+            // layer weight is one. Preserve the wall maps, not the marble.
+            internal Surface OpaqueLayer(bool second)
+            {
+                if (second)
+                {
+                    material.DiffuseTexture0 = material.DiffuseTexture1;
+                    material.NormalTexture0 = material.NormalTexture1;
+                    material.MaterialTexture0 = material.MaterialTexture1;
+                    material.DiffuseColor0 = material.DiffuseColor1;
+                    material.SpecAmount0 = material.SpecAmount1;
+                    material.SpecPower0 = material.SpecPower1;
+                    material.NormalPower0 = material.NormalPower1;
+                    material.Reflectiveness0 = material.Reflectiveness1;
+                    material.EmissiveAmount0 = Math.Max(material.EmissiveAmount0,material.EmissiveAmount1);
+                }
+                material.DiffuseTexture1 = null;
+                material.DiffuseTexture0AlphaDisabled = true;
+                material.AlphaMask0Enabled = false;
+                return WithoutVertexTint();
+            }
             internal Surface WithoutVertexTint()
             {
                 // This material is a local value copy. Keep the game's

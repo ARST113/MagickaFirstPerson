@@ -939,7 +939,8 @@ namespace MagickaFirstPerson
             bool self = mouse.MiddleButton == ButtonState.Pressed || keys.IsKeyDown(Keys.C);
             bool use = keys.IsKeyDown(Keys.V);
             bool shift = keys.IsKeyDown(Keys.LeftShift);
-            bool area = DialProfile && mouse.XButton2 == ButtonState.Pressed;
+            bool area = DialProfile && (keys.IsKeyDown(Keys.Z) ||
+                mouse.XButton2 == ButtonState.Pressed);
             if (DialProfile)
             {
                 int physical = (keys.IsKeyDown(Keys.D1) ? 1 : 0) | (keys.IsKeyDown(Keys.D2) ? 2 : 0) |
@@ -982,6 +983,7 @@ namespace MagickaFirstPerson
         // Render bridges (sky, two-sided culling) must survive interaction,
         // dialogue and cutscenes even when locomotion input is suspended.
         private static volatile bool sRenderActive;
+        private static volatile bool sMineFallView;
         private static volatile bool sHandsCasting;
         private static volatile bool sHandsAttacking;
         private static volatile float sHandsMovementAmount;
@@ -1792,7 +1794,7 @@ namespace MagickaFirstPerson
         public static bool HideThirdPersonBody(object character)
         {
             return sEnabled && sRemapped && sAvatar != null &&
-                Object.ReferenceEquals(character, sAvatar);
+                Object.ReferenceEquals(character, sAvatar) && !sMineFallView;
         }
 
         // Pickable.Update runs on the logic thread. Do not base the choice
@@ -2872,6 +2874,7 @@ namespace MagickaFirstPerson
                 sRestorePending = false;
             }
             sRemapped = false;
+            sMineFallView = false;
             sAuthorityBody = null;
             if (!sRestorePending) sController = null;
             sAvatar = null;
@@ -3464,7 +3467,7 @@ namespace MagickaFirstPerson
             private static ReadMode mode;
             private static bool failed;
 
-            private static bool Local()
+            internal static bool Local()
             {
                 if (failed || Game.Instance.PlayerCount != 1) return false;
                 if (mode == null)
@@ -4229,6 +4232,54 @@ namespace MagickaFirstPerson
             return camera.Position;
         }
 
+        // mi_s4 has a high walkway above a pit and a SECOND bridge that
+        // drops below the static level. Only leave the eye once the whole
+        // capsule has passed the level and cannot land on a moving part.
+        private static readonly string[] sMineExclusions =
+            { "IsTouchingGround", "IsFlying", "IsInWater", "IsPushed" };
+        private static bool BelowMineBridge(PlayState state, Avatar player, float head)
+        {
+            if (state.Level == null || state.IsInCutscene || !state.Initialized || !sCaptureMouse)
+                return false;
+            Magicka.Levels.GameScene scene = state.Level.CurrentScene;
+            if (scene == null || !String.Equals(scene.Name,"mi_s4",StringComparison.OrdinalIgnoreCase) ||
+                scene.LevelModel == null || scene.CollisionSkin == null ||
+                scene.LevelModel.AnimatedLevelParts == null) return false;
+            Vector3 p = player.Position;
+            float top = p.Y + head;
+            if (!(top < scene.CollisionSkin.WorldBoundingBox.Min.Y) || player.IsLevitating ||
+                player.IsInAEvent || player.Body == null ||
+                (!(player.CurrentState is Magicka.GameLogic.Entities.CharacterStates.IdleState) &&
+                 !(player.CurrentState is Magicka.GameLogic.Entities.CharacterStates.MoveState))) return false;
+            Vector3 v = player.Body.Velocity;
+            if (!(v.Y < -20f) || !SpireView.Local()) return false;
+            // CharacterBody is internal. These are native contact samples,
+            // read only during a deep fall. Missing fields disable the option.
+            object body = player.Body;
+            Type type = body.GetType();
+            PropertyInfo contact = type.GetProperty("LastPositionOnGround");
+            if (contact == null) return false;
+            Vector3 last = (Vector3)contact.GetValue(body,null);
+            if (!(last.X > 4f && last.X < 18f && last.Z > -87f && last.Z < -61f &&
+                  last.Y > 5f && last.Y < 10f && last.Y - p.Y > 20f)) return false;
+            foreach (string flag in sMineExclusions)
+            {
+                PropertyInfo property = type.GetProperty(flag);
+                if (property == null || (bool)property.GetValue(body,null)) return false;
+            }
+            foreach (Magicka.Levels.AnimatedLevelPart part in scene.LevelModel.AnimatedLevelParts.Values)
+            {
+                if (part == null || part.CollisionSkin == null) continue;
+                BoundingBox box = part.CollisionSkin.WorldBoundingBox;
+                if (top < box.Min.Y) continue;
+                Vector3 end = p + v * ((top-box.Min.Y) / -v.Y);
+                if (Math.Min(p.X,end.X) <= box.Max.X + 1f && Math.Max(p.X,end.X) >= box.Min.X - 1f &&
+                    Math.Min(p.Z,end.Z) <= box.Max.Z + 1f && Math.Max(p.Z,end.Z) >= box.Min.Z - 1f)
+                    return false;
+            }
+            return true;
+        }
+
         public static void CameraPose(Camera camera, DataChannel channel, float deltaTime)
         {
             try
@@ -4253,6 +4304,7 @@ namespace MagickaFirstPerson
                         camera.FarPlaneDistance = sOriginalFar;
                         sSavedCamera = null;
                     }
+                    sMineFallView = false;
                     sDrawActive = false;
                     sRenderActive = false;
                     return;
@@ -4279,6 +4331,18 @@ namespace MagickaFirstPerson
                 // below its head top and clear of low indoor ceilings.
                 float head = sAvatar.Capsule.Length * 0.5f +
                     sAvatar.Capsule.Radius;
+                sMineFallView = BelowMineBridge(state,sAvatar,head);
+                if (sMineFallView)
+                {
+                    // MagickCamera.Update just assigned native position and FOV.
+                    // Keep the edge planes disabled while the player is alive.
+                    camera.Direction = sOriginalCameraDirection;
+                    camera.Up = sOriginalCameraUp;
+                    camera.NearPlaneDistance = sOriginalNear;
+                    camera.FarPlaneDistance = sOriginalFar;
+                    sDrawActive = sRenderActive = false;
+                    return;
+                }
                 position.Y += MathHelper.Clamp(head + sEyeOffsetFromHead,
                     sAvatar.Capsule.Radius * 0.35f, 2.5f);
                 if (sLecture && state.IsInCutscene && IsLectureHall(state)) position += LectureLean;
