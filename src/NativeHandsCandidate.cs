@@ -449,6 +449,54 @@ namespace FirstPersonMod.Research.Hands
             return SwordStroke.LongBlade(time, contact, cut, ViewmodelFovRadians, tilt, 41f);
         }
 
+        private static object spellCutClip;
+        private static float spellContact;
+
+        private static bool SpellCutClip(Avatar avatar, Item weapon)
+        {
+            if (!(avatar.CurrentState is CastState) ||
+                avatar.CastType != Magicka.GameLogic.Spells.CastType.Weapon) return false;
+            switch (weapon.WeaponClass)
+            {
+                case Magicka.WeaponClass.Slash_Fast:
+                case Magicka.WeaponClass.Slash_Medium:
+                case Magicka.WeaponClass.Slash_Slow:
+                case Magicka.WeaponClass.Thrust_Fast:
+                case Magicka.WeaponClass.Thrust_Medium:
+                case Magicka.WeaponClass.Thrust_Slow:
+                    break;
+                default: return false;
+            }
+            // cast_sword itself only enchants the blade. For these four
+            // release clips SpellCharged is consumed well before contact.
+            switch (avatar.CurrentAnimation)
+            {
+                case Magicka.Animations.cast_sword_projectile:
+                case Magicka.Animations.cast_sword_lightning:
+                case Magicka.Animations.cast_sword_railgun:
+                case Magicka.Animations.cast_sword_spray: return true;
+                default: return false;
+            }
+        }
+
+        private static float ReleaseMarker(Avatar avatar)
+        {
+            // Projectile and barrier effects fire in CastSpell.Kill ->
+            // AnimationEnd. Instant weapon effects fire on InternalExecute.
+            bool delayed = avatar.CurrentAnimation == Magicka.Animations.cast_sword_projectile;
+            FieldInfo marker = delayed ? damageEnd : damageStart;
+            AnimationAction[] actions = actionList == null ? null :
+                actionList.GetValue(avatar) as AnimationAction[];
+            if (marker != null && actions != null)
+                foreach (AnimationAction action in actions)
+                    if (action is CastSpell)
+                    {
+                        float at = (float)marker.GetValue(action);
+                        if (at >= .15f && at <= .72f) return at;
+                    }
+            return delayed ? .45f : .27f;
+        }
+
         // Follow the current attack clip. Clicks during dialogue and interaction
         // never enter AttackState and must not trigger a viewmodel swing.
         private static SwordStroke Swing(Avatar avatar, Type stateType, Item weapon)
@@ -457,6 +505,37 @@ namespace FirstPersonMod.Research.Hands
             XNAnimation.Controllers.AnimationController controller = avatar.AnimationController;
             bool attack = sWeapon != null && !avatar.WieldingGun && !avatar.Dead && controller != null &&
                 stateType != null && stateType == sNativeAttackStateType && controller.AnimationClip != null;
+            if (!attack && !spear && sWeapon != null && weapon != null && !avatar.WieldingGun &&
+                !avatar.Dead && controller != null && controller.AnimationClip != null &&
+                controller.AnimationClip.Duration > .001f)
+            {
+                // CrossFade runs the outgoing clip; its actions do not yet
+                // belong to the incoming spell. Follow the active clip clock
+                // even during slow motion, never a mouse-down timer.
+                bool release = !controller.CrossFadeEnabled && SpellCutClip(avatar,weapon);
+                bool settle = controller.CrossFadeEnabled && spellCutClip != null &&
+                    Object.ReferenceEquals(spellCutClip,controller.AnimationClip) &&
+                    (avatar.CurrentAnimation == Magicka.Animations.idle ||
+                     avatar.CurrentAnimation == Magicka.Animations.move_walk);
+                if (release || settle)
+                {
+                    if (release && !Object.ReferenceEquals(spellCutClip,controller.AnimationClip))
+                    {
+                        spellCutClip = controller.AnimationClip;
+                        spellContact = ReleaseMarker(avatar);
+                    }
+                    timedClip = null;
+                    recoilStart = null;
+                    SwordStroke guard = BladeMotion(weapon,0f,.4f);
+                    SwordStroke slash = SwordStroke.Discharge(guard,
+                        controller.Time/controller.AnimationClip.Duration,spellContact);
+                    // ShieldSpell can leave CastState before the clip ends.
+                    if (settle) slash = SwordStroke.Recover(slash,guard,
+                        controller.CrossFadeTime/Math.Max(.001f,controller.CrossFadeDuration));
+                    return slash;
+                }
+            }
+            spellCutClip = null;
             bool recoil = attack && avatar.CurrentAnimation == Magicka.Animations.attack_recoil;
             if (!recoil) recoilStart = null;
             if (!attack || controller.CrossFadeEnabled || recoil)
@@ -831,6 +910,9 @@ namespace FirstPersonMod.Research.Hands
                 DrawViewmodelGeometry(device, projection, staffVisual,
                     weaponVisual, leftView, rightView, staff, weapon,
                     sAnimationPose.Visibility);
+                if (swordHand && weapon != null && !avatar.Dead && avatar.NormalizedHitPoints > 0f &&
+                    (!IsGungnir(weapon) || weapon.Visible))
+                    sWeapon.DrawCharge(weapon, weaponVisual, projection, sAnimationPose.Visibility);
             }
             finally
             {
@@ -1087,6 +1169,7 @@ namespace FirstPersonMod.Research.Hands
             sLeft = null;
             sRight = null;
             timedClip = null;
+            spellCutClip = null;
             recoilStart = null;
             lock (tipLock) { tipOwner = null; tipItem = null; }
             sStaff = null;

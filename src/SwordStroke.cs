@@ -143,6 +143,41 @@ namespace FirstPersonMod.Research.Hands
             return Curve(hit,hit,ready,ready,MathHelper.Clamp(time,0f,1f));
         }
 
+        // The sword's spell marker, rather than a damage window, is the
+        // contact here. Lift beside the head, sweep through the sight and
+        // recover low on the right so the spell stays visible.
+        internal static SwordStroke Discharge(SwordStroke guard, float time, float contact)
+        {
+            if (!(time > 0f && time < 1f)) return guard;
+            float lift = contact*.54f;
+            SwordStroke high = new SwordStroke(.67f,.073f,-.964f, .083f,.984f,.053f, .88f,.34f);
+            if (time < lift) return Curve(guard,guard,high,high,time/lift);
+
+            // The hilt and wrist lead the tip. At release, a point 0.76
+            // units along the edge lies exactly on the centre ray.
+            SwordStroke hit = new SwordStroke(.202f,-.275f,-1.285f, -.266f,.362f,-.894f, 2.13f,.96f);
+            SwordStroke lead = new SwordStroke(.445f,-.036f,-1.14f, -.06f,.89f,-.46f, 1.49f,.81f);
+            float swing = contact-lift;
+            if (time < contact) return Curve(high,high,lead,hit,(time-lift)/swing);
+
+            // Continue the grip and the angular velocity through the marker.
+            float brake = Math.Min(.137f,swing*.84f);
+            SwordStroke low = new SwordStroke(.013f,-.59f,-1.17f, -.52f,-.53f,-.67f, 2.95f,.84f);
+            if (time < contact+brake)
+            {
+                float k = brake/swing;
+                SwordStroke through = hit;
+                through.Grip += (hit.Grip-lead.Grip)*k;
+                through.Blade += (hit.Blade-lead.Blade)*k;
+                through.Roll += (hit.Roll-lead.Roll)*k;
+                through.Reach += (hit.Reach-lead.Reach)*k;
+                return Curve(hit,through,low,low,(time-contact)/brake);
+            }
+            float settle = Math.Min(.285f,1f-contact-brake);
+            SwordStroke tuck = new SwordStroke(.75f,-.59f,-.985f, .43f,.12f,-.89f, 1.35f,.2f);
+            return Curve(low,low,tuck,guard,Ease((time-contact-brake)/settle));
+        }
+
         // weapon_warhammer only. The flat face on the local -Z side
         // leads this compact overhand blow.
         internal static SwordStroke Hammer(float time, float contact)

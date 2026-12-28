@@ -4,6 +4,7 @@ using G = System.Drawing;
 using G2 = System.Drawing.Drawing2D;
 using Magicka.GameLogic.Entities;
 using Magicka.GameLogic.Entities.CharacterStates;
+using Magicka.GameLogic.Entities.Items;
 using Magicka.GameLogic.Spells;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -26,7 +27,7 @@ namespace MagickaFirstPerson
             committed = 0;
             try
             {
-                int value = Snapshot(avatar);
+                int value = Snapshot(avatar.SpellQueue);
                 if (value <= 0) return;
                 WeakReference current = caster;
                 if (current == null || !Object.ReferenceEquals(current.Target, avatar))
@@ -38,9 +39,8 @@ namespace MagickaFirstPerson
 
         // A transient read interrupted by a cast/merge must not manufacture a
         // new slot. The next frame will sample the resolved list again.
-        private static int Snapshot(Avatar avatar)
+        private static int Snapshot(Magicka.StaticList<Spell> slots)
         {
-            Magicka.StaticList<Spell> slots = avatar.SpellQueue;
             if (slots == null) return 0;
             int n = slots.Count, packed = 0;
             if (n < 0 || n > 5) return -1;
@@ -54,10 +54,26 @@ namespace MagickaFirstPerson
                 if (slots.Count != n) return -1;
                 for (int i=0; i<n; ++i)
                     if ((int)slots[i].Element != 1 << SpellSlots.Tile(packed,i)) return -1;
-                return packed;
+                return slots.Count == n ? packed : -1;
             }
             catch (IndexOutOfRangeException) { return -1; }
             catch (ArgumentOutOfRangeException) { return -1; }
+        }
+
+        // A weapon can be charged by other spells, dropped, or emptied.
+        // Never infer its state from clicks or cast type.
+        private static int WeaponSnapshot(Avatar avatar)
+        {
+            Attachment[] gear = avatar.Equipment;
+            if (gear == null || gear.Length == 0) return 0;
+            Attachment hand = gear[0];
+            Item item = hand == null ? null : hand.Item;
+            if (item == null || !item.SpellCharged) return 0;
+            Magicka.StaticList<Spell> slots = item.SpellList;
+            int packed = Snapshot(slots);
+            return packed > 0 && item.SpellCharged && Object.ReferenceEquals(item.SpellList,slots) &&
+                Object.ReferenceEquals(avatar.Equipment,gear) && Object.ReferenceEquals(gear[0],hand) &&
+                Object.ReferenceEquals(hand.Item,item) ? packed : 0;
         }
 
         private static bool Holding(Avatar avatar)
@@ -78,11 +94,47 @@ namespace MagickaFirstPerson
             failed = false;
         }
 
+        private const int WeaponTop = 200;
+        private static void MakeWeaponPlate(G.Graphics g, int count)
+        {
+            G2.GraphicsState previousState = g.Save();
+            g.TranslateTransform(0,WeaponTop+(count-1)*60);
+            int w = SpellSlots.WeaponWidth(count);
+            G.Point[] frame = {
+                new G.Point(3,30), new G.Point(18,5), new G.Point(w-20,5),
+                new G.Point(w-9,11), new G.Point(w-3,30), new G.Point(w-9,49),
+                new G.Point(w-20,55), new G.Point(18,55)
+            };
+            using (G2.LinearGradientBrush body = new G2.LinearGradientBrush(
+                new G.Rectangle(0,0,w,60), G.Color.FromArgb(239,47,45,73), G.Color.FromArgb(237,10,11,24),90f))
+            using (G.Pen shadow = new G.Pen(G.Color.FromArgb(218,8,7,17),4f))
+            using (G.Pen rim = new G.Pen(G.Color.FromArgb(186,191,236),1.4f))
+            using (G.Pen silver = new G.Pen(G.Color.FromArgb(199,226,255),1.6f))
+            using (G.Brush bevel = new G.SolidBrush(G.Color.FromArgb(137,170,216)))
+            using (G.Pen handle = new G.Pen(G.Color.FromArgb(161,99,47),5f))
+            using (G.Pen guard = new G.Pen(G.Color.FromArgb(255,209,124),3f))
+            {
+                g.DrawPolygon(shadow,frame);
+                g.FillPolygon(body,frame);
+                g.DrawPolygon(rim,frame);
+                g.DrawLine(handle,16,45,25,36);
+                g.FillPolygon(bevel,new G.Point[] {new G.Point(20,33),new G.Point(39,14),
+                    new G.Point(49,12),new G.Point(47,22),new G.Point(28,41)});
+                g.FillPolygon(G.Brushes.AliceBlue,new G.Point[] {new G.Point(20,33),
+                    new G.Point(39,14),new G.Point(49,12),new G.Point(24,37)});
+                g.DrawLine(guard,15,28,33,46);
+                g.FillEllipse(G.Brushes.Wheat,13,42,6,6);
+                for (int i=0; i<count; ++i)
+                    g.DrawEllipse(silver,62+48*i,8,44,44);
+            }
+            g.Restore(previousState);
+        }
+
         // The small plate, counter and rings are rendered once, at 2x.
         // Element artwork always comes from the live game's HUD atlas.
         private static Texture2D Make(GraphicsDevice device)
         {
-            using (G.Bitmap image = new G.Bitmap(SpellSlots.Width*2, 400))
+            using (G.Bitmap image = new G.Bitmap(SpellSlots.Width*2, 1024))
             using (G.Graphics g = G.Graphics.FromImage(image))
             using (G.Font font = new G.Font("Segoe UI", 21, G.FontStyle.Bold, G.GraphicsUnit.Pixel))
             using (G.StringFormat center = new G.StringFormat())
@@ -131,9 +183,31 @@ namespace MagickaFirstPerson
                     new G.Point(150,76) });
                 for (int i=0; i<=5; ++i)
                     g.DrawString(i.ToString()+"/5",font,ivory,i*58+29,156,center);
+                for (int i=1; i<=5; ++i) MakeWeaponPlate(g,i);
                 image.Save(data,G.Imaging.ImageFormat.Png);
                 data.Position=0;
                 return Texture2D.FromFile(device,data);
+            }
+        }
+
+        private static void DrawWeapon(GraphicsDevice device, SpriteBatch sprites, Texture2D atlas, int packed)
+        {
+            int n = SpellSlots.Count(packed);
+            if (n == 0) return;
+            int x,y;
+            float scale = SpellSlots.WeaponLayout(device.Viewport.Width,device.Viewport.Height,out x,out y);
+            if (scale <= 0f) return;
+            int width = SpellSlots.WeaponWidth(n);
+            sprites.Draw(plate,new Rectangle(x,y,(int)Math.Round(width*scale),(int)Math.Round(60*scale)),
+                new Rectangle(0,(WeaponTop+(n-1)*60)*2,width*2,120),Color.White);
+            int side = (int)Math.Round(43*scale);
+            int cy = y+(int)Math.Round(30*scale);
+            for (int i=0; i<n; ++i)
+            {
+                int tile = SpellSlots.Tile(packed,i);
+                int cx = x+(int)Math.Round((84+i*48)*scale);
+                sprites.Draw(atlas,new Rectangle(cx-side/2,cy-side/2,side,side),
+                    new Rectangle(50*(tile%5),156+49*(tile/5),50,49),Color.White);
             }
         }
 
@@ -146,7 +220,7 @@ namespace MagickaFirstPerson
                 Magicka.GameLogic.Player player = avatar.Player;
                 if (player == null || player.IsNetworkGamer || !Object.ReferenceEquals(player.Avatar,avatar) ||
                     player.IconRenderer == null) return;
-                int packed = Snapshot(avatar);
+                int packed = Snapshot(avatar.SpellQueue);
                 bool held = packed == 0 && committed != 0 && Holding(avatar);
                 if (held) packed = committed;
                 if (packed < 0) packed = 0;
@@ -191,6 +265,7 @@ namespace MagickaFirstPerson
                 sprites.Draw(plate,new Rectangle(x+(int)Math.Round(279*scale),cy-ch/2,cw,ch),
                     new Rectangle(count*116,272,116,80),tint);
                 previous = packed;
+                DrawWeapon(device,sprites,atlas,WeaponSnapshot(avatar));
             }
             catch (Exception ex)
             {

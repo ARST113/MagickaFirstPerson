@@ -27,6 +27,29 @@ namespace MagickaFirstPerson
             return n;
         }
 
+        // The sword marks a second, independent list. Keep the hilt and the
+        // first gem fixed while the enchanted item gains or loses elements.
+        internal static int WeaponWidth(int count) { return 68+48*count; }
+        internal static float WeaponLayout(int w, int h, out int x, out int y)
+        {
+            int left, top;
+            float scale = Layout(w,h,out left,out top);
+            int gap = Math.Max(5,(int)Math.Round(18*scale));
+            x = left+(int)Math.Round(Width*scale)+gap;
+            int limit = w-x-gap;
+            if (limit < WeaponWidth(5)*scale*.50f)
+            {
+                // Compact viewports have no space alongside the native HUD.
+                // Use the area below the slots, clear of the lower left HUD.
+                x = left;
+                y = top+(int)Math.Round(Height*scale)+3;
+                return Math.Max(0f,Math.Min(scale*.92f,(w-x-4f)/WeaponWidth(5)));
+            }
+            float s = Math.Min(scale*.92f,limit/(float)WeaponWidth(5));
+            y = top+(int)Math.Round((scale-s)*Height*.5f);
+            return s;
+        }
+
         // Keep the five sockets stationary, even with no spells selected. The
         // dial ends at 73.54%, unobstructed dialog starts at 82% of height.
         internal static float Layout(int w, int h, out int x, out int y)

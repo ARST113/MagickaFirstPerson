@@ -91,7 +91,8 @@ namespace MagickaFirstPerson
                     g.DrawLine(border, 26, 364, width-26, 364);
                     g.DrawString("Меч", key, gold, 23, 378);
                     g.DrawString("A / D   боковые удары       W   сверху       S   выпад", label, ivory, 115, 378);
-                    g.DrawString("Без движения взмахи чередуются.", label, ivory, 115, 407);
+                    g.DrawString("Чары", key, gold, 23, 407);
+                    g.DrawString("Стихии + "+hit+"   зарядить меч. Ещё раз "+hit+"   выпустить.", label, ivory, 115, 407);
                     g.DrawString("Захват", key, gold, 23, 445);
                     g.DrawString("Часто нажимайте G, чтобы вырваться.", label, ivory, 115, 445);
                     g.DrawString("Цель", key, gold, 23, 479);
