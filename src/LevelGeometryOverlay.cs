@@ -14,6 +14,14 @@ namespace MagickaFirstPerson
         private static readonly RenderResourceSlot<CastleDungeon> roomSlot =
             new RenderResourceSlot<CastleDungeon>();
 
+        private static Magicka.Levels.GameScene queuedRoom;
+        private static DataChannel queuedChannel;
+
+        internal static bool HasRoom(Magicka.Levels.GameScene level, DataChannel channel)
+        {
+            return level != null && Object.ReferenceEquals(queuedRoom, level) && queuedChannel == channel;
+        }
+
         private static void Trace(string message)
         {
             try
@@ -28,6 +36,7 @@ namespace MagickaFirstPerson
         internal static void BeforeRender(Scene renderedScene, DataChannel channel, bool enabled,
             bool legacyEnabled, bool mirrorEnabled)
         {
+            queuedRoom = null;
             PlayState state = GameStateManager.Instance.CurrentState as PlayState;
             // The game's current scene camera is updated in PlayState.UpdateMiscB
             // even during a cutscene.  Keep enclosures eligible when that same
@@ -47,7 +56,12 @@ namespace MagickaFirstPerson
                         Trace(level.Name + " mirrored native wall and tiles ready");
                         return result;
                     });
-                if (room != null) room.Queue(renderedScene, channel);
+                if (room != null)
+                {
+                    room.Queue(renderedScene, channel);
+                    queuedChannel = channel;
+                    queuedRoom = level;
+                }
             }
             else roomSlot.Clear();
             if (!active || !legacyEnabled)

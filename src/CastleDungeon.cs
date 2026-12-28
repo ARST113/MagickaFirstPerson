@@ -24,6 +24,12 @@ namespace MagickaFirstPerson
         private const string HallDigest = "729FC76991481D14234DBFED4984E39C4FB85C35380BB741EF443233BDE41CC8";
         private const string Hideout = "Content/Levels/MountainDale/md_s5S.xnb";
         private const string HideoutDigest = "2B8877C3AEA0A2C1D1583D455F66B28698FE016E3F868C5DDFCCC4F4F2F190CD";
+        private const string Gate = "Content/Levels/Havindr/havindr_s1.xnb";
+        private const string GateDigest = "0CC1FE202B7CBB954F09DEEC0F92939C7AA9C1563B834BEBC40600430489C207";
+        private const string Inn = "Content/Levels/Havindr/havindr_s2.xnb";
+        private const string InnDigest = "F3405642FE6F9A0AC9CAFBA3F79750BC164D3C88D7E2C3FF27A68B79FB9F83FB";
+        private const string House = "Content/Levels/Havindr/havindr_s5.xnb";
+        private const string HouseDigest = "A6748D782E8615F59EC341AE9C7E6472D5DA6A819D9D666A3FD1A823BA9DD9E3";
         private static readonly int[] Wall = {14,2, 28,2, 98,4, 407,4, 623,6};
         private static readonly int[] EntryWall = {14,2, 98,2, 407,2, 623,6};
         private static readonly int[] EndBay = {28,2, 100,2, 409,2};
@@ -93,11 +99,15 @@ namespace MagickaFirstPerson
 
         internal static bool Matches(GameScene scene)
         {
+            if (scene != null && !scene.Indoors &&
+                String.Equals(scene.Name, "havindr_s1", StringComparison.OrdinalIgnoreCase)) return true;
             return scene != null && scene.Indoors &&
                 (String.Equals(scene.Name, "wc_s3", StringComparison.OrdinalIgnoreCase) ||
                  String.Equals(scene.Name, "wc_s2", StringComparison.OrdinalIgnoreCase) ||
                  String.Equals(scene.Name, "wc_s1", StringComparison.OrdinalIgnoreCase) ||
-                 String.Equals(scene.Name, "md_s5s", StringComparison.OrdinalIgnoreCase));
+                 String.Equals(scene.Name, "md_s5s", StringComparison.OrdinalIgnoreCase) ||
+                 String.Equals(scene.Name, "havindr_s2", StringComparison.OrdinalIgnoreCase) ||
+                 String.Equals(scene.Name, "havindr_s5", StringComparison.OrdinalIgnoreCase));
         }
 
         internal static CastleDungeon Create(GameScene scene)
@@ -106,7 +116,10 @@ namespace MagickaFirstPerson
             bool classroom = String.Equals(scene.Name, "wc_s1", StringComparison.OrdinalIgnoreCase);
             bool hall = String.Equals(scene.Name, "wc_s2", StringComparison.OrdinalIgnoreCase);
             bool cave = String.Equals(scene.Name, "md_s5s", StringComparison.OrdinalIgnoreCase);
-            string source = cave ? Hideout : classroom ? Classroom : hall ? Hall : Source;
+            bool inn = String.Equals(scene.Name, "havindr_s2", StringComparison.OrdinalIgnoreCase);
+            bool gate = String.Equals(scene.Name, "havindr_s1", StringComparison.OrdinalIgnoreCase);
+            bool house = String.Equals(scene.Name, "havindr_s5", StringComparison.OrdinalIgnoreCase);
+            string source = house ? House : gate ? Gate : inn ? Inn : cave ? Hideout : classroom ? Classroom : hall ? Hall : Source;
             FieldInfo field = typeof(GameScene).GetField("mModelName", BindingFlags.Instance | BindingFlags.NonPublic);
             if (!Matches(scene) || field == null || !SceneEnclosureSource.Matches(root,
                 scene.Content.RootDirectory, field.GetValue(scene) as string, source))
@@ -114,9 +127,42 @@ namespace MagickaFirstPerson
             using (SHA256 hash = SHA256.Create())
             using (Stream stream = File.OpenRead(Path.Combine(root, source)))
                 if (BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "") !=
-                    (cave ? HideoutDigest : classroom ? ClassroomDigest : hall ? HallDigest : Digest))
+                    (house ? HouseDigest : gate ? GateDigest : inn ? InnDigest : cave ? HideoutDigest : classroom ? ClassroomDigest : hall ? HallDigest : Digest))
                     throw new InvalidDataException("Unexpected scene model version");
-            return new CastleDungeon(scene, classroom, hall, cave);
+            if (gate) return new CastleDungeon(scene);
+            return new CastleDungeon(scene, classroom, hall, cave, inn, house);
+        }
+
+        // Only the hash-checked havindr_s1 model reaches this constructor. Node 35
+        // extends 14.44 m past the palisade. Repeat the last 15 m bay of 71,
+        // then turn the same two-sided section across the far end of the lane.
+        private CastleDungeon(GameScene scene)
+        {
+            BiTreeRootNode timber = (BiTreeRootNode)scene.Model.Trees[71];
+            int[] bay = {2331,519};
+            // 9.85 m along the authored road; lower the join by 6 cm.
+            Matrix street = Matrix.CreateTranslation(7.654888f,-.06f,-6.198806f);
+            BoundingBox streetBounds = new BoundingBox(new Vector3(23,-2,-142),new Vector3(80,-1,-95));
+            BoundingBox block = new BoundingBox(new Vector3(40,-3,-139),new Vector3(71,13,-90));
+            surfaces = new Surface[] {
+                new Surface((BiTreeRootNode)scene.Model.Trees[32],new int[]{0,2,56,2,90,2,123,2},street,streetBounds,true),
+                new Surface((BiTreeRootNode)scene.Model.Trees[33],new int[]{28,2,56,2,68,2,110,2},street,streetBounds,true),
+                new Surface((BiTreeRootNode)scene.Model.Trees[28],new int[]{0,2,13,2,27,2,41,2,82,2},street,streetBounds,true),
+                // Stagger the existing timber fronts behind the original formation.
+                new Surface((BiTreeRootNode)scene.Model.Trees[20],new int[]{0,1244},
+                    Matrix.CreateRotationY(MathHelper.ToRadians(49f)) * Matrix.CreateTranslation(77.171515f,-.25f,-69.47847f),block,true),
+                new Surface((BiTreeRootNode)scene.Model.Trees[21],new int[]{0,1177},
+                    Matrix.CreateRotationY(MathHelper.ToRadians(59f)) * Matrix.CreateTranslation(109.597123f,-.60f,-59.888393f),block,true),
+                new Surface((BiTreeRootNode)scene.Model.Trees[23],new int[]{0,917},
+                    Matrix.CreateRotationY(MathHelper.ToRadians(49f)) * Matrix.CreateTranslation(80.510997f,-.35f,-42.393735f),block,true),
+                new Surface((BiTreeRootNode)scene.Model.Trees[25],new int[]{0,1244},
+                    Matrix.CreateRotationY(MathHelper.ToRadians(-16f)) * Matrix.CreateTranslation(-18.43291f,-.25f,-34.582315f),block,true),
+                new Surface(timber,bay,Matrix.CreateTranslation(14.772116f,0,2.604723f),
+                    new BoundingBox(new Vector3(44,-2,-42),new Vector3(61,14,-35)),true),
+                new Surface(timber,bay,Matrix.CreateRotationY(MathHelper.PiOver2) *
+                    Matrix.CreateTranslation(85.73842f,0,-10.57230f),
+                    new BoundingBox(new Vector3(41,-2,-57),new Vector3(48,14,-40)),true)
+            };
         }
 
         // The classroom has stepped seating. Follow the height of the
@@ -307,8 +353,180 @@ namespace MagickaFirstPerson
             };
         }
 
-        private CastleDungeon(GameScene scene, bool classroom, bool hall, bool cave)
+        // Havindr inn, authored on axes rotated by 15 degrees. Only the
+        // undamaged wall between the beds is copied. Its normals face +X.
+        private static void InnWall(System.Collections.Generic.List<Surface> result,
+            BiTreeRootNode wall, BiTreeRootNode trim, Matrix axis, BoundingBox box,
+            float x, float z, float endX, float endZ)
         {
+            Vector3 delta = new Vector3(endX-x,0,endZ-z);
+            float length = delta.Length();
+            int halves = length > 9 ? 2 : 1;
+            Matrix fit = Matrix.Identity;
+            fit.Right = new Vector3(delta.Z,0,-delta.X)/length;
+            Matrix back = Matrix.Transpose(axis);
+            // Mirror the second half about the meeting edge to continue the UVs.
+            for (int i=0; i<halves; i++)
+            {
+                fit.Backward = delta * ((i==0 ? 1f : -1f)/(7.205249f*halves));
+                fit.Translation = i==0 ? new Vector3(x,0,z) : new Vector3(endX,0,endZ);
+                result.Add(new Surface(wall,new int[]{72,24},
+                    axis * Matrix.CreateTranslation(5.733336f,0,-9.189986f) * fit * back,box));
+            }
+            if (trim != null)
+            {
+                fit.Backward = delta/12.20f;
+                fit.Translation = new Vector3(x,0,z);
+                result.Add(new Surface(trim,new int[]{24,4,32,12},
+                    axis * Matrix.CreateTranslation(5.733336f,0,-4.90f) * fit * back,box));
+            }
+        }
+
+        private static Surface[] InnShell(GameScene scene)
+        {
+            BiTreeRootNode wall = (BiTreeRootNode)scene.Model.Trees[6];
+            BiTreeRootNode trim = (BiTreeRootNode)scene.Model.Trees[5];
+            BiTreeRootNode boards = (BiTreeRootNode)scene.Model.Trees[10];
+            Matrix axis = Matrix.CreateRotationY(MathHelper.ToRadians(15f));
+            Matrix back = Matrix.Transpose(axis);
+            BoundingBox box = new BoundingBox(new Vector3(-19,-.1f,-4.6f),new Vector3(4.5f,5.5f,18.3f));
+            System.Collections.Generic.List<Surface> pieces = new System.Collections.Generic.List<Surface>();
+            // Bedroom: leave the scripted catapult breach, loose boards and
+            // the view down through the hole exactly as authored.
+            InnWall(pieces,wall,trim,axis,box,5.235f,17.085f,5.235f,4.79f);
+            InnWall(pieces,wall,trim,axis,box,-5.736f,17.069f,5.25f,17.069f);
+            // Exit landing. Cover the blank exterior of node 13 only up to
+            // the two jambs. The transition and its exit point are inside.
+            InnWall(pieces,wall,null,axis,box,-14.904f,-.51f,-14.904f,15.674f);
+            InnWall(pieces,wall,null,axis,box,-6.135f,-.49f,-14.92f,-.49f);
+            InnWall(pieces,wall,null,axis,box,-14.92f,15.65f,-6.135f,15.65f);
+            InnWall(pieces,wall,null,axis,box,-6.157f,6.439f,-6.157f,-.51f);
+            InnWall(pieces,wall,null,axis,box,-6.157f,15.674f,-6.157f,9.189f);
+            pieces.Add(new Surface(wall,new int[]{3,2},axis * Matrix.CreateScale(-1,1,1) *
+                Matrix.CreateTranslation(-11.890336f,-.027f,0) * back,box));
+            pieces.Add(new Surface(wall,new int[]{15,2},axis * Matrix.CreateScale(1.15f,1,-1) *
+                Matrix.CreateTranslation(.89f,0,15.621f) * back,box));
+            pieces.Add(new Surface(boards,new int[]{2,2,31,2,38,2},axis * Matrix.CreateScale(1.15f,-1,1) *
+                Matrix.CreateTranslation(.89f,3.136f,0) * back,box));
+            // The unbroken landing floor is one continuous board field.
+            // Turn it over just below the blank cutaway cap at Y=5.37.
+            int[] wood = {4,7,33,4,40,1};
+            pieces.Add(new Surface(boards,wood,Matrix.CreateScale(1,-1,1) *
+                Matrix.CreateTranslation(0,5.34f,0),box));
+            pieces.Add(new Surface(boards,wood,axis * Matrix.CreateTranslation(14.918721f,0,.509184f) *
+                Matrix.CreateScale(1.254f,-1,.761f) * Matrix.CreateTranslation(-5.742f,5.34f,4.787f) * back,box));
+            return pieces.ToArray();
+        }
+
+        // The burning house has a raised central bay, two low wings and
+        // narrow passages to the start/exit points. Work on its native axes.
+        private sealed class HousePanels
+        {
+            private readonly BiTreeRootNode wood;
+            private readonly Matrix axis = Matrix.CreateRotationY(MathHelper.ToRadians(-9.5f));
+            private readonly Matrix back;
+            private readonly System.Collections.Generic.List<Surface> pieces =
+                new System.Collections.Generic.List<Surface>();
+
+            internal HousePanels(GameScene scene)
+            {
+                wood = (BiTreeRootNode)scene.Model.Trees[1];
+                back = Matrix.Transpose(axis);
+                // The stock floor stops 1.7 m short of the end of both paths.
+                pieces.Add(new Surface((BiTreeRootNode)scene.Model.Trees[0],new int[]{85,8},
+                    axis * Matrix.CreateTranslation(.01f,-.015f,2.67f) * back,
+                    new BoundingBox(new Vector3(-19,-.1f,10),new Vector3(26,.1f,22))));
+            }
+
+            private void Panel(Vector3 start, Vector3 along, Vector3 up)
+            {
+                // Intact woodboards02 from the right wall with its own UVs.
+                Matrix fit = Matrix.Identity;
+                fit.Right = Vector3.Normalize(Vector3.Cross(up,along));
+                fit.Up = up / 8.74513f;
+                fit.Backward = along / 12.41451f;
+                fit.Translation = start;
+                Vector3 p = Vector3.Transform(start+(along+up)*.5f,back);
+                Vector3 a = Vector3.TransformNormal(along,back);
+                Vector3 b = Vector3.TransformNormal(up,back);
+                Vector3 half = Vector3.Max(Vector3.Max(a+b,-a-b),Vector3.Max(a-b,b-a))*.5f+new Vector3(.06f);
+                pieces.Add(new Surface(wood,new int[]{16,4},
+                    axis * Matrix.CreateTranslation(-29.55717f,0,9.96707f) * fit * back,
+                    new BoundingBox(p-half,p+half)));
+            }
+
+            private void Wall(float x, float z, float toX, float toZ, float low, float high)
+            {
+                Panel(new Vector3(x,low,z),new Vector3(toX-x,0,toZ-z),new Vector3(0,high-low,0));
+            }
+
+            private void Roof(float x, float z, float toX, float toZ, float y)
+            {
+                Panel(new Vector3(x,y,z),new Vector3(toX-x,0,0),new Vector3(0,0,toZ-z));
+            }
+
+            private void Passage(float a, float b, float left, float right)
+            {
+                Wall(b,8.60f,a,8.60f,4.25f,8.74f);
+                Wall(left,9.82f,a,8.60f,-.05f,4.28f);
+                Wall(b,8.60f,right,9.82f,-.05f,4.28f);
+                Wall(left,17.81f,left,9.82f,-.05f,4.28f);
+                Wall(right,9.82f,right,17.81f,-.05f,4.28f);
+                Wall(right,17.81f,left,17.81f,-.05f,4.28f);
+                Roof(a,8.60f,b,17.82f,4.27f);
+            }
+
+            internal Surface[] Build()
+            {
+                Wall(-27.75f,8.63f,-27.75f,-9.99f,-.05f,8.74f);
+                Wall(-21.03f,8.60f,-27.77f,8.60f,0,8.74f);
+                Wall(-10.18f,8.60f,-16.90f,8.60f,0,8.74f);
+                Passage(-21.03f,-16.90f,-20.31f,-17.61f);
+                Wall(18.83f,8.60f,3.376f,8.60f,0,8.74f);
+                Wall(29.59f,8.60f,22.95f,8.60f,0,8.74f);
+                Passage(18.83f,22.95f,19.59f,22.21f);
+                Roof(-27.76f,-9.98f,-10.18f,8.62f,8.71f);
+                Roof(3.376f,-9.98f,16.47f,8.62f,8.71f);
+                Roof(16.47f,-9.98f,29.58f,8.62f,8.71f);
+
+                // Keep the taller beams clear of the lower ceilings.
+                Wall(-10.18f,12.86f,-10.18f,8.59f,0,8.73f);
+                Wall(3.376f,8.59f,3.376f,12.86f,0,8.73f);
+                Wall(3.376f,12.85f,-10.18f,12.85f,0,12.22f);
+                Wall(-10.18f,12.86f,-10.18f,-12.90f,8.70f,12.22f);
+                Wall(3.376f,-12.90f,3.376f,12.86f,8.70f,12.22f);
+                Wall(-10.19f,-12.875f,3.38f,-12.875f,8.70f,12.22f);
+                Roof(-10.19f,-12.89f,3.38f,0,12.19f);
+                Roof(-10.19f,0,3.38f,12.86f,12.19f);
+
+                // Continue the far edge of the snow-covered street. Leave the
+                // two animated gates and the three enemy starts unobstructed.
+                Wall(-27.75f,-9.99f,-27.75f,-27.30f,-.5f,8.75f);
+                Wall(29.55f,-27.30f,29.55f,-9.97f,-.5f,8.75f);
+                Wall(-27.75f,-27.30f,-8.65f,-27.30f,-.5f,8.75f);
+                Wall(-8.65f,-27.30f,10.45f,-27.30f,-.5f,8.75f);
+                Wall(10.45f,-27.30f,29.55f,-27.30f,-.5f,8.75f);
+                return pieces.ToArray();
+            }
+        }
+
+        private static Surface[] HouseShell(GameScene scene)
+        {
+            return new HousePanels(scene).Build();
+        }
+
+        private CastleDungeon(GameScene scene, bool classroom, bool hall, bool cave, bool inn, bool house)
+        {
+            if (house)
+            {
+                surfaces = HouseShell(scene);
+                return;
+            }
+            if (inn)
+            {
+                surfaces = InnShell(scene);
+                return;
+            }
             if (cave)
             {
                 surfaces = MountainVault(scene);
@@ -567,6 +785,9 @@ namespace MagickaFirstPerson
                 return new BoundingBox(Vector3.Min(a,b)-pad,Vector3.Max(a,b)+pad);
             }
             internal Surface(BiTreeRootNode source, int[] spans, Matrix transform, BoundingBox box)
+                : this(source,spans,transform,box,false) { }
+
+            internal Surface(BiTreeRootNode source, int[] spans, Matrix transform, BoundingBox box, bool nativeLight)
             {
                 bounds = box;
                 root = source;
@@ -576,6 +797,7 @@ namespace MagickaFirstPerson
                     throw new InvalidDataException("Missing native surface material");
                 material.FetchFromEffect(effect);
                 material.WorldTransform = transform;
+                if (nativeLight) return;
                 material.EmissiveAmount0 = Math.Max(material.EmissiveAmount0,
                     Math.Min(RuntimeHooks.EnclosureEmissive, .075f));
             }

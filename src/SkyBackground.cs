@@ -16,6 +16,8 @@ namespace MagickaFirstPerson
     public sealed class SkyBackground : IDisposable
     {
         private const string CubeAsset = "Levels/Textures/Sky/SkyCubeClouds_0";
+        private const string NightAsset = "Levels/Textures/Sky/SkyCubeNight_0";
+        private const string NightHash = "8DB49EA2BC7826C54F839381063A2998DFDFE157C9B36EBCCEEDF5C8B71F7369";
         private const string CubeHash = "a96f8c6cb3f558e52ef4bbf031a1d954687d30597cdb7790a3b7d375f21af2d1";
         private static readonly RenderResourceSlot<SkyBackground> slot = new RenderResourceSlot<SkyBackground>();
         private static readonly VertexPositionTexture[] quad = new VertexPositionTexture[] {
@@ -149,6 +151,48 @@ namespace MagickaFirstPerson
             catch (Microsoft.Xna.Framework.Content.ContentLoadException) { return null; }
         }
 
+        // The inn shell checks its source model before entering the draw queue.
+        // Leave every other interior, including Havindr's hall, untouched.
+        private static bool IsInn(GameScene scene)
+        {
+            return scene.Indoors && String.Equals(scene.Name, "havindr_s2", StringComparison.OrdinalIgnoreCase) &&
+                scene.DirectionalLightSettings != null && scene.DirectionalLightSettings.Length == 0;
+        }
+
+        private static bool CanDrawScene(bool fps, GameScene scene, DataChannel channel)
+        {
+            bool enclosed = scene.Indoors && !(IsInn(scene) && LevelGeometryOverlay.HasRoom(scene, channel));
+            return ShouldDraw(fps, enclosed, scene.SkyMap != null);
+        }
+
+        // Only the outdoor streets after the inn use this light preset.
+        // Read the original colours, independent of temporary spell intensity.
+        private static bool NightStreet(GameScene scene)
+        {
+            if (!String.Equals(scene.Name, "havindr_s3", StringComparison.OrdinalIgnoreCase) &&
+                !String.Equals(scene.Name, "havindr_s4", StringComparison.OrdinalIgnoreCase) &&
+                !String.Equals(scene.Name, "havindr_s6", StringComparison.OrdinalIgnoreCase)) return false;
+            GameScene.LightSettings[] lights = scene.DirectionalLightSettings;
+            return lights != null && lights.Length == 1 &&
+                Vector3.DistanceSquared(lights[0].AmbientColor, new Vector3(.135f,.135f,.315f)) <= .00001f &&
+                Vector3.DistanceSquared(lights[0].DiffuseColor, new Vector3(.14f,.14f,.20f)) <= .00001f;
+        }
+
+        private static TextureCube NightSky(GameScene scene)
+        {
+            if (!(scene.Indoors ? IsInn(scene) : NightStreet(scene))) return null;
+            try
+            {
+                string root = AppDomain.CurrentDomain.BaseDirectory;
+                if (!StockFile(Path.Combine(root, "Content/" + NightAsset + ".xnb"), NightHash)) return null;
+                TextureCube map = scene.Content.Load<TextureCube>(NightAsset);
+                return map != null && !map.IsDisposed ? map : null;
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+            catch (Microsoft.Xna.Framework.Content.ContentLoadException) { return null; }
+        }
+
         internal const string Shader = @"
 float4x4 InverseViewProjection;
 float3 CameraPosition;
@@ -245,8 +289,14 @@ float4 PS(VOut input) : COLOR0 {
     // The lower half of SkyCubeClouds_0 is a flat green field. Reuse its
     // clouds above the horizon at the exposure of the deferred colour target.
     float h = direction.y;
+#ifdef HAVINDR_NIGHT
+    // Native stars above a cool, hazy horizon. The bottom face is black.
+    float3 stars = texCUBE(SkySampler,direction).rgb*.58 + float3(.017,.020,.027);
+    float3 sky = lerp(float3(.126,.148,.218),stars,smoothstep(.02,.34,h));
+#else
     float3 clouds = texCUBE(SkySampler,direction).rgb * float3(.465,.485,.50);
     float3 sky = lerp(float3(.365,.415,.452),clouds,smoothstep(.02,.34,h));
+#endif
 
 #ifdef HIGHLANDS_AIRSHIP
     float3 localRay = mul(float4(direction,0),WorldToWater).xyz;
@@ -281,9 +331,15 @@ float4 PS(VOut input) : COLOR0 {
     float edge = max(.0015,.65*fwidth(h));
     float3 farHill = lerp(float3(.226,.289,.326),float3(.293,.350,.389),
                           smoothstep(.01,.16,h));
+#ifdef HAVINDR_NIGHT
+    farHill *= float3(.253,.265,.345);
+#endif
     sky = lerp(sky,farHill,smoothstep(-edge,edge,ridge-h));
     float3 lowHill = lerp(float3(.095,.140,.158),float3(.165,.228,.244),
                           smoothstep(-.036,.046,h));
+#ifdef HAVINDR_NIGHT
+    lowHill *= float3(.282,.285,.358);
+#endif
     sky = lerp(sky,lowHill,smoothstep(-edge,edge,bank-h));
 #ifdef HIGHLANDS_COAST
 #ifdef HIGHLANDS_CLIFF
@@ -302,15 +358,17 @@ technique Sky { pass P {
 } }
 ";
 
-        private SkyBackground(GameScene scene, GraphicsDevice graphics)
+        private SkyBackground(GameScene scene, GraphicsDevice graphics, TextureCube nightCube)
         {
-            string file = Path.Combine(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Content"),
-                CubeAsset + ".xnb");
-            using (SHA256 hash = SHA256.Create())
-            using (Stream input = File.OpenRead(file))
-                if (BitConverter.ToString(hash.ComputeHash(input)).Replace("-", "").ToLowerInvariant() != CubeHash)
+            cube = nightCube;
+            bool night = cube != null;
+            if (!night)
+            {
+                string file = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Content/" + CubeAsset + ".xnb");
+                if (!StockFile(file, CubeHash.ToUpperInvariant()))
                     throw new InvalidOperationException("Original fallback sky cube changed");
-            cube = scene.Content.Load<TextureCube>(CubeAsset);
+                cube = scene.Content.Load<TextureCube>(CubeAsset);
+            }
             try
             {
                 Texture2D normal;
@@ -319,6 +377,7 @@ technique Sky { pass P {
                 if (ocean == null) normal = CliffWaves(scene, out profile);
                 cliffCoast = ocean == null && normal != null;
                 string source = normal == null ? Shader : "#define HIGHLANDS_COAST 1\n" + Shader;
+                if (night) source = "#define HAVINDR_NIGHT 1\n" + source;
                 if (cliffCoast) source = "#define HIGHLANDS_CLIFF 1\n" + source;
                 if (ocean != null && BossCoast(scene)) source = "#define HIGHLANDS_BOSS 1\n" + source;
                 if (secondPanel != null) source = "#define HIGHLANDS_AIRSHIP 1\n" + source;
@@ -357,11 +416,15 @@ technique Sky { pass P {
                 bool active = state != null && state.Initialized && !state.IsPaused &&
                     Object.ReferenceEquals(state.Scene, renderedScene) && channel != DataChannel.None &&
                     Object.ReferenceEquals(state.Camera, renderedScene.Camera) &&
-                    scene != null && ShouldDraw(RuntimeHooks.RenderActive, scene.Indoors, scene.SkyMap != null);
+                    scene != null && CanDrawScene(RuntimeHooks.RenderActive, scene, channel);
                 if (!active) { slot.Clear(); return; }
                 GraphicsDevice graphics = Magicka.Game.Instance.GraphicsDevice;
                 SkyBackground sky = slot.Get(scene, graphics, true,
-                    delegate { return new SkyBackground(scene, graphics); });
+                    delegate {
+                        TextureCube nightCube = NightSky(scene);
+                        if (scene.Indoors && nightCube == null) return null;
+                        return new SkyBackground(scene, graphics, nightCube);
+                    });
                 if (sky != null) sky.Render(graphics, renderedScene.Camera, channel, (float)state.PlayTime);
             }
             catch (Exception error)
