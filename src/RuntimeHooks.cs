@@ -327,6 +327,42 @@ namespace MagickaFirstPerson
             return IsCastleReturn(scene.Name,condition.Name,scene.Level.NextSceneSpawnPoint,mode) ? 1 : value;
         }
 
+        // md_s2 permits leaving before its own EndCutscene and EnableInput.
+        // Leave the native exit unconsumed so it can be evaluated next frame.
+        public static bool DeferVillageExit(string trigger, Magicka.Levels.GameScene scene,
+            bool forced, Magicka.Network.NetworkState mode)
+        {
+            if (!sEnabled || forced || mode != Magicka.Network.NetworkState.Offline ||
+                trigger != "nextscene" || scene == null ||
+                !String.Equals(scene.Name, "md_s2", StringComparison.OrdinalIgnoreCase) ||
+                scene.Level == null || scene.Level.CurrentScene != scene) return false;
+            PlayState state = scene.PlayState;
+            if (state == null || state.Level != scene.Level) return false;
+            if (state.IsInCutscene) return true;
+            try
+            {
+                Assembly game = typeof(PlayState).Assembly;
+                const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
+                const BindingFlags singleton = BindingFlags.Static | BindingFlags.NonPublic;
+                // DisableInput uses the Level as its lock owner. EndCutscene
+                // precedes EnableInput by 0.5 seconds, or 1 second after skip.
+                Type controls = game.GetType("Magicka.GameLogic.Controls.ControlManager");
+                object manager = controls.GetField("mSingelton", singleton).GetValue(null);
+                if (manager != null && ((System.Collections.IList)controls.GetField(
+                    "mLimitInput", instance).GetValue(manager)).Contains(scene.Level)) return true;
+
+                // HideAll leaves persistent hints intact. Only retire this
+                // encounter's reminder, never a new hint queued in its place.
+                Type tutorial = game.GetType("Magicka.Graphics.TutorialManager");
+                object hud = tutorial.GetField("mSingelton", singleton).GetValue(null);
+                const int bombers = -967865222; // native hash of #tu_text_hint_bombers
+                if (hud != null && (int)tutorial.GetField("mNewHint", instance).GetValue(hud) == bombers)
+                    tutorial.GetMethod("RemoveHint").Invoke(hud, null);
+            }
+            catch (Exception error) { LogError(error); }
+            return false;
+        }
+
         // The tutorial atlas has fixed shift+click, space and primary mouse
         // sprites. Retain the native element sequence, wheel and gamepad hints.
         // Only omit the conflicting icons when their labels carry the new key.
@@ -513,7 +549,38 @@ namespace MagickaFirstPerson
         // from fighting FPS WASD and relative look.
         public static void NativeMouseDirection(Avatar avatar, Vector2 value, bool inverted)
         {
-            if (sEnabled && sRemapped && Object.ReferenceEquals(avatar, sAvatar) && !NativeOwnsLocomotion(avatar)) return;
+            if (sEnabled && sRemapped && Object.ReferenceEquals(avatar, sAvatar))
+            {
+                if (!NativeOwnsLocomotion(avatar))
+                {
+                    // Input lock sends an explicit zero. This also stops a ride
+                    // that ended inside a cutscene, after FPS gave up the body.
+                    if (!sInputAllowedAtStart && value == Vector2.Zero)
+                        avatar.UpdateMouseDirection(Vector2.Zero, false);
+                    return;
+                }
+                if (avatar.IsStumbling && !avatar.IsInAEvent && !avatar.IsHypnotized &&
+                    !avatar.IsPanicing && !avatar.IsFeared && !avatar.IsCharmed)
+                {
+                    // The FPS pick ray always points ahead. During a goblin
+                    // ride vanilla interprets it as movement even with Move up.
+                    // Use the native stick response so a neutral keyboard leaves
+                    // PanicState's forced movement intact. G/Boost stays native.
+                    Vector2 stick = Vector2.Zero;
+                    if (sInputAllowedAtStart)
+                    {
+                        KeyboardState k = Game.Instance.KeyboardState;
+                        float f = (k.IsKeyDown(Keys.W) ? 1f : 0f) - (k.IsKeyDown(Keys.S) ? 1f : 0f);
+                        float r = (k.IsKeyDown(Keys.D) ? 1f : 0f) - (k.IsKeyDown(Keys.A) ? 1f : 0f);
+                        float sin = (float)Math.Sin(sYaw), cos = (float)Math.Cos(sYaw);
+                        // UpdatePadDirection maps stick Y to negative world Z.
+                        stick = new Vector2(sin * f - cos * r, -cos * f - sin * r);
+                        if (stick.LengthSquared() > 1f) stick.Normalize();
+                    }
+                    avatar.UpdatePadDirection(stick, inverted);
+                    return;
+                }
+            }
             avatar.UpdateMouseDirection(value, inverted);
         }
 

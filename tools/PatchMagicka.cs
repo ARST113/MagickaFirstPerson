@@ -1020,6 +1020,33 @@ internal static class PatchMagicka
                 counterIl.InsertBefore(saveValue,counterIl.Create(OpCodes.Call,
                     original.MainModule.ImportReference(GetHook(mod,"TutorialProgress",3))));
                 Console.WriteLine("Counter.InternalMet: offline castle return guard=1");
+                // After conditions pass, before mHasTriggered and the repeat timer.
+                var execute = GetMethod(original,"Magicka.Levels.Triggers.Trigger","Execute",2);
+                EnsureUnmodified(execute);
+                execute.Body.SimplifyMacros();
+                var commit = execute.Body.Instructions.Single(i => i.OpCode == OpCodes.Stfld &&
+                    ((FieldReference)i.Operand).Name == "mHasTriggered").Previous.Previous;
+                var reject = commit.Previous.Operand as Instruction;
+                if (commit.OpCode != OpCodes.Ldarg || commit.Operand != execute.Body.ThisParameter ||
+                    commit.Previous.OpCode != OpCodes.Brfalse || reject == null || reject.OpCode != OpCodes.Ret)
+                    throw new InvalidOperationException("Unexpected Trigger.Execute commit point");
+                var exitIL = execute.Body.GetILProcessor();
+                exitIL.InsertBefore(commit, exitIL.Create(OpCodes.Ldarg_0));
+                exitIL.InsertBefore(commit, exitIL.Create(OpCodes.Ldfld,
+                    execute.DeclaringType.Fields.Single(f => f.Name == "mIDString")));
+                exitIL.InsertBefore(commit, exitIL.Create(OpCodes.Ldarg_0));
+                exitIL.InsertBefore(commit, exitIL.Create(OpCodes.Ldfld,
+                    execute.DeclaringType.Fields.Single(f => f.Name == "mGameScene")));
+                exitIL.InsertBefore(commit, exitIL.Create(OpCodes.Ldarg_2));
+                exitIL.InsertBefore(commit, exitIL.Create(OpCodes.Call,
+                    GetMethod(original,"Magicka.Network.NetworkManager","get_Instance",0)));
+                exitIL.InsertBefore(commit, exitIL.Create(OpCodes.Callvirt,
+                    GetMethod(original,"Magicka.Network.NetworkManager","get_State",0)));
+                exitIL.InsertBefore(commit, exitIL.Create(OpCodes.Call,
+                    original.MainModule.ImportReference(GetHook(mod,"DeferVillageExit",4))));
+                exitIL.InsertBefore(commit, exitIL.Create(OpCodes.Brtrue, reject));
+                execute.Body.OptimizeMacros();
+                Console.WriteLine("Trigger.Execute: offline village exit guard=1");
                 // Only BottomRight uses a 5% vertical margin. Change its shared
                 // centre before the native frame, text and key glyph read it.
                 var hintDraw = GetMethod(original, "Magicka.Graphics.TutorialManager/HintRenderData", "Draw", 1);
