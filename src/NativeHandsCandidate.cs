@@ -388,20 +388,28 @@ namespace FirstPersonMod.Research.Hands
             sGroundContactSeconds = 0f;
         }
 
+        private static bool IsGungnir(Item weapon)
+        {
+            return weapon != null && String.Equals(weapon.Name, "weapon_gungnr",
+                StringComparison.OrdinalIgnoreCase);
+        }
+
         // Follow the current attack clip. Clicks during dialogue and interaction
         // never enter AttackState and must not trigger a viewmodel swing.
-        private static SwordStroke Swing(Avatar avatar, Type stateType)
+        private static SwordStroke Swing(Avatar avatar, Type stateType, Item weapon)
         {
+            bool spear = IsGungnir(weapon);
             XNAnimation.Controllers.AnimationController controller = avatar.AnimationController;
             if (sWeapon == null || avatar.WieldingGun || avatar.Dead || controller == null ||
                 stateType == null || stateType != sNativeAttackStateType ||
                 controller.AnimationClip == null || controller.CrossFadeEnabled)
             {
                 timedClip = null;
-                return SwordStroke.Sample(0f,.4f);
+                return spear ? SwordStroke.Gungnir(0f,.4f) : SwordStroke.Sample(0f,.4f);
             }
             float duration = controller.AnimationClip.Duration;
-            if (!(duration > .001f)) return SwordStroke.Sample(0f,.4f);
+            if (!(duration > .001f))
+                return spear ? SwordStroke.Gungnir(0f,.4f) : SwordStroke.Sample(0f,.4f);
             float t = controller.Time / duration;
             if (!Object.ReferenceEquals(timedClip,controller.AnimationClip) || t < lastClipTime - .15f)
             {
@@ -432,10 +440,14 @@ namespace FirstPersonMod.Research.Hands
                     }
             }
             lastClipTime = t;
+            if (spear) return SwordStroke.Gungnir(t,contactTime);
+            if (weapon != null && String.Equals(weapon.Name, "weapon_warhammer",
+                StringComparison.OrdinalIgnoreCase))
+                return SwordStroke.Hammer(t,contactTime);
             return SwordStroke.Sample(t >= 0f && t <= 1f ? t : 0f,contactTime,cut);
         }
 
-        private static void UpdateAnimation(Avatar avatar)
+        private static void UpdateAnimation(Avatar avatar, Item weapon)
         {
             int now = Environment.TickCount;
             float dt = sHaveAnimationSample ?
@@ -505,7 +517,7 @@ namespace FirstPersonMod.Research.Hands
             sAnimationInput.Grounded = sAnimationGrounded;
             sAnimationInput.Jumping = jumping;
             sAnimationInput.Casting = RuntimeHooks.HandsCasting;
-            stroke = Swing(avatar,stateType);
+            stroke = Swing(avatar,stateType,weapon);
             sAnimationInput.Attacking = RuntimeHooks.HandsAttacking &&
                 (sWeapon == null || avatar.WieldingGun);
             sAnimationInput.Dead = avatar.Dead || avatar.NormalizedHitPoints <= 0f;
@@ -573,7 +585,7 @@ namespace FirstPersonMod.Research.Hands
         private static void RenderNative(Avatar avatar, GraphicsDevice device,
             Item weapon, Item staff)
         {
-            UpdateAnimation(avatar);
+            UpdateAnimation(avatar,weapon);
             if (!sReady || ProbeOnly || sViewmodelHidden ||
                 sViewmodelVisibility <= 0.0001f)
                 return;
@@ -636,7 +648,9 @@ namespace FirstPersonMod.Research.Hands
                 float magnification = String.Equals(weapon.Name, "weapon_blade_of_surt",
                     StringComparison.OrdinalIgnoreCase) ? 1.035f : 1.14f;
                 weaponVisual = Matrix.CreateScale(WeaponVisualScale*magnification) *
-                    AimAxis(axis,Vector3.Up) * grip;
+                    // Gungnir has its point on -Y and attach0 near the palm.
+                    (IsGungnir(weapon) ? Matrix.CreateRotationX(MathHelper.Pi) :
+                        AimAxis(axis,Vector3.Up)) * grip;
             }
             else
             {
@@ -789,7 +803,8 @@ namespace FirstPersonMod.Research.Hands
             // the private depth in the prepass and tests it in the colour pass.
             if (sStaff != null && staff != null)
                 sStaff.Draw(staffVisual, projection, visibility);
-            if (sWeapon != null && weapon != null)
+            // Item hides Gungnir during the native missile's flight.
+            if (sWeapon != null && weapon != null && (!IsGungnir(weapon) || weapon.Visible))
                 sWeapon.Draw(weaponVisual, projection, visibility);
             sLeft.Draw(leftView, projection, visibility, true, sAnimationPose.CastAmount,
                 sStaff != null && staff != null);

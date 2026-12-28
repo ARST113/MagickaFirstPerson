@@ -32,6 +32,10 @@ namespace MagickaFirstPerson
         private const string HouseDigest = "A6748D782E8615F59EC341AE9C7E6472D5DA6A819D9D666A3FD1A823BA9DD9E3";
         private const string Palace = "Content/Levels/Havindr/havindr_s7BF.xnb";
         private const string PalaceDigest = "645DABF16D01431A5DF5A44382029809574F622BAFE732F1B6D04FCA5609F20F";
+        private const string Square = "Content/Levels/Havindr/havindr_s3.xnb";
+        private const string SquareDigest = "5277FA4FECBC93E746D612EC48D3A59F1C691D224E5F48A5EC168007529C3309";
+        private const string Block = "Content/Levels/Havindr/havindr_s4.xnb";
+        private const string BlockDigest = "D1FD4833DFCB410E101202A44B5BCCDC99D429AEA038670192D491D675506213";
         private static readonly int[] Wall = {14,2, 28,2, 98,4, 407,4, 623,6};
         private static readonly int[] EntryWall = {14,2, 98,2, 407,2, 623,6};
         private static readonly int[] EndBay = {28,2, 100,2, 409,2};
@@ -110,7 +114,9 @@ namespace MagickaFirstPerson
                  String.Equals(scene.Name, "md_s5s", StringComparison.OrdinalIgnoreCase) ||
                  String.Equals(scene.Name, "havindr_s2", StringComparison.OrdinalIgnoreCase) ||
                  String.Equals(scene.Name, "havindr_s5", StringComparison.OrdinalIgnoreCase) ||
-                 String.Equals(scene.Name, "havindr_s7BF", StringComparison.OrdinalIgnoreCase));
+                 String.Equals(scene.Name, "havindr_s7BF", StringComparison.OrdinalIgnoreCase) ||
+                 String.Equals(scene.Name, "havindr_s3", StringComparison.OrdinalIgnoreCase) ||
+                 String.Equals(scene.Name, "havindr_s4", StringComparison.OrdinalIgnoreCase));
         }
 
         internal static CastleDungeon Create(GameScene scene)
@@ -123,7 +129,9 @@ namespace MagickaFirstPerson
             bool gate = String.Equals(scene.Name, "havindr_s1", StringComparison.OrdinalIgnoreCase);
             bool house = String.Equals(scene.Name, "havindr_s5", StringComparison.OrdinalIgnoreCase);
             bool palace = String.Equals(scene.Name, "havindr_s7BF", StringComparison.OrdinalIgnoreCase);
-            string source = palace ? Palace : house ? House : gate ? Gate : inn ? Inn : cave ? Hideout : classroom ? Classroom : hall ? Hall : Source;
+            bool square = String.Equals(scene.Name, "havindr_s3", StringComparison.OrdinalIgnoreCase);
+            bool block = String.Equals(scene.Name, "havindr_s4", StringComparison.OrdinalIgnoreCase);
+            string source = block ? Block : square ? Square : palace ? Palace : house ? House : gate ? Gate : inn ? Inn : cave ? Hideout : classroom ? Classroom : hall ? Hall : Source;
             FieldInfo field = typeof(GameScene).GetField("mModelName", BindingFlags.Instance | BindingFlags.NonPublic);
             if (!Matches(scene) || field == null || !SceneEnclosureSource.Matches(root,
                 scene.Content.RootDirectory, field.GetValue(scene) as string, source))
@@ -131,10 +139,10 @@ namespace MagickaFirstPerson
             using (SHA256 hash = SHA256.Create())
             using (Stream stream = File.OpenRead(Path.Combine(root, source)))
                 if (BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "") !=
-                    (palace ? PalaceDigest : house ? HouseDigest : gate ? GateDigest : inn ? InnDigest : cave ? HideoutDigest : classroom ? ClassroomDigest : hall ? HallDigest : Digest))
+                    (block ? BlockDigest : square ? SquareDigest : palace ? PalaceDigest : house ? HouseDigest : gate ? GateDigest : inn ? InnDigest : cave ? HideoutDigest : classroom ? ClassroomDigest : hall ? HallDigest : Digest))
                     throw new InvalidDataException("Unexpected scene model version");
             if (gate) return new CastleDungeon(scene);
-            return new CastleDungeon(scene, classroom, hall, cave, inn, house, palace);
+            return new CastleDungeon(scene, classroom, hall, cave, inn, house, palace, square, block);
         }
 
         // Only the hash-checked havindr_s1 model reaches this constructor. Node 35
@@ -638,8 +646,322 @@ namespace MagickaFirstPerson
             return new PalacePanels(scene).Build();
         }
 
-        private CastleDungeon(GameScene scene, bool classroom, bool hall, bool cave, bool inn, bool house, bool palace)
+        // Houses on the riverfront and behind the market share a missing rear elevation.
+        // The opposite facade of the first one has intact windows and braces.
+        private static void SquareHouse(System.Collections.Generic.List<Surface> pieces,
+            BiTreeRootNode house, float yaw, float x, float y, float z)
         {
+            SquareHouse(pieces,house,Matrix.CreateTranslation(x,y,z) *
+                Matrix.CreateRotationY(MathHelper.ToRadians(yaw)));
+        }
+
+        private static void SquareHouse(System.Collections.Generic.List<Surface> pieces,
+            BiTreeRootNode house, Matrix place)
+        {
+            Matrix local = Matrix.CreateRotationY(MathHelper.ToRadians(-30f));
+            Vector3 p = Vector3.Transform(new Vector3(111.894f,3.06f,-72.30f),place);
+            Vector3 half = new Vector3(6.43f,4.95f,3.85f);
+            BoundingBox box = new BoundingBox(p-half,p+half);
+            // The rear corner posts, roof, gables and upper cornice are
+            // already present. Reflect only the missing bays between them.
+            int[] face = {1891,48,2177,105,2307,51,2424,15,2623,21,2655,9,2682,3};
+            pieces.Add(new Surface(house,face,local * Matrix.CreateScale(1,1,-1) *
+                Matrix.CreateTranslation(0,0,-137.361f) * place,box,true));
+            // The upper storey projects 64 cm over the ground floor. Return
+            // the underside of its own beam to the lower wall at eye level.
+            int[] underside = {2311,1,2315,2,2333,2,2659,1};
+            pieces.Add(new Surface(house,underside,local * Matrix.CreateTranslation(0,-.013f,64.5587f) *
+                Matrix.CreateScale(1,1,-2) * Matrix.CreateTranslation(0,0,-72.635f) * place,box,true));
+        }
+
+        // Local X runs along the bridge. The channel runs along Z and has
+        // an authored dirt bed and slopes. Keep its entire navigation strip
+        // clear, including the lower, unused runner path.
+        private static void AddStreet(GameScene scene, System.Collections.Generic.List<Surface> pieces)
+        {
+            Matrix axis = Matrix.CreateRotationY(MathHelper.ToRadians(-16f));
+            Matrix world = Matrix.Transpose(axis);
+            BiTreeRootNode paving = (BiTreeRootNode)scene.Model.Trees[1];
+            BiTreeRootNode stone = (BiTreeRootNode)scene.Model.Trees[7];
+            BiTreeRootNode rails = (BiTreeRootNode)scene.Model.Trees[8];
+            BiTreeRootNode block = (BiTreeRootNode)scene.Model.Trees[16];
+            BoundingBox apron = new BoundingBox(new Vector3(-45,-12,-181),new Vector3(192,1,-29));
+            // Fit a native two-triangle cobblestone patch to the cut edges.
+            // Keep the new surfaces below the street and both sidewalks.
+            Matrix basis = Matrix.Identity;
+            basis.Right = new Vector3(18.56403f,0,-4.95720f);
+            basis.Backward = new Vector3(3.21367f,0,12.41763f);
+            basis.Translation = new Vector3(116.04316f,-1.195882f,-162.10383f);
+            Matrix tile = axis * Matrix.Invert(basis);
+            int[] stones = {60,2};
+            pieces.Add(new Surface(paving,stones,tile * Matrix.CreateScale(90,1,68) *
+                Matrix.CreateTranslation(130.4f,-1.55f,-105) * world,apron,true));
+            pieces.Add(new Surface(paving,stones,tile * Matrix.CreateScale(67,1,52) *
+                Matrix.CreateTranslation(195,-1.58f,-89.32f) * world,apron,true));
+
+            pieces.Add(new Surface(paving,stones,tile * Matrix.CreateScale(65,1,71) *
+                Matrix.CreateTranslation(76,-1.62f,-157) * world,apron,true));
+
+            // End the dry channel in a stone quay beyond the last navigable
+            // triangle at Z=-91.15. Retain the original railing silhouette.
+            Matrix quay = axis * Matrix.CreateTranslation(-131.03f,1.43708f,90.66534f) *
+                Matrix.CreateRotationY(-MathHelper.PiOver2) * Matrix.CreateScale(1.19f,3.35f,1);
+            int[] face = {22,2};
+            pieces.Add(new Surface(stone,face,quay * Matrix.CreateTranslation(128.6f,-1.47f,-89.25f) * world,apron,true));
+            pieces.Add(new Surface(stone,face,quay * Matrix.CreateTranslation(128.6f,-6.31f,-89.28f) * world,apron,true));
+            Matrix end = axis * Matrix.CreateTranslation(-131.03f,1.43708f,90.66534f);
+            pieces.Add(new Surface(stone,face,end * Matrix.CreateScale(1,4.7f,.20f) *
+                Matrix.CreateTranslation(150.7f,-1.29f,-89.12f) * world,apron,true));
+            pieces.Add(new Surface(stone,face,end * Matrix.CreateScale(1,4.7f,.10f) *
+                Matrix.CreateTranslation(130.07f,-1.41f,-89.12f) * world,apron,true));
+            int[] posts = {1102,40,1172,30,1293,36,1557,96,1749,288};
+            pieces.Add(new Surface(rails,posts,axis * Matrix.CreateTranslation(0,-.35f,24.05f) * world,apron,true));
+
+            // Face the intact elevation towards the road or the bridge.
+            // Bury the ends of the pilings below the new pavement.
+            Matrix house = axis * Matrix.CreateTranslation(-202.70f,-2.86f,149.62f);
+            int[] all = {0,981};
+            Vector3 radius = new Vector3(12,9,12);
+            foreach (Vector3 spot in new Vector3[] {
+                new Vector3(47,117,-104), new Vector3(74,167,-70),
+                new Vector3(130,194,-63), new Vector3(156,217,-73) })
+            {
+                Matrix place = Matrix.CreateRotationY(MathHelper.ToRadians(spot.Y)) *
+                    Matrix.CreateTranslation(spot.X,-2.32f,spot.Z) * world;
+                Vector3 p = Vector3.Transform(new Vector3(0,7,0),place);
+                pieces.Add(new Surface(block,all,house * place,new BoundingBox(p-radius,p+radius),true));
+            }
+        }
+
+        // The two long houses behind the stalls and the end house have
+        // different projecting bays. Keep their existing roofs and posts.
+        private static void MarketRow(System.Collections.Generic.List<Surface> pieces,
+            BiTreeRootNode house, Matrix place, bool retainWindow)
+        {
+            Matrix source = Matrix.CreateRotationY(MathHelper.ToRadians(-43.0694f)) *
+                Matrix.CreateTranslation(-228.14038f,-1.67850f,-28.77849f);
+            Vector3 p = Vector3.Transform(new Vector3(0,4,-4.8f),place);
+            Vector3 pad = new Vector3(11.9f,7.6f,11.9f);
+            BoundingBox box = new BoundingBox(p-pad,p+pad);
+            // The eastern wing still has one bay of both its floors. Avoid
+            // drawing duplicate faces in that same plane.
+            int[] ground = retainWindow
+                ? new int[]{3394,4,3400,4,4845,4,5254,4}
+                : new int[]{3394,4,3400,4,4845,4,5254,4,5482,4};
+            int[] upper = retainWindow
+                ? new int[]{3392,2,3398,2,4849,2,5235,2,3050,42,3982,42}
+                : new int[]{3392,2,3398,2,4849,2,5235,2,5480,2,3050,42,3982,42};
+            pieces.Add(new Surface(house,ground,source * Matrix.CreateScale(1,1,-1) * place,box,true));
+            pieces.Add(new Surface(house,upper,source * Matrix.CreateScale(1,1.08f,-1) *
+                Matrix.CreateTranslation(0,-.24f,0) * place,box,true));
+            pieces.Add(new Surface(house,new int[]{3418,2,3490,2,5052,2,5272,2,5488,2},
+                source * Matrix.CreateScale(1,1,-2.3f) * Matrix.CreateTranslation(0,-.010f,5.45f) * place,box,true));
+            pieces.Add(new Surface(house,new int[]{3416,6,3488,6,5050,4,5486,6,3522,16,3546,8,5288,13},
+                source * Matrix.CreateScale(1,1,-1) * place,box,true));
+
+            // End of the cross wing, including its stepped sill, two windows
+            // and triangular gable. No door mesh or interaction is duplicated.
+            float setback = retainWindow ? 1.235f : 0;
+            Matrix end = source * Matrix.CreateScale(1,1,-1);
+            pieces.Add(new Surface(house,new int[]{5979,8,5838,6,5872,6},end *
+                Matrix.CreateTranslation(0,0,setback) * place,box,true));
+            pieces.Add(new Surface(house,new int[]{5237,17,5260,1,5612,42,5862,10,5928,10,5940,20,5747,12},
+                end * Matrix.CreateTranslation(0,-.068f,setback) * place,box,true));
+        }
+
+        private static void MarketEnds(GameScene scene, System.Collections.Generic.List<Surface> pieces)
+        {
+            BiTreeRootNode house = (BiTreeRootNode)scene.Model.Trees[29];
+            MarketRow(pieces,house,Matrix.CreateScale(-1,1,1) *
+                Matrix.CreateTranslation(172.32597f,1.67050f,-90.93875f) *
+                Matrix.CreateRotationY(MathHelper.ToRadians(10.5921f)),false);
+            MarketRow(pieces,house,Matrix.CreateTranslation(228.14038f,1.67850f,28.77849f) *
+                Matrix.CreateRotationY(MathHelper.ToRadians(43.0694f)),true);
+            MarketRow(pieces,house,Matrix.CreateScale(-1,1,1) *
+                Matrix.CreateTranslation(244.314f,1.72259f,-85.311f) *
+                Matrix.CreateRotationY(MathHelper.ToRadians(16.3114f)),false);
+
+            // The shorter gable by the exit belongs to a separate building.
+            BiTreeRootNode end = (BiTreeRootNode)scene.Model.Trees[31];
+            Matrix axis = Matrix.CreateRotationY(MathHelper.ToRadians(-15f));
+            Matrix reflect = axis * Matrix.CreateTranslation(0,0,93.98245f) *
+                Matrix.CreateScale(1,1,-1) * Matrix.CreateTranslation(0,0,-93.98245f) * Matrix.Transpose(axis);
+            BoundingBox bounds = new BoundingBox(new Vector3(187,-1.8f,-158),new Vector3(199,12.3f,-152));
+            pieces.Add(new Surface(end,new int[]{3395,8},
+                reflect * Matrix.CreateScale(1,1.030f,1) * Matrix.CreateTranslation(0,.046f,0),bounds,true));
+            pieces.Add(new Surface(end,new int[]{3403,18,4217,12},reflect,bounds,true));
+        }
+
+        // The street mesh runs another 33 m beyond trigger_exit. Continue
+        // the snow-covered houses only past its last walkable triangle.
+        private static void MarketExitHouses(GameScene scene, System.Collections.Generic.List<Surface> pieces)
+        {
+            BiTreeRootNode cottage = (BiTreeRootNode)scene.Model.Trees[17];
+            BiTreeRootNode gable = (BiTreeRootNode)scene.Model.Trees[14];
+            Matrix stone = Matrix.CreateTranslation(-126.597f, -.34f, 141.475f);
+            Matrix wood = Matrix.CreateTranslation(-128.045f, -4.58f, 198.067f);
+            int[] bothSides = {0,2004};
+            pieces.Add(new Surface(cottage, bothSides, stone * Matrix.CreateRotationY(MathHelper.ToRadians(185)) *
+                Matrix.CreateTranslation(223,0,-183.8f),
+                new BoundingBox(new Vector3(215,-2,-189),new Vector3(231,10,-178)),true));
+            pieces.Add(new Surface(cottage, bothSides, stone * Matrix.CreateRotationY(MathHelper.ToRadians(8)) *
+                Matrix.CreateTranslation(229.9f,0,-163.15f),
+                new BoundingBox(new Vector3(222,-2,-169),new Vector3(238,10,-158)),true));
+            pieces.Add(new Surface(gable, new int[] {0,2355}, wood * Matrix.CreateRotationY(MathHelper.ToRadians(71)) *
+                Matrix.CreateTranslation(242.8f,0,-174.45f),
+                new BoundingBox(new Vector3(237,-2,-182),new Vector3(249,14,-167)),true));
+        }
+
+        private static Surface[] SquareShell(GameScene scene)
+        {
+            System.Collections.Generic.List<Surface> pieces = new System.Collections.Generic.List<Surface>();
+            MarketEnds(scene,pieces);
+            BiTreeRootNode house = (BiTreeRootNode)scene.Model.Trees[27];
+            // From the hidden stair one sees two open rear bays in line.
+            // Node 33 is handed the other way and its eaves are shallower.
+            Matrix foot = Matrix.CreateTranslation(-111.89381f,1.43732f,68.6804f);
+            SquareHouse(pieces,house,foot * Matrix.CreateScale(-1,1,.95f) *
+                Matrix.CreateTranslation(164.82129f,-1.29546f,-154.18445f) *
+                Matrix.CreateRotationY(MathHelper.ToRadians(9.0164f)));
+            // Node 13 is 0.69 m taller. Keep its front door and fire exposed.
+            SquareHouse(pieces,house,foot * Matrix.CreateScale(1,1.077f,1) *
+                Matrix.CreateTranslation(156.92755f,-1.32189f,-150.75252f) *
+                Matrix.CreateRotationY(MathHelper.ToRadians(6.2102f)));
+            SquareHouse(pieces,house,30f,0,0,0);
+            SquareHouse(pieces,house,15f,6.60977f,0,-32.76328f);
+            SquareHouse(pieces,house,15f,85.02153f,0,-8.07952f);
+            SquareHouse(pieces,house,-.6773f,27.62982f,-.24825f,-70.29708f);
+            AddStreet(scene,pieces);
+            MarketExitHouses(scene,pieces);
+            return pieces.ToArray();
+        }
+
+        // The burning street is viewed from the cutaway side. Use the
+        // standing bays of node 15 and the intact casement of node 11.
+        // Widths and setbacks are measured independently at each storey.
+        private static void BlockHouse(GameScene scene, System.Collections.Generic.List<Surface> pieces,
+            float yaw, float x, float z, float width, float bottom,
+            float upperX, float upperZ, float upperWidth, float sill, float top, float brokenEdge)
+        {
+            BiTreeRootNode timber = (BiTreeRootNode)scene.Model.Trees[15];
+            Matrix local = Matrix.CreateRotationY(MathHelper.ToRadians(-8.5442f));
+            Matrix place = Matrix.CreateRotationY(MathHelper.ToRadians(yaw));
+            Vector3 p = Vector3.Transform(new Vector3(x,(bottom+top)*.5f,z),place);
+            Vector3 half = new Vector3(upperWidth*.5f+.93f,(top-bottom)*.5f+.25f,
+                Math.Abs(place.M13)*upperWidth*.5f+1.70f);
+            BoundingBox box = new BoundingBox(p-half,p+half);
+            bool longHouse = width>16;
+            float span = longHouse ? 20 : 12;
+            int[] lower = longHouse
+                ? new int[]{703,4,709,8,737,6,779,6,797,6,855,16,879,16,1051,4,1061,6,1087,4,1097,6,1109,16}
+                : new int[]{709,4,779,6,1051,4,1061,6,1087,4,1097,6,1109,16};
+            int[] upper = longHouse
+                ? new int[]{701,2,707,2,717,2,731,6,773,6,791,6,871,8,895,8,1049,2,1055,6,1085,2,1091,6,1125,8}
+                : new int[]{707,2,773,6,1049,2,1055,6,1085,2,1091,6,1125,8};
+            int[] soffit = longHouse ? new int[]{733,2,775,2,793,2,1057,2,1093,2}
+                : new int[]{775,2,1057,2,1093,2};
+            Matrix baseWall = Matrix.CreateScale(width/span,(sill-bottom+.02f)/6f,-1) *
+                Matrix.CreateTranslation(x,bottom,z) * place;
+            Matrix highWall = Matrix.CreateScale(upperWidth/span,(top-sill)/3.65f,-1) *
+                Matrix.CreateTranslation(upperX,sill,upperZ) * place;
+            pieces.Add(new Surface(timber,lower,local * Matrix.CreateTranslation(-.817f,.690665f,-31.44f) *
+                baseWall,box,true));
+            // A corner of the angled house is torn down. Follow the
+            // surviving diagonal by lowering just the outer top vertex.
+            if (brokenEdge>0)
+            {
+                upper[1] = 1;
+                float drop = brokenEdge*3.65f/(top-sill);
+                Matrix tilt = Matrix.Identity;
+                tilt.M12 = drop/4.01993f;
+                tilt.M22 = 1-drop/3.64819f;
+                pieces.Add(new Surface(timber,new int[]{708,1},local *
+                    Matrix.CreateTranslation(5.22928f,-5.309335f,-32.0472f) * tilt *
+                    Matrix.CreateTranslation(-5.99628f,0,0) * highWall,box,true));
+            }
+            pieces.Add(new Surface(timber,upper,local * Matrix.CreateTranslation(-.767f,-5.309335f,-32.0472f) *
+                highWall,box,true));
+            // Return the underside of the overhanging storey to the wall.
+            pieces.Add(new Surface(timber,soffit,local * Matrix.CreateTranslation(-.810f,-5.309335f,-32.26268f) *
+                Matrix.CreateScale(upperWidth/span,1,-(z-upperZ+.15f)/.3384f) *
+                Matrix.CreateTranslation(upperX,sill-.009f,upperZ-.10f) * place,box,true));
+            // The western brace is absent on the donor but the eastern one
+            // has the right height. Do not copy any doors or interactive props.
+            pieces.Add(new Surface(timber,new int[]{1109,16},local *
+                Matrix.CreateTranslation(-4.817f,.690665f,-31.44f) * baseWall,box,true));
+            pieces.Add(new Surface(timber,new int[]{1125,8},local *
+                Matrix.CreateTranslation(-4.767f,-5.309335f,-32.0472f) * highWall,box,true));
+            Matrix window = Matrix.CreateRotationY(MathHelper.ToRadians(-9.3046f)) *
+                Matrix.CreateTranslation(-77.58f,-6.81f,-25.72f) * Matrix.CreateScale(1,1,-1);
+            for (int i=-1; i<=1; i+=2)
+                pieces.Add(new Surface((BiTreeRootNode)scene.Model.Trees[11],new int[]{2134,42},
+                    window * Matrix.CreateTranslation(upperX+i*upperWidth*4/span,
+                    (top+sill)*.5f,upperZ+.01f) * place,box,true));
+        }
+
+        // Both approaches to the burning street terminate within a few metres
+        // of a playable locator. Reflect the original paving, road and kerbs
+        // as a group. Keep the two exits and their trigger volumes unchanged.
+        private static void EndStreet(GameScene scene, System.Collections.Generic.List<Surface> pieces)
+        {
+            Matrix axis = Matrix.CreateRotationY(MathHelper.ToRadians(-9.5f));
+            Matrix world = Matrix.Transpose(axis);
+            BiTreeRootNode paving = (BiTreeRootNode)scene.Model.Trees[23];
+            BiTreeRootNode road = (BiTreeRootNode)scene.Model.Trees[25];
+            BiTreeRootNode kerb = (BiTreeRootNode)scene.Model.Trees[26];
+            BiTreeRootNode gable = (BiTreeRootNode)scene.Model.Trees[12];
+            BiTreeRootNode house = (BiTreeRootNode)scene.Model.Trees[13];
+            for (int i=0;i<2;i++)
+            {
+                bool east = i==1;
+                Vector3 p = Vector3.Transform(new Vector3(east ? 129 : -70,6,0),world);
+                Vector3 half = new Vector3(51,11,58);
+                BoundingBox box = new BoundingBox(p-half,p+half);
+                Matrix reflect = axis * Matrix.CreateScale(-2,1,1) *
+                    Matrix.CreateTranslation(east ? 312.21f : -123.90f,-.015f,0) * world;
+                pieces.Add(new Surface(paving,new int[]{east ? 116 : 96,12},reflect,box,true));
+                pieces.Add(new Surface(road,east ? new int[]{50,4} : new int[]{22,2,26,2},reflect,box,true));
+                pieces.Add(new Surface(kerb,new int[]{east ? 132 : 104,8},reflect,box,true));
+                pieces.Add(new Surface(gable,new int[]{0,1083},axis *
+                    Matrix.CreateTranslation(-29.245f,-.44f,4.93f) *
+                    Matrix.CreateRotationY(MathHelper.ToRadians(east ? -88 : 75)) *
+                    Matrix.CreateTranslation(east ? 118 : -52,0,east ? -8 : 11) * world,box,true));
+                pieces.Add(new Surface(house,new int[]{0,1802},axis *
+                    Matrix.CreateTranslation(30.86f,-.07f,-9.69f) *
+                    Matrix.CreateRotationY(MathHelper.ToRadians(east ? -78 : 85)) *
+                    Matrix.CreateTranslation(east ? 143 : -71,0,east ? 8 : -4) * world,box,true));
+            }
+        }
+
+        private static Surface[] BlockShell(GameScene scene)
+        {
+            System.Collections.Generic.List<Surface> pieces = new System.Collections.Generic.List<Surface>();
+            // Across the fires. No panels cross the burning ruins or alley
+            // leading to the collectible on the opposite side of the street.
+            BlockHouse(scene,pieces,5.8813f,-2.445f,8.55f,10.72f,-.95f,-2.72f,7.68f,11.46f,3.73f,7.15f,0);
+            BlockHouse(scene,pieces,8.5442f,.827f,24.86f,20.06f,-.69f,.81f,24.23f,20.22f,5.31f,9.04f,0);
+            BlockHouse(scene,pieces,-24.3973f,25.08f,2.22f,10.26f,-.04f,25.41f,1.40f,9.98f,4.49f,7.59f,.93f);
+            BlockHouse(scene,pieces,10.1875f,30.52f,19.51f,10.72f,-.08f,30.62f,18.95f,11.80f,4.18f,7.16f,0);
+            BlockHouse(scene,pieces,10.1781f,43.15f,19.49f,10.78f,-.08f,43.25f,18.94f,11.73f,4.18f,7.16f,0);
+            // The original broken roofs and their own charred sides remain.
+            BlockHouse(scene,pieces,9.3046f,73.50f,18.77f,12.05f,-.02f,73.54f,18.17f,12.28f,5.40f,8.78f,0);
+            BlockHouse(scene,pieces,8.9596f,93.39f,17.25f,21.65f,-.18f,93.39f,16.64f,23.0f,4.49f,7.71f,0);
+            EndStreet(scene,pieces);
+            return pieces.ToArray();
+        }
+
+        private CastleDungeon(GameScene scene, bool classroom, bool hall, bool cave, bool inn, bool house, bool palace, bool square, bool block)
+        {
+            if (block)
+            {
+                surfaces = BlockShell(scene);
+                return;
+            }
+            if (square)
+            {
+                surfaces = SquareShell(scene);
+                return;
+            }
             if (palace)
             {
                 surfaces = PalaceShell(scene);

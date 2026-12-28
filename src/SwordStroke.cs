@@ -138,6 +138,78 @@ namespace FirstPersonMod.Research.Hands
             return p;
         }
 
+        // weapon_warhammer only. The flat face on the local -Z side
+        // leads this compact overhand blow.
+        internal static SwordStroke Hammer(float time, float contact)
+        {
+            if (!(time > 0f && time < 1f)) return Ready;
+            contact = MathHelper.Clamp(contact,.15f,.72f);
+            float lift = contact*.36f, release = contact*.57f;
+            float brake = contact + Math.Min(.18f,(1f-contact)*.39f);
+            SwordStroke high = new SwordStroke(.815f,-.35f,-1.157f, .044f,.973f,-.245f, .92f,.27f);
+            if (time < lift) return Curve(Ready,Ready,high,high,time/lift);
+            if (time < release) return high;
+            // Measured from the four striking corners in warhammer_0,
+            // after attach0 alignment and 1.02 * 1.14 scale. The centre
+            // (-.00081,.96841,-.32820) crosses the reticle at DealDamage.
+            SwordStroke hit = new SwordStroke(.35790f,-.62014f,-1.317f, -.17f,.82f,-.547f, .69f,.94f);
+            if (time < contact)
+            {
+                SwordStroke lead = new SwordStroke(.49f,-.515f,-1.196f, -.087f,.89f,-.445f, .71f,.72f);
+                return Curve(high,high,lead,hit,(time-release)/(contact-release));
+            }
+            SwordStroke low = new SwordStroke(.224f,-.797f,-1.32f, -.33f,.63f,-.69f, .75f,.86f);
+            if (time < brake)
+            {
+                SwordStroke follow = new SwordStroke(.272f,-.69f,-1.396f, -.225f,.77f,-.614f, .68f,1f);
+                return Curve(hit,follow,low,low,(time-contact)/(brake-contact));
+            }
+            // Let the head lag behind the returning elbow, then lift on
+            // the right. Keep the handle on the same side of the wrist.
+            SwordStroke trail = new SwordStroke(.43f,-.835f,-1.20f, -.28f,.61f,-.734f, .79f,.58f);
+            SwordStroke rise = new SwordStroke(.82f,-.693f,-1.045f, .19f,.73f,-.657f, .98f,.15f);
+            return Curve(low,trail,rise,Ready,Ease((time-brake)/(1f-brake)));
+        }
+
+        // Gungnir points forward even between attacks. Keep its long tail
+        // clear of the eye and drive the point along the shaft.
+        internal static SwordStroke Gungnir(float time, float contact)
+        {
+            SwordStroke guard = new SwordStroke(.69f,-.47f,-1.03f, -.03f,.442f,-.895f, 1.54f,0f);
+            if (!(time > 0f && time < 1f)) return guard;
+            contact = MathHelper.Clamp(contact,.15f,.72f);
+            float launch = contact*.32f;
+            SwordStroke draw = new SwordStroke(.757f,-.474f,-.93f, -.126f,.275f,-.953f, 1.64f,0f);
+            if (time < launch) return Curve(guard,guard,draw,draw,time/launch);
+
+            // gungnr_0's actual point after the half-turn and 1.02 * 1.14
+            // scale is (-.00018,1.87902,.00035). It meets the sight at z=-3.35.
+            SwordStroke hit = new SwordStroke(.40965f,-.44932f,-1.57208f, -.22f,.241f,-.954f, 1.76f,.86f);
+            float push = contact-launch;
+            if (time < contact)
+            {
+                SwordStroke lead = hit;
+                lead.Grip -= hit.Blade*.24f;
+                lead.Reach = .67f;
+                return Curve(draw,draw,lead,hit,(time-launch)/push);
+            }
+            float brake = Math.Min(push*.48f,(1f-contact)*.32f);
+            SwordStroke full = hit;
+            full.Grip += hit.Blade*.169f;
+            full.Reach = 1f;
+            if (time < contact+brake)
+            {
+                SwordStroke through = hit;
+                through.Grip += hit.Blade*(.24f*brake/push);
+                through.Reach += .19f*brake/push;
+                return Curve(hit,through,full,full,(time-contact)/brake);
+            }
+            float back = (time-contact-brake)/(1f-contact-brake);
+            SwordStroke low = new SwordStroke(.721f,-.593f,-.91f, -.135f,.26f,-.956f, 1.75f,.06f);
+            if (back < .58f) return Curve(full,full,low,low,back/.58f);
+            return Curve(low,low,guard,guard,(back-.58f)/.42f);
+        }
+
         internal static SwordStroke Sample(float time, float contact)
         {
             return Sample(time,contact,SwordCut.Forehand);
