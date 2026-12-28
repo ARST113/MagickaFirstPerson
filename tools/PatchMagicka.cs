@@ -1219,6 +1219,36 @@ internal static class PatchMagicka
             game.MainModule.ImportReference(GetHook(mod,"WeatherBrightness",1))));
     }
 
+    private const string DeathRingType = "Magicka.GameLogic.Entities.Bosses.Death/PreMultiDeathState";
+    private static void InstallDeathRingFlash(AssemblyDefinition game, AssemblyDefinition mod)
+    {
+        var m = GetMethod(game,DeathRingType,"OnEnter",1);
+        EnsureUnmodified(m);
+        var get = m.Body.Instructions.Single(i => AimCall(i,ScreenFlash,"get_Instance"));
+        var run = m.Body.Instructions.Single(i => AimCall(i,ScreenFlash,"Execute"));
+        var owner = get.Next.Next;
+        if (get.Next.OpCode != OpCodes.Ldarg_1 || !AimField(owner,OpCodes.Ldfld,"mPlayState") ||
+            ((FieldReference)owner.Operand).FieldType.FullName != "Magicka.GameLogic.GameStates.PlayState" ||
+            !AimCall(owner.Next,"Magicka.GameLogic.GameStates.GameState","get_Scene") ||
+            owner.Next.Next != run.Previous || run.Previous.OpCode != OpCodes.Ldc_R4 ||
+            (float)run.Previous.Operand != .2f || run.OpCode != OpCodes.Callvirt)
+            throw new InvalidOperationException("Unexpected Death ring warning layout");
+
+        // Flash.Execute clears any prior tag. Never claim an overlapping pulse.
+        var il = m.Body.GetILProcessor();
+        var idle = new VariableDefinition(game.MainModule.TypeSystem.Boolean);
+        m.Body.Variables.Add(idle);
+        var at = get.Next;
+        il.InsertBefore(at,il.Create(OpCodes.Dup));
+        il.InsertBefore(at,il.Create(OpCodes.Callvirt,GetMethod(game,ScreenFlash,"get_IsDead",0)));
+        il.InsertBefore(at,il.Create(OpCodes.Stloc,idle));
+        at = run.Next;
+        il.InsertBefore(at,il.Create(OpCodes.Ldarg_1));
+        il.InsertBefore(at,il.Create(OpCodes.Ldfld,(FieldReference)owner.Operand));
+        il.InsertBefore(at,il.Create(OpCodes.Ldloc,idle));
+        il.InsertBefore(at,il.Create(OpCodes.Call,game.MainModule.ImportReference(GetHook(mod,"DeathRingSource",2))));
+    }
+
     private const string ThunderType = "Magicka.GameLogic.Entities.Abilities.SpecialAbilities.Thunderbolt";
     private static void InstallThunderPulse(AssemblyDefinition game, AssemblyDefinition mod)
     {
@@ -1826,6 +1856,7 @@ internal static class PatchMagicka
         InstallBeamVisual(original,mod);
                 InstallNearArcane(original,mod);
                 InstallWeatherFlash(original,mod);
+                InstallDeathRingFlash(original,mod);
                 InstallThunderPulse(original,mod);
                 InstallBlizzardSky(original,mod);
                 InstallThunderCast(original,mod);
@@ -1898,6 +1929,7 @@ internal static class PatchMagicka
                 VerifyAim(verified,ScriptFlash,"Execute",0,"WeatherSource",1);
                 VerifyAim(verified,ScreenFlash,"Execute",2,"WeatherSource",1);
                 VerifyAim(verified,ScreenFlash,"Update",2,"WeatherBrightness",1);
+                VerifyAim(verified,DeathRingType,"OnEnter",1,"DeathRingSource",1);
                 VerifyAim(verified,ThunderType,"Execute",3,"ThunderPulse",1);
                 VerifyAim(verified,BlizzardDrawType,"Draw",7,"DrawBlizzardFog",1);
                 VerifyAim(verified,CastEffectType,"InternalExecute",2,"ThunderCastVisual",1);

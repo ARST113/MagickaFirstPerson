@@ -2285,11 +2285,11 @@ namespace MagickaFirstPerson
         }
 
         // The shared full-screen flash can be restarted by spells and by other scripts.
-        // Clear ownership on every restart. Tag only an isolated castle lightning cue.
-        private static WeakReference sWeatherRoom;
+        // Clear ownership on every restart. Keep only a single isolated source.
+        private static WeakReference sWeatherRoom, sDeathRingRoom;
         public static void WeatherSource(Magicka.Levels.Triggers.Actions.Flash action, bool idle)
         {
-            sWeatherRoom = null;
+            sWeatherRoom = sDeathRingRoom = null;
             if (action == null || !idle) return;
             try
             {
@@ -2305,10 +2305,27 @@ namespace MagickaFirstPerson
             catch (Exception error) { LogError(error); }
         }
 
+        // Only Death.PreMultiDeathState.OnEnter calls this, after its stock 0.2 s pulse.
+        public static void DeathRingSource(PlayState owner, bool idle)
+        {
+            if (!idle || owner == null) return;
+            try
+            {
+                if (owner.GameType != GameType.Campaign || owner.Level == null ||
+                    !Object.ReferenceEquals(owner, GameStateManager.Instance.CurrentState)) return;
+                Magicka.Levels.GameScene room = owner.Level.CurrentScene;
+                if (room != null && !room.Indoors &&
+                    String.Equals(room.Name, "nh_s3BF", StringComparison.OrdinalIgnoreCase))
+                    sDeathRingRoom = new WeakReference(room);
+            }
+            catch (Exception error) { LogError(error); }
+        }
+
         // Scale the one additive sample for this data channel, never the timer.
         public static float WeatherBrightness(float stock)
         {
-            if (sWeatherRoom == null || !RenderActive || !sRemapped ||
+            WeakReference room = sDeathRingRoom ?? sWeatherRoom;
+            if (room == null || !RenderActive || !sRemapped ||
                 sSavedCamera == null || sAvatar == null || !(stock > 0f)) return stock;
             try
             {
@@ -2317,8 +2334,12 @@ namespace MagickaFirstPerson
                     Object.ReferenceEquals(state, sAvatar.PlayState) &&
                     Object.ReferenceEquals(state.Camera, sSavedCamera) &&
                     state.Level != null && !state.Level.Busy && state.Level.CurrentScene != null &&
-                    Object.ReferenceEquals(state.Level.CurrentScene, sWeatherRoom.Target) &&
-                    SpireView.Local()) return stock * .10f;
+                    Object.ReferenceEquals(state.Level.CurrentScene, room.Target) &&
+                    SpireView.Local())
+                {
+                    if (sDeathRingRoom == null) return stock * .10f;
+                    if (!state.IsInCutscene) return stock / 3f;
+                }
             }
             catch (Exception error) { LogError(error); }
             return stock;
