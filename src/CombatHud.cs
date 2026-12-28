@@ -157,7 +157,12 @@ namespace MagickaFirstPerson
                 // BossHealthBar uses fixed screen pixels (Y 8..32). Keep an 8 px gap.
                 int hpY=18;
                 if (s>0f && boss!=null && boss.IsRunning && !boss.Dead)
-                    hpY=Math.Max(hpY,(int)Math.Ceiling(40f/s));
+                {
+                    // CountryDefense also draws the five houses below the health bar.
+                    bool houses=state.Level!=null && state.Level.CurrentScene!=null &&
+                        String.Equals(state.Level.CurrentScene.Name,"hl_s5bf",StringComparison.OrdinalIgnoreCase);
+                    hpY=Math.Max(hpY,(int)Math.Ceiling((houses ? 100f : 40f)/s));
+                }
                 Bar(sprites,s,hpY,avatar.HitPoints,avatar.MaxHitPoints,false);
                 int y=hpY+35;
                 if (avatar.IsSelfShielded)
