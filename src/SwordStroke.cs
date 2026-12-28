@@ -205,7 +205,7 @@ namespace FirstPersonMod.Research.Hands
                 return Curve(hit,through,full,full,(time-contact)/brake);
             }
             float back = (time-contact-brake)/(1f-contact-brake);
-            SwordStroke low = new SwordStroke(.721f,-.593f,-.91f, -.135f,.26f,-.956f, 1.75f,.06f);
+            SwordStroke low = new SwordStroke(.707f,-.511f,-.995f, -.135f,.26f,-.956f, 1.75f,.06f);
             if (back < .58f) return Curve(full,full,low,low,back/.58f);
             return Curve(low,low,guard,guard,(back-.58f)/.42f);
         }

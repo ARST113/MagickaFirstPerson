@@ -105,18 +105,19 @@ namespace MagickaFirstPerson
 
         internal static bool Matches(GameScene scene)
         {
-            if (scene != null && !scene.Indoors &&
-                String.Equals(scene.Name, "havindr_s1", StringComparison.OrdinalIgnoreCase)) return true;
-            return scene != null && scene.Indoors &&
+            if (scene == null) return false;
+            if (!scene.Indoors)
+                return String.Equals(scene.Name, "havindr_s1", StringComparison.OrdinalIgnoreCase) ||
+                    String.Equals(scene.Name, "havindr_s3", StringComparison.OrdinalIgnoreCase) ||
+                    String.Equals(scene.Name, "havindr_s4", StringComparison.OrdinalIgnoreCase);
+            return
                 (String.Equals(scene.Name, "wc_s3", StringComparison.OrdinalIgnoreCase) ||
                  String.Equals(scene.Name, "wc_s2", StringComparison.OrdinalIgnoreCase) ||
                  String.Equals(scene.Name, "wc_s1", StringComparison.OrdinalIgnoreCase) ||
                  String.Equals(scene.Name, "md_s5s", StringComparison.OrdinalIgnoreCase) ||
                  String.Equals(scene.Name, "havindr_s2", StringComparison.OrdinalIgnoreCase) ||
                  String.Equals(scene.Name, "havindr_s5", StringComparison.OrdinalIgnoreCase) ||
-                 String.Equals(scene.Name, "havindr_s7BF", StringComparison.OrdinalIgnoreCase) ||
-                 String.Equals(scene.Name, "havindr_s3", StringComparison.OrdinalIgnoreCase) ||
-                 String.Equals(scene.Name, "havindr_s4", StringComparison.OrdinalIgnoreCase));
+                 String.Equals(scene.Name, "havindr_s7BF", StringComparison.OrdinalIgnoreCase));
         }
 
         internal static CastleDungeon Create(GameScene scene)
