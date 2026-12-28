@@ -1,0 +1,2436 @@
+﻿// Magicka 1.10.4.2, .NET Framework 2.0 / XNA 3.1.
+// This file contains only original mod code. The user's own Magicka.exe is
+// instrumented by the separate installer; no game code is redistributed.
+using System;
+using System.IO;
+using System.Reflection;
+using System.Threading;
+using JigLibX.Geometry;
+using Magicka;
+using Magicka.GameLogic;
+using Magicka.GameLogic.Controls;
+using Magicka.GameLogic.Entities;
+using Magicka.GameLogic.GameStates;
+using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
+using Microsoft.Xna.Framework.Input;
+using PolygonHead;
+using Game = Magicka.Game;
+
+namespace MagickaFirstPerson
+{
+    // Pure binding transaction used by RuntimeHooks and by the offline QA
+    // harness. It never polls input, invokes Conjure*, or touches SaveManager.
+    internal static class SpellProfileBindings
+    {
+        internal const int NativeBindingCount = 17;
+
+        internal static bool TryNormalizeProfile(string value, out string profile)
+        {
+            profile = "default";
+            if (value == null) return true; // Missing INI option means default.
+            string normalized = value.Trim().ToLowerInvariant();
+            if (normalized == "default" || normalized == "fps_5button" || normalized == "fps")
+            {
+                profile = normalized;
+                return true;
+            }
+            return false;
+        }
+
+        private static int IndexOf(Type actions, string name)
+        {
+            if (actions == null || !actions.IsEnum)
+                throw new ArgumentException("KeyboardBindings enum is unavailable", "actions");
+            int index = Convert.ToInt32(Enum.Parse(actions, name, false),
+                System.Globalization.CultureInfo.InvariantCulture);
+            if (index < 0 || index >= NativeBindingCount)
+                throw new InvalidOperationException("Unexpected KeyboardBindings index for " + name);
+            return index;
+        }
+
+        private static string ActionName(Type actions, int index)
+        {
+            string name = Enum.GetName(actions, index);
+            return name == null ? index.ToString(System.Globalization.CultureInfo.InvariantCulture) : name;
+        }
+
+        // Native IsValidKey(MouseButton, ...) deliberately clears duplicates.
+        // Check the complete user snapshot first so X1/X2 cannot silently take
+        // an action away. A button already on its own target is not a conflict.
+        internal static string FindSideButtonConflict(Array bindings, Type actions,
+            int lifeIndex, int lightningIndex, byte x1Button, byte x2Button)
+        {
+            if (bindings == null || bindings.Length != NativeBindingCount)
+                throw new InvalidOperationException("Unexpected binding layout");
+            Type element = bindings.GetType().GetElementType();
+            FieldInfo isMouse = element.GetField("IsMouse",
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+            FieldInfo button = element.GetField("Button",
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+            if (isMouse == null || isMouse.FieldType != typeof(bool) ||
+                button == null || button.FieldType != typeof(byte))
+                throw new InvalidOperationException("Unexpected native Binding layout");
+            System.Text.StringBuilder conflicts = new System.Text.StringBuilder();
+            for (int i = 0; i < bindings.Length; i++)
+            {
+                object binding = bindings.GetValue(i);
+                if (!(bool)isMouse.GetValue(binding)) continue;
+                byte code = (byte)button.GetValue(binding);
+                if (code == x1Button && i != lifeIndex)
+                    conflicts.Append("MouseButton.X1 is assigned to ").Append(ActionName(actions, i)).Append("; ");
+                if (code == x2Button && i != lightningIndex)
+                    conflicts.Append("MouseButton.X2 is assigned to ").Append(ActionName(actions, i)).Append("; ");
+            }
+            return conflicts.Length == 0 ? null : conflicts.ToString();
+        }
+
+        private static void SetKey(object controller, Array bindings, Type actions,
+            MethodInfo setKey, string action, Keys key)
+        {
+            if (setKey == null) throw new MissingMethodException("KeyboardMouseController.SetKey");
+            setKey.Invoke(controller, new object[] { Enum.Parse(actions, action, false), key });
+        }
+
+        private static void SetMouseKey(Type actions, MethodInfo isValidMouseKey,
+            Type mouseButtons, string action, string mouseButton)
+        {
+            if (isValidMouseKey == null || mouseButtons == null)
+                throw new MissingMethodException("KeyboardMouseController.IsValidKey(MouseButton, KeyboardBindings)");
+            object accepted = isValidMouseKey.Invoke(null, new object[] {
+                Enum.Parse(mouseButtons, mouseButton, false), Enum.Parse(actions, action, false) });
+            if (!(accepted is bool) || !(bool)accepted)
+                throw new InvalidOperationException("Native IsValidKey rejected " + mouseButton + " for " + action);
+        }
+
+        internal static Array Apply(object controller, Array bindings, string profile,
+            bool swapCastMoveButtons, Type actions, MethodInfo setKey,
+            MethodInfo isValidMouseKey, Type mouseButtons)
+        {
+            if (bindings == null || bindings.Length != NativeBindingCount)
+                throw new InvalidOperationException("Unexpected binding layout");
+            string normalized;
+            if (!TryNormalizeProfile(profile, out normalized))
+                throw new InvalidOperationException("Invalid spell_profile: " + profile);
+            Array original = (Array)bindings.Clone();
+            try
+            {
+                int life = IndexOf(actions, "Life");
+                int lightning = IndexOf(actions, "Lightning");
+                if (normalized == "fps_5button")
+                {
+                    Type mouseElement = mouseButtons;
+                    if (mouseElement == null || !mouseElement.IsEnum)
+                        throw new InvalidOperationException("Native MouseButton enum is unavailable");
+                    byte x1 = Convert.ToByte(Enum.Parse(mouseButtons, "X1", false),
+                        System.Globalization.CultureInfo.InvariantCulture);
+                    byte x2 = Convert.ToByte(Enum.Parse(mouseButtons, "X2", false),
+                        System.Globalization.CultureInfo.InvariantCulture);
+                    string conflict = FindSideButtonConflict(bindings, actions, life, lightning, x1, x2);
+                    if (conflict != null)
+                        throw new InvalidOperationException("spell_profile=fps_5button conflict: " + conflict +
+                            "Profile not applied; native bindings restored.");
+                }
+
+                if (normalized == "fps")
+                {
+                    // Set all 17 temporary bindings. A user's custom native
+                    // Move/Shift/Block can otherwise overlap WASD or a spell.
+                    string[] names = { "Water", "Life", "Shield", "Cold",
+                        "Lightning", "Arcane", "Earth", "Fire", "Boost",
+                        "Shift", "Block", "Inventory" };
+                    Keys[] keys = { Keys.D1, Keys.D2, Keys.D3, Keys.D4, Keys.Q,
+                        Keys.E, Keys.R, Keys.F, Keys.G, Keys.LeftShift,
+                        Keys.LeftControl, Keys.Tab };
+                    for (int i = 0; i < names.Length; ++i)
+                        SetKey(controller, bindings, actions, setKey, names[i], keys[i]);
+                    SetMouseKey(actions, isValidMouseKey, mouseButtons, "Move",
+                        swapCastMoveButtons ? "Right" : "Left");
+                    SetMouseKey(actions, isValidMouseKey, mouseButtons, "Cast",
+                        swapCastMoveButtons ? "Left" : "Right");
+                    SetMouseKey(actions, isValidMouseKey, mouseButtons, "CastSelf", "Middle");
+                    SetMouseKey(actions, isValidMouseKey, mouseButtons, "PrevMagick", "ScrollUp");
+                    SetMouseKey(actions, isValidMouseKey, mouseButtons, "NextMagick", "ScrollDown");
+                    return original;
+                }
+                SetKey(controller, bindings, actions, setKey, "Water", Keys.Q);
+                SetKey(controller, bindings, actions, setKey, "Shield", Keys.E);
+                SetKey(controller, bindings, actions, setKey, "Cold", Keys.R);
+                SetKey(controller, bindings, actions, setKey, "Arcane", Keys.C);
+                SetKey(controller, bindings, actions, setKey, "Earth", Keys.V);
+                SetKey(controller, bindings, actions, setKey, "Fire", Keys.F);
+                SetKey(controller, bindings, actions, setKey, "Boost", Keys.G);
+                if (normalized == "fps_5button")
+                {
+                    SetMouseKey(actions, isValidMouseKey, mouseButtons, "Life", "X1");
+                    SetMouseKey(actions, isValidMouseKey, mouseButtons, "Lightning", "X2");
+                }
+                else
+                {
+                    SetKey(controller, bindings, actions, setKey, "Life", Keys.Z);
+                    SetKey(controller, bindings, actions, setKey, "Lightning", Keys.X);
+                }
+
+                if (swapCastMoveButtons)
+                {
+                    int cast = IndexOf(actions, "Cast");
+                    int move = IndexOf(actions, "Move");
+                    object previousCast = bindings.GetValue(cast);
+                    bindings.SetValue(bindings.GetValue(move), cast);
+                    bindings.SetValue(previousCast, move);
+                }
+                return original;
+            }
+            catch
+            {
+                Array.Copy(original, bindings, NativeBindingCount);
+                throw;
+            }
+        }
+
+        internal static void Restore(Array active, Array original)
+        {
+            if (active == null || original == null ||
+                active.Length != NativeBindingCount || original.Length != NativeBindingCount)
+                throw new InvalidOperationException("Cannot restore an incomplete 17-binding snapshot");
+            Array.Copy(original, active, NativeBindingCount);
+        }
+
+        internal static bool Equal(Array left, Array right)
+        {
+            if (left == null || right == null || left.Length != NativeBindingCount ||
+                right.Length != NativeBindingCount) return false;
+            for (int i = 0; i < left.Length; i++)
+                if (!Object.Equals(left.GetValue(i), right.GetValue(i))) return false;
+            return true;
+        }
+    }
+
+    public static class RuntimeHooks
+    {
+        private static bool sEnabled = true;
+        private static bool sTogglePressed;
+        private static bool sHandsTogglePressed;
+        private static readonly SpaceJumpBridge sJump = new SpaceJumpBridge();
+        private static readonly RelativeMouseInput sRelativeMouse = new RelativeMouseInput();
+        private static volatile bool sCaptureMouse;
+        private static MouseState sRenderMouse;
+        private static readonly FieldInfo sDesiredInputDirection = typeof(Avatar).GetField(
+            "mDesiredInputDirection", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static int sMouseCenterX;
+        private static int sMouseCenterY;
+        private static bool sHaveYaw;
+        private static float sYaw;
+        private static float sPitch;
+        private static float sSensitivity = 0.0026f;
+        private static float sFov = MathHelper.PiOver4 * 1.65f;
+        // Eye offset relative to the character's physical head/capsule top.
+        // The previous fixed +1.55 from center put the camera into ceilings.
+        private static float sEyeOffsetFromHead = -0.24f;
+        private static object sController;
+        private static Avatar sAvatar;
+        private static Type sBindingType;
+        private static MethodInfo sSetKey;
+        private static FieldInfo sBindingsField;
+        private static Array sOriginalBindings;
+        private static Array sAppliedBindings;
+        private static bool sRemapped;
+        private static bool sRestorePending;
+        private static string sSpellProfile = "default";
+        private static readonly FpsButtons sButtons = new FpsButtons();
+        private static bool sButtonRoute, sInputAllowedAtStart;
+        private static bool sHelpKey;
+        private static volatile bool sControlHelp;
+        private static volatile int sAimCursor;
+        private static readonly FieldInfo sCursor = typeof(Game).GetField("mCursor",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly FieldInfo sCursorActive = typeof(Game).GetField("mCursorActive",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        private static WeakReference sPausedAvatar;
+        private static float sPausedYaw, sPausedPitch;
+
+        internal static int AimCursor { get { return sAimCursor; } }
+        private static volatile bool sGripped, sChantingMagick;
+        internal static bool EscapePrompt { get { return sGripped; } }
+        internal static bool MagickPrompt { get { return sChantingMagick; } }
+
+        // The native atlas only has a space bar and gamepad icons. The FPS
+        // card supplies the actual keyboard prompt for these two actions.
+        public static int BoostButtonIcon(int original, int none)
+        {
+            return sEnabled && sRemapped && FpsLayout && sDrawActive ? none : original;
+        }
+        internal static bool ControlHelp { get { return sControlHelp; } }
+        internal static bool FpsLayout { get { return sSpellProfile == "fps"; } }
+        internal static bool Swapped { get { return sSwapCastMoveButtons; } }
+
+        public static bool RouteButton(bool native, int action, int edge)
+        {
+            if (!sRemapped || !FpsLayout) return native;
+            return sButtonRoute && sButtons.Query(native, action, edge);
+        }
+
+        public static bool RouteUse(bool movePressed, bool canUse)
+        {
+            if (!sButtonRoute || !sRemapped || !FpsLayout) return movePressed;
+            return sButtons.RouteUse(movePressed, canUse);
+        }
+
+        // Native hint backgrounds use half the current fade alpha. Keep the
+        // same curve, with a denser neutral tint against the FPS sky. The
+        // text and key glyphs use their own, untouched color.
+        public static Vector4 HintBackground(Vector4 original)
+        {
+            if (!RenderActive) return original;
+            return new Vector4(.30f, .29f, .27f, Math.Min(1f, 1.94f * original.W));
+        }
+
+        // Position is the centre of the text box. The boss bar ends at y=32.
+        // Leave space for the frame and the icon even on single-line hints.
+        public static float TutorialHintY(float original, Vector2 size, Point screen)
+        {
+            if (!RenderActive) return original;
+            float half = Math.Max(40f, size.Y * .5f);
+            float y = (float)Math.Ceiling(Math.Max(64f, screen.Y * .075f) + half);
+            return y + half + 12f <= screen.Y ? y : original;
+        }
+
+        private static class HallEntry
+        {
+            internal static readonly Magicka.Levels.SpawnPoint Back =
+                new Magicka.Levels.SpawnPoint("wc_s2","back",true);
+            internal static readonly Magicka.Levels.SpawnPoint Start =
+                new Magicka.Levels.SpawnPoint("wc_s2","start",true);
+        }
+
+        // A dungeon checkpoint can re-run wc_s2's Init action, which sets
+        // tutorial_complete back to zero. The normal exit uses "back0..3",
+        // whereas entry from Vlad uses "start0..3". Only change the result
+        // of the condition check on that return, never the level or save.
+        internal static bool IsCastleReturn(string scene, string counter,
+            Magicka.Levels.SpawnPoint point, Magicka.Network.NetworkState mode)
+        {
+            return mode == Magicka.Network.NetworkState.Offline &&
+                String.Equals(scene,"wc_s2",StringComparison.OrdinalIgnoreCase) &&
+                String.Equals(counter,"tutorial_complete",StringComparison.Ordinal) &&
+                point.Equals(HallEntry.Back);
+        }
+
+        public static int TutorialProgress(int value,
+            Magicka.Levels.Triggers.Conditions.Counter condition, Magicka.Network.NetworkState mode)
+        {
+            if (!sEnabled || value != 0 || condition == null || condition.Name != "tutorial_complete")
+                return value;
+            Magicka.Levels.GameScene scene = condition.Scene;
+            if (scene == null || scene.Level == null || scene.Level.CurrentScene != scene)
+                return value;
+            return IsCastleReturn(scene.Name,condition.Name,scene.Level.NextSceneSpawnPoint,mode) ? 1 : value;
+        }
+
+        public static string TutorialText(string text, int animation)
+        {
+            if (!sEnabled || !sRemapped || !FpsLayout || String.IsNullOrEmpty(text)) return text;
+            // Force and Area hints can include an element flag in the same animation.
+            if (Swapped && (animation & (0x0800 | 0x1000)) != 0)
+                text = text.Replace("правую кнопку мыши", "левую кнопку мыши")
+                    .Replace("Right Mouse Button", "Left Mouse Button");
+            if (animation == 16)
+                return text.Replace("клавиши W", "клавиши 2").Replace("pressing W", "pressing 2");
+            if (animation == 0x10000 && text.IndexOf("веревку") >= 0)
+                return "Подойдите к верёвке и перерубите её мечом. Нажмите " +
+                    (Swapped ? "ПКМ" : "ЛКМ") + ".";
+            if (animation == 0x10000 && text.IndexOf("rope") >= 0)
+                return "Stand close to the rope and cut it with your sword using " +
+                    (Swapped ? "RMB" : "LMB") + ".";
+            if (animation == 1 && text.IndexOf("стойку") >= 0)
+                return "Подойдите к оружейной стойке и нажмите V, чтобы взять посох и меч.";
+            if (animation == 0x2000)
+                return text.Replace("средняя кнопка мыши", "C или средняя кнопка мыши")
+                    .Replace("Middle Mouse Button", "C or Middle Mouse Button");
+            if ((animation & 0x4000) != 0 || (animation & 0x20) != 0)
+                return text.Replace("пробел", "G").Replace("Пробел", "G")
+                    .Replace("the Spacebar", "G").Replace("tapping Space", "tapping G");
+            return text;
+        }
+
+        private static void ResetButtons()
+        {
+            sButtons.Reset();
+            sButtonRoute = false;
+            sAimCursor = 0;
+            sGripped = sChantingMagick = false;
+            sControlHelp = false;
+        }
+
+        private static void PollActions(KeyboardState keys, Avatar avatar)
+        {
+            if (!FpsLayout || NativeOwnsLocomotion(avatar) || avatar.IsFocused)
+            {
+                ResetButtons();
+                return;
+            }
+            MouseState mouse = Game.Instance.MouseState;
+            bool left = mouse.LeftButton == ButtonState.Pressed;
+            bool right = mouse.RightButton == ButtonState.Pressed;
+            sButtons.Update(sSwapCastMoveButtons ? right : left, sSwapCastMoveButtons ? left : right,
+                mouse.MiddleButton == ButtonState.Pressed || keys.IsKeyDown(Keys.C),
+                keys.IsKeyDown(Keys.V), keys.IsKeyDown(Keys.LeftShift),
+                sAimCursor > 0 && !avatar.Chanting);
+            sButtonRoute = true;
+            if (keys.IsKeyDown(Keys.F1) && !sHelpKey) sControlHelp = !sControlHelp;
+            sHelpKey = keys.IsKeyDown(Keys.F1);
+        }
+        private static MethodInfo sIsValidMouseKey;
+        private static Type sMouseButtonType;
+        private static FieldInfo sInvertedField;
+        private static bool sAppliedInverted;
+        // Tutorial prompts refer to vanilla RMB casting. Keep native mouse
+        // bindings unless the user explicitly opts into the old FPS swap.
+        private static bool sSwapCastMoveButtons;
+        // Wait for a verified native arm model. The provisional flat black
+        // sleeve/staff drawing is opt-in (F9) so it cannot obscure the game.
+        private static bool sShowHands = false;
+        private static bool sTwoSidedGeometry = true;
+        private static bool sReconstructedCeilings;
+        private static bool sMirrorDungeonWalls = true;
+        private static float sIndoorFill = .21f;
+        private static bool sIndoorLightPass;
+        private static volatile bool sDrawActive;
+        // Render bridges (sky, two-sided culling) must survive interaction,
+        // dialogue and cutscenes even when locomotion input is suspended.
+        private static volatile bool sRenderActive;
+        private static volatile bool sHandsCasting;
+        private static volatile bool sHandsAttacking;
+        private static volatile float sHandsMovementAmount;
+        // Pack the two axes into one render-thread snapshot. The weapon
+        // animation samples it once, even if the player changes direction.
+        internal static volatile int SwordDirection;
+        private static Camera sSavedCamera;
+        private static Vector3 sOriginalCameraDirection;
+        private static Vector3 sOriginalCameraUp;
+        private static float sOriginalNear;
+        private static float sOriginalFar;
+        private static bool sOriginalCameraCollision = true;
+        private static int sLastErrorTick;
+        private static int sRenderDrawAttempts;
+        private static int sRenderDrawResumptions;
+        private static int sRenderPresentAttempts;
+        private static int sRenderPresentSuccesses;
+        private static int sRenderPresentFailures;
+        private static int sRenderPresentInvalidOperationFailures;
+        private static int sRenderPresentDeviceLostFailures;
+        private static int sRenderPresentDeviceNotResetFailures;
+        private static int sRenderPresentDriverInternalFailures;
+        private static int sLogicUpdateCompletions;
+        private static int sRenderLastLogicTick;
+        private static int sRenderDrawSerial;
+        private static int sRenderCompletedSerial;
+        private static int sRenderLastDrawTick;
+        private static int sRenderLastPresentTick;
+        private static int sRenderDeviceResetCount;
+        private static int sRenderLastResetTick = -1;
+        private static string sRenderLastPresentDeviceStatus;
+        private static string sRenderLastPresentFailure;
+        private static bool sRenderLastPresentDeviceDisposed;
+        private static int sRenderLastPresentWidth;
+        private static int sRenderLastPresentHeight;
+        private static int sRenderProbeRequestedId;
+        private static int sRenderProbeCompletedId;
+        private static bool sRenderProbePending;
+        private static bool sRenderProbeOk;
+        private static string sRenderProbeError;
+        private static string sRenderProbeUtc;
+        private static int sRenderProbePixelCount;
+        private static int sRenderProbeNonblackCount;
+        private static System.Collections.ArrayList sRenderProbeRegions;
+        private static bool sConfigLoaded;
+        private static bool sInputDiagnostics = true;
+        private static int sLastInputDiagnosticTick;
+
+        private static float sEnclosureEmissive = 0.3f;
+        private static bool sSkipLegalNotice = true;
+        private static bool sSuppressAnimationPush;
+        internal static float EnclosureEmissive { get { return sEnclosureEmissive; } }
+        public static bool HandsEnabled { get { return sEnabled && sShowHands && sDrawActive; } }
+        internal static bool HandsRenderAllowed { get { return sEnabled && sShowHands && sRenderActive; } }
+
+        // SemanticBridge owns the CLR2-safe protocol and pipe implementation.
+        // RuntimeHooks supplies only private FPS state and native input points.
+
+        // Game.Draw owns XNA's mouse polling. The logic thread must never poll
+        // or warp the same cursor concurrently with that snapshot. Draw's
+        // wait-for-channel loop reuses this snapshot instead of replaying look.
+        public static void BeginMouseFrame()
+        {
+            RenderFrameStarted();
+            try
+            {
+                sRenderMouse = Mouse.GetState();
+                Microsoft.Xna.Framework.Rectangle client = Game.Instance.Window.ClientBounds;
+                bool active = sCaptureMouse && Game.Instance.Focused &&
+                    client.Width >= 200 && client.Height >= 200;
+                sMouseCenterX = client.Width / 2;
+                sMouseCenterY = client.Height / 2;
+                bool acquire = sRelativeMouse.Sample(sRenderMouse.X, sRenderMouse.Y,
+                    sMouseCenterX, sMouseCenterY, active);
+                if (!active) return;
+                Mouse.SetPosition(sMouseCenterX, sMouseCenterY);
+                // One readback only when acquiring/resizing measures the actual
+                // XNA coordinate after DPI conversion or cursor clipping.
+                if (acquire)
+                {
+                    MouseState centered = Mouse.GetState();
+                    sRelativeMouse.SetRecenterResult(centered.X, centered.Y);
+                }
+            }
+            catch (Exception error) { LogError(error); }
+        }
+
+        public static MouseState RenderMouseState() { return sRenderMouse; }
+
+        // Keep vanilla button handling (spells, melee, interactions) but stop
+        // its overhead mouse-to-ground movement and target-lock pointer warp
+        // from fighting FPS WASD and relative look.
+        public static void NativeMouseDirection(Avatar avatar, Vector2 value, bool inverted)
+        {
+            if (sEnabled && sRemapped && Object.ReferenceEquals(avatar, sAvatar) && !NativeOwnsLocomotion(avatar)) return;
+            avatar.UpdateMouseDirection(value, inverted);
+        }
+
+        public static void NativeMouseMove(Avatar avatar)
+        {
+            if (sEnabled && sRemapped && Object.ReferenceEquals(avatar, sAvatar) && !NativeOwnsLocomotion(avatar)) return;
+            avatar.MouseMove();
+        }
+
+        // FPS movement authority. Injected at CharacterBody.set_Movement entry:
+        // while first-person owns the local avatar, only the WASD command may
+        // drive its body. Any other writer is replaced and logged once with
+        // its call stack (drift diagnostics).
+        private static volatile object sAuthorityBody;
+        private static Vector3 sAuthorityMovement;
+        private static readonly System.Collections.Generic.Dictionary<string, bool> sForeignWriters =
+            new System.Collections.Generic.Dictionary<string, bool>();
+
+        public static Vector3 FilterBodyMovement(object body, Vector3 value)
+        {
+            object owner = sAuthorityBody;
+            if (owner == null || !Object.ReferenceEquals(owner, body)) return value;
+            Vector3 wanted = sAuthorityMovement;
+            Vector3 diff = value - wanted;
+            if (diff.X * diff.X + diff.Z * diff.Z > 0.0001f && sInputDiagnostics)
+            {
+                try
+                {
+                    string stack = Environment.StackTrace;
+                    string key = stack.Length > 600 ? stack.Substring(0, 600) : stack;
+                    bool seen;
+                    lock (sForeignWriters)
+                    {
+                        seen = sForeignWriters.ContainsKey(key);
+                        if (!seen && sForeignWriters.Count < 50) sForeignWriters[key] = true;
+                    }
+                    if (!seen)
+                        File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+                            "MagickaFirstPerson.drift.log"), DateTime.Now.ToString("HH:mm:ss.fff") +
+                            " FOREIGN Movement write " + value + " replaced by " + wanted +
+                            Environment.NewLine + stack + Environment.NewLine);
+                }
+                catch { }
+            }
+            return wanted;
+        }
+
+        // Animation "Move" actions push the body along its facing with
+        // CharacterBody.AdditionalForce (lunges on casts/attacks). In FPS the
+        // facing follows the camera, so the avatar ran by itself wherever the
+        // player looked and off ledges. Injected in place of that setter call.
+        private static PropertyInfo sAdditionalForce;
+        public static void AnimationMoveForce(object body, Vector3 force)
+        {
+            if (body == null) return;
+            object owner = sAuthorityBody;
+            if (sSuppressAnimationPush && owner != null && Object.ReferenceEquals(owner, body)) return;
+            if (sAdditionalForce == null)
+                sAdditionalForce = body.GetType().GetProperty("AdditionalForce",
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            sAdditionalForce.SetValue(body, force, null);
+        }
+
+        // AI navigation polygons exclude dynamic passages, even after the
+        // tutorial rope breaks. Respect the level's own ForceNavMesh flag.
+        private static PropertyInfo sNavMeshProperty;
+        private static PropertyInfo sIndoorsProperty;
+        private static MethodInfo sNearest;
+        private static Vector3 ClampToNavMesh(Avatar avatar, Vector3 movement)
+        {
+            if (movement.LengthSquared() < 0.0001f) return movement;
+            try
+            {
+                PlayState state = GameStateManager.Instance.CurrentState as PlayState;
+                Magicka.Levels.GameScene scene = state == null || state.Level == null ?
+                    null : state.Level.CurrentScene;
+                if (scene == null || !scene.ForceNavMesh) return movement;
+                // Open outdoor terrain (water fords, shores) is often outside the
+                // navmesh; clamping there builds invisible walls. Only seal indoors.
+                if (sIndoorsProperty == null)
+                    sIndoorsProperty = scene.GetType().GetProperty("Indoors",
+                        BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (sIndoorsProperty != null && !(bool)sIndoorsProperty.GetValue(scene, null))
+                    return movement;
+                if (sNavMeshProperty == null)
+                    sNavMeshProperty = scene.GetType().GetProperty("NavMesh",
+                        BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                object nav = sNavMeshProperty == null ? null : sNavMeshProperty.GetValue(scene, null);
+                if (nav == null) return movement;
+                if (sNearest == null)
+                    foreach (MethodInfo m in nav.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                        if (m.Name == "GetNearestPosition" && m.GetParameters().Length == 3) { sNearest = m; break; }
+                if (sNearest == null) return movement;
+                Type props = sNearest.GetParameters()[2].ParameterType;
+                object defaults = Enum.ToObject(props, 0);
+                Vector3 position = avatar.Position;
+                object[] here = new object[] { position, null, defaults };
+                sNearest.Invoke(nav, here);
+                Vector3 onMesh = (Vector3)here[1];
+                // Already off the mesh (jump, knockback): never trap the player.
+                if ((onMesh.X - position.X) * (onMesh.X - position.X) +
+                    (onMesh.Z - position.Z) * (onMesh.Z - position.Z) > 0.5f * 0.5f)
+                    return movement;
+                Vector3[] candidates = new Vector3[] { movement,
+                    new Vector3(movement.X, 0f, 0f), new Vector3(0f, 0f, movement.Z) };
+                foreach (Vector3 candidate in candidates)
+                {
+                    if (candidate.LengthSquared() < 0.0001f) continue;
+                    Vector3 direction = Vector3.Normalize(candidate);
+                    Vector3 probe = position + direction * 0.6f;
+                    object[] args = new object[] { probe, null, defaults };
+                    sNearest.Invoke(nav, args);
+                    Vector3 nearest = (Vector3)args[1];
+                    float dx = nearest.X - probe.X, dz = nearest.Z - probe.Z;
+                    if (dx * dx + dz * dz <= 0.35f * 0.35f) return candidate;
+                }
+                return Vector3.Zero;
+            }
+            catch (Exception error) { LogError(error); return movement; }
+        }
+
+        // Injected before CharacterBody.AddExternalForces applies gravity, i.e.
+        // at the end of the body's own movement integration each physics step.
+        // Movement commands own only CharacterBody.Movement/DesiredDirection.
+        // Native physics remains authoritative for Position/Velocity; this hook
+        // is read-only diagnostics, never a second physics integrator.
+        private static FieldInfo fGround, fPushed, fJumping, fLeaving, fMaxSpeed, fSpeedMul;
+        private static PropertyInfo pBodyVelocity;
+        private static int sVelocityLogTick;
+        private static int sPhysCalls, sPhysMatched, sPhysLogTick;
+        public static void AfterCharacterForces(object body)
+        {
+            object owner = sAuthorityBody;
+            sPhysCalls++;
+            if (sInputDiagnostics && unchecked(Environment.TickCount - sPhysLogTick) > 1000)
+            {
+                sPhysLogTick = Environment.TickCount;
+                try
+                {
+                    File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+                        "MagickaFirstPerson.drift.log"), DateTime.Now.ToString("HH:mm:ss.fff") +
+                        " PHYS calls=" + sPhysCalls + " matched=" + sPhysMatched + " authority=" +
+                        (owner == null ? "null" : owner.GetHashCode().ToString()) + " body=" +
+                        body.GetHashCode() + Environment.NewLine);
+                }
+                catch { }
+            }
+            if (owner == null || !Object.ReferenceEquals(owner, body)) return;
+            sPhysMatched++;
+            try
+            {
+                if (fGround == null)
+                {
+                    Type t = body.GetType();
+                    BindingFlags f = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+                    fGround = t.GetField("mIsTouchingGround", f); fPushed = t.GetField("mIsPushed", f);
+                    fJumping = t.GetField("mIsJumping", f); fLeaving = t.GetField("mIsLeavingGround", f);
+                    fMaxSpeed = t.GetField("mMaxSpeed", f); fSpeedMul = t.GetField("mSpeedmultiplier", f);
+                    pBodyVelocity = t.GetProperty("Velocity", f);
+                }
+                if (!(bool)fGround.GetValue(body) || (bool)fPushed.GetValue(body) ||
+                    (bool)fJumping.GetValue(body) || (bool)fLeaving.GetValue(body)) return;
+                Vector3 velocity = (Vector3)pBodyVelocity.GetValue(body, null);
+                float speed = (float)fMaxSpeed.GetValue(body) * (float)fSpeedMul.GetValue(body);
+                Vector3 wanted = sAuthorityMovement * speed;
+                float dx = velocity.X - wanted.X, dz = velocity.Z - wanted.Z;
+                if (dx * dx + dz * dz < 0.01f) return;
+                if (sInputDiagnostics && unchecked(Environment.TickCount - sVelocityLogTick) > 500)
+                {
+                    sVelocityLogTick = Environment.TickCount;
+                    File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+                        "MagickaFirstPerson.drift.log"), DateTime.Now.ToString("HH:mm:ss.fff") +
+                        " NATIVE grounded velocity " + velocity + " command=" + wanted +
+                        " (left to CharacterBody physics)" + Environment.NewLine);
+                }
+            }
+            catch (Exception error) { LogError(error); }
+        }
+
+        // Startup Paradox legal-notice queue (Tome): empty it so the preview
+        // copy does not stop on the "please read the notice" popup.
+        public static System.Collections.Generic.List<string> SkipLegalDocuments(
+            System.Collections.Generic.List<string> documents)
+        {
+            LoadConfig();
+            return sSkipLegalNotice ? new System.Collections.Generic.List<string>() : documents;
+        }
+
+        private static void SetAuthority(Avatar avatar, Vector3 movement)
+        {
+            object body = null;
+            if (avatar != null)
+                body = typeof(Magicka.GameLogic.Entities.Character).GetProperty("CharacterBody",
+                    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).GetValue(avatar, null);
+            sAuthorityMovement = movement;
+            sAuthorityBody = body;
+        }
+
+        // The native controller shows the cursor every tick; while FPS mouse
+        // look owns the pointer it must stay hidden (no cursor stuck at the
+        // screen centre). Menus/dialogs clear sCaptureMouse and get it back.
+        public static void NativeMouseVisible(Microsoft.Xna.Framework.Game game, bool visible)
+        {
+            if (visible && sEnabled && sRemapped && sCaptureMouse) visible = false;
+            game.IsMouseVisible = visible;
+        }
+
+        public static void NativeMouseWarp(int x, int y, object controller)
+        {
+            if (sEnabled && sRemapped && Object.ReferenceEquals(controller, sController)) return;
+            Mouse.SetPosition(x, y);
+        }
+        public static void BeforeSceneRender(Scene scene, DataChannel channel)
+        {
+            try
+            {
+                LoadConfig();
+                PlayState state = GameStateManager.Instance.CurrentState as PlayState;
+                bool liveRender = state != null && state.Initialized && !state.IsPaused && sRenderActive;
+#if LIGHTING_LAB
+                sMirrorDungeonWalls = LightingLab.RoomEnabled;
+                sIndoorFill = LightingLab.Fill;
+#endif
+                LevelGeometryOverlay.BeforeRender(scene, channel,
+                    sEnabled && sRemapped && sAvatar != null && liveRender,
+                    sReconstructedCeilings, sMirrorDungeonWalls);
+            }
+            catch (Exception error) { LogError(error); }
+        }
+        public static bool HudEnabled { get { return sEnabled && sDrawActive; } }
+        // True while the FPS camera pose is applied, including cutscenes and
+        // object interaction; render bridges key off this, not locomotion.
+        public static bool RenderActive { get { return sEnabled && sRenderActive; } }
+        public static float ViewYaw { get { return sYaw; } }
+        public static float ViewPitch { get { return sPitch; } }
+        public static float HandsMovementAmount { get { return sHandsMovementAmount; } }
+        public static bool HandsCasting { get { return sHandsCasting; } }
+        public static bool HandsAttacking { get { return sHandsAttacking; } }
+
+        private static void RenderFrameStarted()
+        {
+            Interlocked.Increment(ref sRenderDrawAttempts);
+            Interlocked.Increment(ref sRenderDrawSerial);
+            sRenderLastDrawTick = Environment.TickCount;
+        }
+
+        public static void RenderFrameCompleted(object source)
+        {
+            try
+            {
+                if (!(source is Game)) return;
+                Interlocked.Increment(ref sRenderDrawResumptions);
+                Interlocked.Exchange(ref sRenderCompletedSerial, sRenderDrawSerial);
+            }
+            catch (Exception error) { LogError(error); }
+        }
+
+        public static void LogicUpdateCompleted()
+        {
+            Interlocked.Increment(ref sLogicUpdateCompletions);
+            sRenderLastLogicTick = Environment.TickCount;
+        }
+
+        public static void PresentFrame(Game game)
+        {
+            Interlocked.Increment(ref sRenderPresentAttempts);
+            try
+            {
+                GraphicsDevice graphics = game.GraphicsDevice;
+                graphics.Present();
+                Interlocked.Increment(ref sRenderPresentSuccesses);
+                sRenderLastPresentTick = Environment.TickCount;
+                sRenderLastPresentFailure = null;
+                if (graphics != null)
+                {
+                    sRenderLastPresentDeviceDisposed = graphics.IsDisposed;
+                    sRenderLastPresentDeviceStatus = graphics.GraphicsDeviceStatus.ToString();
+                    sRenderLastPresentWidth = graphics.PresentationParameters.BackBufferWidth;
+                    sRenderLastPresentHeight = graphics.PresentationParameters.BackBufferHeight;
+                }
+            }
+            catch (InvalidOperationException error) { PresentFailed("InvalidOperationException", error); }
+            catch (DeviceLostException error) { PresentFailed("DeviceLostException", error); }
+            catch (DeviceNotResetException error) { PresentFailed("DeviceNotResetException", error); }
+            catch (DriverInternalErrorException error) { PresentFailed("DriverInternalErrorException", error); }
+        }
+
+        private static void PresentFailed(string type, Exception error)
+        {
+            Interlocked.Increment(ref sRenderPresentFailures);
+            if (type == "InvalidOperationException") Interlocked.Increment(ref sRenderPresentInvalidOperationFailures);
+            else if (type == "DeviceLostException") Interlocked.Increment(ref sRenderPresentDeviceLostFailures);
+            else if (type == "DeviceNotResetException") Interlocked.Increment(ref sRenderPresentDeviceNotResetFailures);
+            else if (type == "DriverInternalErrorException") Interlocked.Increment(ref sRenderPresentDriverInternalFailures);
+            sRenderLastPresentFailure = type + ": " + error.Message;
+            if (sLastErrorTick == 0 || unchecked(Environment.TickCount - sLastErrorTick) > 5000)
+            {
+                sLastErrorTick = Environment.TickCount;
+                LogError(error);
+            }
+        }
+
+        public static void RenderDeviceResetting()
+        {
+            sRenderDeviceResetCount++;
+            sRenderLastResetTick = Environment.TickCount;
+        }
+
+        internal static bool SemanticRenderProbePending { get { return sRenderProbePending; } }
+
+        internal static int RequestSemanticRenderProbe()
+        {
+            if (!sRenderProbePending)
+            {
+                sRenderProbeRequestedId++;
+                sRenderProbePending = true;
+            }
+            return sRenderProbeRequestedId;
+        }
+
+        public static void ProbeRenderFrame(object source)
+        {
+            if (!sRenderProbePending) return;
+            int probeId = sRenderProbeRequestedId;
+            sRenderProbePending = false;
+            sRenderProbeCompletedId = probeId;
+            sRenderProbeOk = false;
+            sRenderProbeError = null;
+            sRenderProbeUtc = DateTime.UtcNow.ToString("o");
+            sRenderProbePixelCount = 0;
+            sRenderProbeNonblackCount = 0;
+            sRenderProbeRegions = new System.Collections.ArrayList();
+            ResolveTexture2D resolved = null;
+            try
+            {
+                Game game = source as Game;
+                GraphicsDevice graphics = game == null ? null : game.GraphicsDevice;
+                if (graphics == null || graphics.IsDisposed)
+                    throw new InvalidOperationException("GraphicsDevice is unavailable or disposed");
+                if (graphics.GraphicsDeviceStatus != GraphicsDeviceStatus.Normal)
+                    throw new InvalidOperationException("GraphicsDevice is " + graphics.GraphicsDeviceStatus);
+                PresentationParameters parameters = graphics.PresentationParameters;
+                int width = parameters.BackBufferWidth;
+                int height = parameters.BackBufferHeight;
+                if (width <= 0 || height <= 0)
+                    throw new InvalidOperationException("Back buffer dimensions are unavailable");
+                int centerWidth = Math.Min(320, width);
+                int centerHeight = Math.Min(180, height);
+                int edgeWidth = Math.Min(16, width);
+                int edgeHeight = Math.Min(16, height);
+                Microsoft.Xna.Framework.Rectangle[] rectangles = new Microsoft.Xna.Framework.Rectangle[5];
+                rectangles[0] = new Microsoft.Xna.Framework.Rectangle((width - centerWidth) / 2,
+                    (height - centerHeight) / 2, centerWidth, centerHeight);
+                rectangles[1] = new Microsoft.Xna.Framework.Rectangle(0, 0, edgeWidth, edgeHeight);
+                rectangles[2] = new Microsoft.Xna.Framework.Rectangle(width - edgeWidth, 0, edgeWidth, edgeHeight);
+                rectangles[3] = new Microsoft.Xna.Framework.Rectangle(0, height - edgeHeight, edgeWidth, edgeHeight);
+                rectangles[4] = new Microsoft.Xna.Framework.Rectangle(width - edgeWidth, height - edgeHeight,
+                    edgeWidth, edgeHeight);
+                string[] names = new string[] { "center", "top_left", "top_right", "bottom_left", "bottom_right" };
+                resolved = new ResolveTexture2D(graphics, width, height, 1, parameters.BackBufferFormat);
+                graphics.ResolveBackBuffer(resolved);
+                if (graphics.GraphicsDeviceStatus != GraphicsDeviceStatus.Normal || graphics.IsDisposed)
+                    throw new InvalidOperationException("GraphicsDevice changed during framebuffer resolve");
+                for (int i = 0; i < rectangles.Length; ++i)
+                {
+                    System.Collections.Hashtable region = CaptureRenderProbeRegion(resolved, names[i], rectangles[i]);
+                    sRenderProbeRegions.Add(region);
+                    sRenderProbePixelCount += (int)region["pixel_count"];
+                    sRenderProbeNonblackCount += (int)region["nonblack_count"];
+                }
+                sRenderProbeOk = true;
+            }
+            catch (Exception error)
+            {
+                sRenderProbeError = error.GetType().FullName + ": " + error.Message;
+                LogError(error);
+            }
+            finally
+            {
+                if (resolved != null) resolved.Dispose();
+            }
+        }
+
+        private static System.Collections.Hashtable CaptureRenderProbeRegion(Texture2D texture,
+            string name, Microsoft.Xna.Framework.Rectangle rectangle)
+        {
+            if (rectangle.Width <= 0 || rectangle.Height <= 0)
+                throw new InvalidOperationException("Invalid framebuffer probe rectangle");
+            Color[] pixels = new Color[rectangle.Width * rectangle.Height];
+            Microsoft.Xna.Framework.Rectangle? source = rectangle;
+            texture.GetData<Color>(0, source, pixels, 0, pixels.Length);
+            int nonblack = 0;
+            int minLuma = 255;
+            int maxLuma = 0;
+            long lumaSum = 0;
+            long redSum = 0;
+            long greenSum = 0;
+            long blueSum = 0;
+            for (int i = 0; i < pixels.Length; ++i)
+            {
+                Color color = pixels[i];
+                int red = color.R;
+                int green = color.G;
+                int blue = color.B;
+                if (red > 2 || green > 2 || blue > 2) nonblack++;
+                int luma = (77 * red + 150 * green + 29 * blue) >> 8;
+                if (luma < minLuma) minLuma = luma;
+                if (luma > maxLuma) maxLuma = luma;
+                lumaSum += luma;
+                redSum += red;
+                greenSum += green;
+                blueSum += blue;
+            }
+            System.Collections.Hashtable region = new System.Collections.Hashtable(StringComparer.Ordinal);
+            region["name"] = name;
+            region["x"] = rectangle.X;
+            region["y"] = rectangle.Y;
+            region["width"] = rectangle.Width;
+            region["height"] = rectangle.Height;
+            region["pixel_count"] = pixels.Length;
+            region["nonblack_count"] = nonblack;
+            region["nonblack_ratio"] = pixels.Length == 0 ? 0f : (float)nonblack / pixels.Length;
+            region["min_luma"] = minLuma;
+            region["max_luma"] = maxLuma;
+            region["mean_luma"] = pixels.Length == 0 ? 0f : (float)lumaSum / pixels.Length;
+            region["mean_r"] = pixels.Length == 0 ? 0f : (float)redSum / pixels.Length;
+            region["mean_g"] = pixels.Length == 0 ? 0f : (float)greenSum / pixels.Length;
+            region["mean_b"] = pixels.Length == 0 ? 0f : (float)blueSum / pixels.Length;
+            region["luma_sum"] = lumaSum;
+            return region;
+        }
+
+        private static int ElapsedMilliseconds(int tick)
+        {
+            return tick < 0 ? -1 : unchecked(Environment.TickCount - tick);
+        }
+
+        private static System.Collections.Hashtable NewRenderCounters(int invalidOperation,
+            int deviceLost, int deviceNotReset, int driverInternal)
+        {
+            System.Collections.Hashtable value = new System.Collections.Hashtable(StringComparer.Ordinal);
+            value["InvalidOperationException"] = invalidOperation;
+            value["DeviceLostException"] = deviceLost;
+            value["DeviceNotResetException"] = deviceNotReset;
+            value["DriverInternalErrorException"] = driverInternal;
+            return value;
+        }
+
+        internal static System.Collections.Hashtable SemanticRenderSnapshot()
+        {
+            System.Collections.Hashtable value = new System.Collections.Hashtable(StringComparer.Ordinal);
+            value["draw_attempts"] = sRenderDrawAttempts;
+            value["draw_resumptions"] = sRenderDrawResumptions;
+            value["present_attempts"] = sRenderPresentAttempts;
+            value["present_successes"] = sRenderPresentSuccesses;
+            value["present_failures"] = sRenderPresentFailures;
+            value["present_failures_by_type"] = NewRenderCounters(
+                sRenderPresentInvalidOperationFailures, sRenderPresentDeviceLostFailures,
+                sRenderPresentDeviceNotResetFailures, sRenderPresentDriverInternalFailures);
+            value["last_present_failure"] = sRenderLastPresentFailure;
+            value["logic_update_completions"] = sLogicUpdateCompletions;
+            value["last_logic_update_age_ms"] = ElapsedMilliseconds(sRenderLastLogicTick);
+            value["last_draw_resumed"] = sRenderDrawSerial > 0 &&
+                sRenderDrawSerial == sRenderCompletedSerial;
+            value["last_draw_age_ms"] = ElapsedMilliseconds(sRenderLastDrawTick);
+            value["last_present_age_ms"] = ElapsedMilliseconds(sRenderLastPresentTick);
+            value["last_present_device_status"] = sRenderLastPresentDeviceStatus;
+            value["last_present_device_disposed"] = sRenderLastPresentDeviceDisposed;
+            value["last_present_width"] = sRenderLastPresentWidth;
+            value["last_present_height"] = sRenderLastPresentHeight;
+            value["device_reset_count"] = sRenderDeviceResetCount;
+            value["last_device_reset_age_ms"] = ElapsedMilliseconds(sRenderLastResetTick);
+            value["render_active"] = RenderActive;
+            value["draw_active"] = sDrawActive;
+            value["completion_evidence"] = "GraphicsDevice.Present returned without an XNA 3.1 swallowed exception";
+            System.Collections.Hashtable probe = new System.Collections.Hashtable(StringComparer.Ordinal);
+            probe["phase"] = "before_present";
+            probe["request_id"] = sRenderProbeRequestedId;
+            probe["completed_id"] = sRenderProbeCompletedId;
+            probe["pending"] = sRenderProbePending;
+            probe["completed"] = sRenderProbeCompletedId > 0;
+            probe["captured_utc"] = sRenderProbeUtc;
+            probe["ok"] = sRenderProbeCompletedId == 0 ? (object)null : sRenderProbeOk;
+            probe["error"] = sRenderProbeError;
+            probe["pixel_count"] = sRenderProbePixelCount;
+            probe["nonblack_count"] = sRenderProbeNonblackCount;
+            probe["nonblack_ratio"] = sRenderProbeOk && sRenderProbePixelCount > 0 ?
+                (object)((float)sRenderProbeNonblackCount / sRenderProbePixelCount) : null;
+            probe["all_black"] = sRenderProbeOk && sRenderProbePixelCount > 0 ?
+                (object)(sRenderProbeNonblackCount == 0) : null;
+            probe["regions"] = sRenderProbeRegions;
+            value["probe"] = probe;
+            System.Collections.Hashtable device = new System.Collections.Hashtable(StringComparer.Ordinal);
+            value["device"] = device;
+            try
+            {
+                Game game = Game.Instance;
+                device["game_available"] = game != null;
+                device["active"] = game != null && game.IsActive;
+                device["focused"] = game != null && game.Focused;
+                GraphicsDevice graphics = game == null ? null : game.GraphicsDevice;
+                device["available"] = graphics != null;
+                if (graphics == null) return value;
+                device["disposed"] = graphics.IsDisposed;
+                device["status"] = graphics.GraphicsDeviceStatus.ToString();
+                PresentationParameters parameters = graphics.PresentationParameters;
+                device["backbuffer_width"] = parameters.BackBufferWidth;
+                device["backbuffer_height"] = parameters.BackBufferHeight;
+                device["backbuffer_format"] = parameters.BackBufferFormat.ToString();
+                device["multisample_type"] = parameters.MultiSampleType.ToString();
+                device["multisample_quality"] = parameters.MultiSampleQuality;
+                device["viewport_width"] = graphics.Viewport.Width;
+                device["viewport_height"] = graphics.Viewport.Height;
+            }
+            catch (Exception error)
+            {
+                device["error"] = error.GetType().FullName + ": " + error.Message;
+            }
+            return value;
+        }
+
+        // Vanilla level geometry is authored for a fixed overhead viewpoint;
+        // inside first-person rooms the reverse sides of many walls and floors
+        // are discarded by Scene.Draw/DrawDepth's default face culling. This
+        // bridge is called from those two drawing methods while the render
+        // thread owns the GraphicsDevice. It preserves original culling for
+        // non-FPS cameras and menus.
+        public static void RestoreBackfaces(GraphicsDevice device)
+        {
+            if (device == null || !sEnabled || !sRemapped || !sRenderActive || sAvatar == null) return;
+            if (sTwoSidedGeometry || (sMirrorDungeonWalls &&
+                IsLectureHall(GameStateManager.Instance.CurrentState as PlayState)))
+                device.RenderState.CullMode = CullMode.None;
+        }
+
+        private static bool WorldView(Scene scene, bool indoorOnly)
+        {
+            if (!RenderActive || scene == null) return false;
+            PlayState state = GameStateManager.Instance.CurrentState as PlayState;
+            return state != null && !state.IsPaused && Object.ReferenceEquals(state.Scene, scene) &&
+                state.Level != null && state.Level.CurrentScene != null &&
+                (!indoorOnly || state.Level.CurrentScene.Indoors) &&
+                Object.ReferenceEquals(state.Camera, scene.Camera);
+        }
+
+        // RestoreDepth projects the linear depth texture back into hardware Z.
+        // At an FPS near plane some reconstructed depths beat the very surface
+        // that wrote them, including distant terrain and foliage outdoors.
+        // Let Scene.Draw rebuild Z from its opaque triangles in both cases.
+        // Keep the linear depth texture for lighting, projections and particles.
+        public static void BeginOpaque(GraphicsDevice device, Scene scene)
+        {
+            if (WorldView(scene, false) && device.DepthStencilBuffer != null)
+                device.Clear(ClearOptions.DepthBuffer, default(Color), 1f, 0);
+        }
+
+        public static void DrawViewmodel(Scene scene, DataChannel channel)
+        {
+            FirstPersonMod.Research.Hands.NativeHandsCandidate.Draw(Game.Instance, scene, channel);
+        }
+
+        // Fill only the deferred light texture, before the original lights
+        // blend in. Leave sky, UI, fog, menus and overhead rendering alone.
+        public static void ClearLightBuffer(GraphicsDevice device, ClearOptions options,
+            Color color, float depth, int stencil, Scene scene)
+        {
+            sIndoorLightPass = options == ClearOptions.Target && WorldView(scene, true);
+            if (sIndoorLightPass && sIndoorFill > 0)
+                color = new Color(new Vector4(.89f*sIndoorFill, .94f*sIndoorFill, sIndoorFill, 0));
+            device.Clear(options, color, depth, stencil);
+        }
+
+        // XNA light volumes must cover the screen even when the eye is inside
+        // them. Only change the selected draw call, never the shadow caster pass.
+        public static void DrawLocalLight(GraphicsDevice device, Microsoft.Xna.Framework.Graphics.PrimitiveType primitive,
+            int baseVertex, int minVertexIndex, int numVertices, int startIndex,
+            int primitiveCount, bool spot)
+        {
+            if (!RenderActive || !sIndoorLightPass)
+            {
+                device.DrawIndexedPrimitives(primitive, baseVertex, minVertexIndex,
+                    numVertices, startIndex, primitiveCount);
+                return;
+            }
+            CullMode saved = device.RenderState.CullMode;
+#if LIGHTING_LAB
+            CullMode target = LightingLab.Volume(spot, saved);
+#else
+            CullMode target = CullMode.CullClockwiseFace;
+#endif
+            try
+            {
+                if (saved != target) device.RenderState.CullMode = target;
+                device.DrawIndexedPrimitives(primitive, baseVertex, minVertexIndex,
+                    numVertices, startIndex, primitiveCount);
+            }
+            finally
+            {
+                if (saved != target) device.RenderState.CullMode = saved;
+            }
+        }
+
+        // Magicka's click-to-move picker assumes a camera looking down on
+        // the player's Y plane. In FPS, a horizontal sightline never
+        // intersects that plane and interactions can fail. Supply the actual
+        // first-person camera ray to the original game hit-testing routines.
+        // Tutorial/cutscene/menu/third-person paths keep the original picker.
+        public static bool TryFirstPersonPick(object controller, out Vector3 planePosition,
+            out Segment segment)
+        {
+            planePosition = Vector3.Zero;
+            segment = default(Segment);
+            try
+            {
+                if (!sEnabled || !sRemapped || sAvatar == null ||
+                    !Object.ReferenceEquals(controller, sController) ||
+                    !Game.Instance.Focused || IsGameplayInputBlocked(sAvatar))
+                    return false;
+                PlayState state = GameStateManager.Instance.CurrentState as PlayState;
+                if (state == null || state.IsPaused || state.IsInCutscene ||
+                    state.Camera == null || sAvatar.Dead)
+                    return false;
+                Vector3 origin = sAvatar.Position;
+                float head = sAvatar.Capsule.Length * 0.5f +
+                    sAvatar.Capsule.Radius;
+                origin.Y += MathHelper.Clamp(head + sEyeOffsetFromHead,
+                    sAvatar.Capsule.Radius * 0.35f, 2.5f);
+                float cp = (float)Math.Cos(sPitch);
+                Vector3 direction = new Vector3((float)Math.Sin(sYaw) * cp,
+                    (float)Math.Sin(sPitch), (float)Math.Cos(sYaw) * cp);
+                if (direction.LengthSquared() < 0.99f)
+                    return false;
+                // Forward ray for all native FindCharacter, FindPickUp and
+                // FindInteractable checks. The plane target remains finite
+                // when looking parallel to the ground or above the horizon.
+                segment = new Segment(origin, direction * 100f);
+                // Native FindCharacter / FindPickUp first query an entity
+                // list around oPlanePosition (6 units). At a horizontal
+                // sightline keep that search sphere near the avatar.
+                float t = 3.5f;
+                if (direction.Y < -0.01f)
+                {
+                    float groundT = (sAvatar.Position.Y - origin.Y) / direction.Y;
+                    if (groundT > 0.05f) t = Math.Min(groundT, 3.5f);
+                }
+                planePosition = origin + direction * t;
+                if (t == 3.5f)
+                    planePosition.Y = sAvatar.Position.Y;
+                return true;
+            }
+            catch (Exception error)
+            {
+                LogError(error);
+                return false;
+            }
+        }
+
+        // Suppress only the local avatar's original third-person mesh while
+        // the FPS camera is active. Other characters and their render data
+        // continue down the original path.
+        public static bool HideThirdPersonBody(object character)
+        {
+            return sEnabled && sRemapped && sAvatar != null &&
+                Object.ReferenceEquals(character, sAvatar);
+        }
+
+        // Pickable.Update runs on the logic thread. Do not base the choice
+        // on a previous render frame's resource/animation flags. F9 hides
+        // the foreground rig without letting the overhead staff reappear.
+        public static bool HideEquippedWorldItem(object candidate)
+        {
+            Magicka.GameLogic.Entities.Items.Item item =
+                candidate as Magicka.GameLogic.Entities.Items.Item;
+            Avatar actor = sAvatar;
+            if (item == null || actor == null || !sEnabled || !sRemapped ||
+                !sRenderActive || actor.Dead || !item.Attached || item.AnimationDetached)
+                return false;
+            return Object.ReferenceEquals(item, FirstPersonMod.Research.Hands.NativeGeometryProbe.EquippedItem(actor,0)) ||
+                Object.ReferenceEquals(item, FirstPersonMod.Research.Hands.NativeGeometryProbe.EquippedItem(actor,1));
+        }
+
+        // Called only at visual submission sites. Collision, damage,
+        // target selection and decals keep their native data.
+        private static int sLastStaffLog;
+        private static bool TryStaffRay(object caster, out Vector3 origin, out Vector3 direction)
+        {
+            return TryStaffRay(caster,1.28f,out origin,out direction);
+        }
+
+        private static bool TryStaffRay(object caster, float depth, out Vector3 origin, out Vector3 direction)
+        {
+            origin = direction = Vector3.Zero;
+            Avatar actor = sAvatar;
+            if (actor == null || !Object.ReferenceEquals(caster,actor) ||
+                !sRemapped || !RenderActive || !sDrawActive || actor.Dead) return false;
+            Vector2 ray = Vector2.Zero;
+            bool anchored = sShowHands &&
+                FirstPersonMod.Research.Hands.NativeHandsCandidate.TryTip(actor,out ray);
+            if (!anchored) ray = new Vector2(-.32f,-.21f);
+            float cp = (float)Math.Cos(sPitch);
+            Vector3 look = new Vector3((float)Math.Sin(sYaw)*cp,
+                (float)Math.Sin(sPitch), (float)Math.Cos(sYaw)*cp);
+            Vector3 right = Vector3.Normalize(Vector3.Cross(look,Vector3.Up));
+            Vector3 up = Vector3.Cross(right,look);
+            Vector3 eye = actor.Position;
+            eye.Y += MathHelper.Clamp(actor.Capsule.Length*.5f + actor.Capsule.Radius +
+                sEyeOffsetFromHead,actor.Capsule.Radius*.35f,2.5f);
+            float tan = (float)Math.Tan(sFov * .5f);
+            // Screen-space coincidence at the crystal, then converge on
+            // the reticle. Never move the actual collision source past a wall.
+            origin = eye + (look + (right*ray.X + up*ray.Y)*tan) * depth;
+            direction = Vector3.Normalize(eye + look*5.25f - origin);
+            int now = Environment.TickCount;
+            if (sInputDiagnostics && unchecked(now - sLastStaffLog) > 500)
+            {
+                sLastStaffLog = now;
+                FirstPersonMod.Research.Hands.NativeGeometryProbe.Log(
+                    "Staff tip=" + anchored + " ray=" + ray + " held=" + sHandsCasting);
+            }
+            return true;
+        }
+
+        public static void StartSprayVisual(object caster, ref Vector3 position, ref Vector3 forward)
+        {
+            Vector3 origin, direction;
+            if (!TryStaffRay(caster,out origin,out direction)) return;
+            position = origin;
+            forward = direction;
+        }
+
+        public static void UpdateSprayVisual(object caster, ref Matrix transform)
+        {
+            Vector3 origin, direction;
+            if (!TryStaffRay(caster,out origin,out direction)) return;
+            Matrix aligned = Matrix.CreateWorld(origin,direction,Vector3.Up);
+            aligned.Right *= transform.Right.Length();
+            aligned.Up *= transform.Up.Length();
+            aligned.Forward *= transform.Forward.Length();
+            transform = aligned;
+        }
+
+        public static void BoltVisual(object caster, ref Vector3 start, ref Vector3 forward,
+            Vector3 end, bool hit)
+        {
+            Avatar actor = sAvatar;
+            if (actor == null || !Object.ReferenceEquals(caster,actor) ||
+                actor.CastType != Magicka.GameLogic.Spells.CastType.Force ||
+                Vector3.DistanceSquared(start,actor.CastSource.Translation) > .0001f) return;
+            Vector3 origin, aim;
+            if (!TryStaffRay(caster,out origin,out aim)) return;
+            if (!hit) end = start + forward * 5.25f;
+            Vector3 line = end - origin;
+            // Avoid a zero-length strip for point-blank hits. Only a
+            // visual copy of the first bolt is adjusted. The recursive
+            // chain receives the original source, direction and target.
+            if (line.LengthSquared() < 1.15f) return;
+            start = origin;
+            forward = Vector3.Normalize(line);
+        }
+
+        // The beam renderer receives a copy of the native segment, after
+        // collision resolution. Keep its exact far endpoint, including when
+        // a target, a mirror or a portal cuts it short.
+        public static void BeamVisual(object caster, int parents, ref Vector3 start,
+            ref Vector3 forward, ref float length)
+        {
+            if (parents != 0 || length < .01f || !Object.ReferenceEquals(caster,sAvatar))
+                return;
+            Vector3 origin, aim;
+            // Beam particles are sized in world units. Move their apparent
+            // source farther down the *same* crystal ray on a long shot so
+            // that the halo does not engulf the crosshair. Stay on the near
+            // side of the impact when the target is close.
+            float depth = MathHelper.Clamp(length*.44f,1.28f,3.8f);
+            if (!TryStaffRay(caster,depth,out origin,out aim)) return;
+            Vector3 line = (start + forward*length) - origin;
+            float distance = line.Length();
+            if (distance < .02f) return;
+            start = origin;
+            forward = line / distance;
+            length = distance;
+        }
+
+        private static float sSemanticForward;
+        private static float sSemanticStrafe;
+        private static bool sSemanticJump;
+        private static bool sSemanticCanDrive;
+        private static float sSemanticLookYaw;
+        private static float sSemanticLookPitch;
+
+        internal static bool SemanticEnabled { get { return sEnabled; } }
+        internal static bool SemanticHandsEnabled { get { return sEnabled && sShowHands; } }
+        internal static bool SemanticRemapped { get { return sRemapped; } }
+        internal static float ViewFov { get { return sFov; } }
+
+        internal static void SetSemanticEnabled(bool enabled)
+        {
+            sEnabled = enabled;
+            if (!enabled)
+            {
+                sDrawActive = false;
+                sCaptureMouse = false;
+                StopMovement(sAvatar);
+                RestoreBindings();
+            }
+        }
+
+        internal static void SetSemanticHands(bool enabled)
+        {
+            sShowHands = enabled;
+        }
+
+        internal static void ApplySemanticAxes(float forward, float strafe)
+        {
+            sSemanticForward = forward;
+            sSemanticStrafe = strafe;
+        }
+
+        internal static void ApplySemanticLook(float yawDelta, float pitchDelta)
+        {
+            sSemanticLookYaw += yawDelta;
+            sSemanticLookPitch += pitchDelta;
+        }
+
+        internal static void ApplySemanticJump()
+        {
+            sSemanticJump = true;
+        }
+
+        internal static bool SemanticGameplayAllowed(Avatar avatar)
+        {
+            return avatar != null && !avatar.Dead && !NativeOwnsLocomotion(avatar) &&
+                !IsGameplayInputBlocked(avatar);
+        }
+
+        internal static bool SemanticCanDriveInput()
+        {
+            // Pump runs at the beginning of native controller Update; this
+            // snapshot is refreshed below at the actual WASD/look integration.
+            return sSemanticCanDrive;
+        }
+
+        internal static void StopSemanticMovement()
+        {
+            sSemanticForward = sSemanticStrafe = 0f;
+            StopMovement(sAvatar);
+        }
+
+        internal static void CancelSemanticInput()
+        {
+            sSemanticForward = sSemanticStrafe = 0f;
+            sSemanticJump = false;
+            sSemanticLookYaw = sSemanticLookPitch = 0f;
+            StopMovement(sAvatar);
+        }
+
+        internal static void UpdateSemanticMovement(float forward, float strafe, float deltaSeconds)
+        {
+            // The queued command remains visible to AfterInput, but must never
+            // continue after its duration or a native scripted-movement tick.
+            // Jump is deliberately consumed only by AfterInput's single native
+            // FirstPersonJumpState update; updating it here would double-step
+            // cooldowns and could apply an impulse twice.
+            if (sSemanticCanDrive)
+            {
+                sSemanticForward = forward;
+                sSemanticStrafe = strafe;
+            }
+            else
+            {
+                sSemanticForward = sSemanticStrafe = 0f;
+                sSemanticJump = false;
+            }
+        }
+
+        private static void RefreshSemanticInputGate(object controller, Avatar avatar, bool allowed)
+        {
+            sSemanticCanDrive = allowed && avatar != null && !avatar.Dead &&
+                controller == sController && !NativeOwnsLocomotion(avatar) &&
+                !IsGameplayInputBlocked(avatar);
+        }
+
+        private static void ApplySemanticLookToView()
+        {
+            if (sSemanticLookYaw != 0f || sSemanticLookPitch != 0f)
+            {
+                sYaw = MathHelper.WrapAngle(sYaw + MathHelper.ToRadians(sSemanticLookYaw));
+                sPitch = MathHelper.Clamp(sPitch + MathHelper.ToRadians(sSemanticLookPitch), -1.32f, 1.32f);
+                sSemanticLookYaw = sSemanticLookPitch = 0f;
+            }
+        }
+
+        private static void LogError(Exception error)
+        {
+            try
+            {
+                SemanticBridge.RecordError("runtime", error);
+                int tick = Environment.TickCount;
+                if (unchecked(tick - sLastErrorTick) < 3000)
+                    return;
+                sLastErrorTick = tick;
+                string location = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+                    "MagickaFirstPerson.log");
+                File.AppendAllText(location, DateTime.Now.ToString("u") + " " +
+                    error.ToString() + Environment.NewLine);
+            }
+            catch { }
+        }
+
+        // Expected fail-closed profile conflicts must remain visible even when
+        // the general exception logger is rate-limited by another error.
+        private static void LogSpellProfileDiagnostic(string message)
+        {
+            try
+            {
+                File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+                    "MagickaFirstPerson.log"), DateTime.Now.ToString("u") +
+                    " SPELL_PROFILE " + message + Environment.NewLine);
+            }
+            catch { }
+        }
+
+        private static void LoadConfig()
+        {
+            if (sConfigLoaded) return;
+            sConfigLoaded = true;
+            try
+            {
+                string ini = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+                    "MagickaFirstPerson.ini");
+                if (!File.Exists(ini)) return;
+                foreach (string originalLine in File.ReadAllLines(ini))
+                {
+                    string line = originalLine.Trim();
+                    if (line.Length == 0 || line[0] == '#' || line[0] == ';') continue;
+                    int equal = line.IndexOf('=');
+                    if (equal < 0) continue;
+                    string key = line.Substring(0, equal).Trim().ToLowerInvariant();
+                    string value = line.Substring(equal + 1).Trim();
+                    float number;
+                    if (key == "enabled") sEnabled = (value == "1" || value.ToLowerInvariant() == "true");
+                    else if (key == "show_hands") sShowHands =
+                        (value == "1" || value.ToLowerInvariant() == "true");
+                    else if (key == "double_sided_geometry") sTwoSidedGeometry =
+                        (value == "1" || value.ToLowerInvariant() == "true");
+                    else if (key == "reconstructed_ceilings") sReconstructedCeilings =
+                        (value == "1" || value.ToLowerInvariant() == "true");
+                    else if (key == "mirror_dungeon_walls") sMirrorDungeonWalls =
+                        (value == "1" || value.ToLowerInvariant() == "true");
+                    else if (key == "suppress_animation_push") sSuppressAnimationPush =
+                        (value == "1" || value.ToLowerInvariant() == "true");
+                    else if (key == "skip_paradox_notice") sSkipLegalNotice =
+                        (value == "1" || value.ToLowerInvariant() == "true");
+                    else if (key == "input_diagnostics") sInputDiagnostics =
+                        (value == "1" || value.ToLowerInvariant() == "true");
+                    else if (key == "swap_cast_move_buttons") sSwapCastMoveButtons =
+                        (value == "1" || value.ToLowerInvariant() == "true");
+                    else if (key == "spell_profile")
+                    {
+                        string normalized;
+                        if (SpellProfileBindings.TryNormalizeProfile(value, out normalized))
+                            sSpellProfile = normalized;
+                        else
+                        {
+                            // Unknown values must never accidentally enable the
+                            // side-button profile or steal X1/X2.
+                            sSpellProfile = "default";
+                            LogSpellProfileDiagnostic("Invalid spell_profile='" + value +
+                                "'; expected default, fps or fps_5button; using default.");
+                        }
+                    }
+                    else if (float.TryParse(value, System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out number))
+                    {
+                        if (key == "mouse_sensitivity" && number >= 0.0001f && number <= 0.02f)
+                            sSensitivity = number;
+                        if (key == "fov_degrees" && number >= 55f && number <= 110f)
+                            sFov = MathHelper.ToRadians(number);
+                        if (key == "eye_offset_from_head" && number >= -0.8f && number <= 0.3f)
+                            sEyeOffsetFromHead = number;
+                        if (key == "enclosure_emissive" && number >= 0f && number <= 1f)
+                            sEnclosureEmissive = number;
+                        if (key == "indoor_fill" && number >= 0f && number <= .4f)
+                            sIndoorFill = number;
+                        if (key == "jump_impulse" && number >= 3.0f && number <= 11f)
+                            sJump.VerticalImpulse = number;
+                    }
+                }
+            }
+            catch (Exception error) { LogError(error); }
+        }
+
+        private static bool TryGetPlayer(object controller, out Avatar avatar)
+        {
+            return TryGetPlayer(controller, false, out avatar);
+        }
+
+        private static bool TryGetPlayer(object controller, bool opening, out Avatar avatar)
+        {
+            avatar = null;
+            if (controller == null) return false;
+            PlayState playState = GameStateManager.Instance.CurrentState as PlayState;
+            if (playState == null || playState.IsPaused || (playState.IsInCutscene && !opening) ||
+                !playState.Initialized || playState.Level == null ||
+                playState.Level.CurrentScene == null)
+                return false;
+            PropertyInfo playerProperty = controller.GetType().GetProperty("Player",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (playerProperty == null) return false;
+            Player player = playerProperty.GetValue(controller, null) as Player;
+            if (player == null || !player.Playing) return false;
+            avatar = player.Avatar;
+            return avatar != null && !avatar.Dead;
+        }
+
+        // Existing game UI can stay open over an active PlayState. Do not
+        // capture mouse movement or synthesize movement while chat/dialogs own
+        // keyboard focus. Inspect the game's own input limit and chat flags.
+        private static bool IsGameplayInputBlocked(Avatar avatar)
+        {
+            if (!Game.Instance.Focused) return true;
+            try
+            {
+                Assembly gameAssembly = typeof(Game).Assembly;
+                Type controlType = gameAssembly.GetType("Magicka.GameLogic.Controls.ControlManager");
+                if (controlType != null)
+                {
+                    object manager = controlType.GetProperty("Instance").GetValue(null, null);
+                    if (manager != null)
+                    {
+                        PropertyInfo limited = controlType.GetProperty("IsInputLimited");
+                        if (limited != null && (bool)limited.GetValue(manager, null)) return true;
+                        MethodInfo locked = controlType.GetMethod("IsPlayerInputLocked",
+                            new Type[] { typeof(int) });
+                        if (locked != null && (bool)locked.Invoke(manager,
+                            new object[] { avatar.Player.ID })) return true;
+                    }
+                }
+                Type chatType = gameAssembly.GetType(
+                    "Magicka.GameLogic.GameStates.Menu.NetworkChat");
+                if (chatType != null)
+                {
+                    object chat = chatType.GetProperty("Instance").GetValue(null, null);
+                    if (chat != null && (bool)chatType.GetProperty("Active").GetValue(chat, null))
+                        return true;
+                }
+                if (GetSingletonFlag(gameAssembly,
+                    "Magicka.GameLogic.UI.DialogManager", "MessageBoxActive") ||
+                    GetSingletonFlag(gameAssembly,
+                    "Magicka.GameLogic.UI.DialogManager", "AwaitingInput") ||
+                    GetSingletonFlag(gameAssembly,
+                    "Magicka.Achievements.PdxWidget", "Visible") ||
+                    GetSingletonFlag(gameAssembly,
+                    "Magicka.Achievements.PdxLoginWindow", "Visible"))
+                    return true;
+
+                Type menuType = gameAssembly.GetType(
+                    "Magicka.GameLogic.GameStates.InGameMenus.InGameMenu");
+                if (menuType != null)
+                {
+                    PropertyInfo visible = menuType.GetProperty("Visible",
+                        BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                    if (visible != null && (bool)visible.GetValue(null, null)) return true;
+                }
+
+                object persistent = GameStateManager.Instance.PersistentState;
+                if (persistent != null)
+                {
+                    MethodInfo isolate = persistent.GetType().GetMethod("IsolateControls",
+                        BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    if (isolate != null && (bool)isolate.Invoke(persistent, null))
+                        return true;
+                }
+            }
+            catch (Exception error) { LogError(error); return true; }
+            return false;
+        }
+
+        private static bool GetSingletonFlag(Assembly gameAssembly, string name, string flag)
+        {
+            Type type = gameAssembly.GetType(name);
+            if (type == null) return false;
+            PropertyInfo instance = type.GetProperty("Instance",
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+            if (instance == null) return false;
+            object singleton = instance.GetValue(null, null);
+            if (singleton == null) return false;
+            PropertyInfo property = type.GetProperty(flag,
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+            return property != null && (bool)property.GetValue(singleton, null);
+        }
+
+        private static bool NativeOwnsLocomotion(Avatar avatar)
+        {
+            return avatar != null && LocomotionOwnership.NativeOwns(avatar.IsInAEvent,
+                avatar.IsHypnotized, avatar.IsFeared, avatar.IsPanicing,
+                avatar.IsStumbling, avatar.IsCharmed);
+        }
+
+        private static void StopMovement(Avatar avatar)
+        {
+            // Clear the prior command before any native setter sees the stop.
+            sAuthorityMovement = Vector3.Zero;
+            if (avatar == null) return;
+            avatar.MouseMoveStop();
+            avatar.UpdateMouseDirection(Vector2.Zero, false);
+            PropertyInfo bodyProperty = typeof(Magicka.GameLogic.Entities.Character).GetProperty(
+                "CharacterBody", BindingFlags.Instance | BindingFlags.NonPublic);
+            if (bodyProperty == null) return;
+            object body = bodyProperty.GetValue(avatar, null);
+            if (body == null) return;
+            PropertyInfo movementProperty = body.GetType().GetProperty("Movement",
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            if (movementProperty != null && movementProperty.CanWrite)
+                movementProperty.SetValue(body, Vector3.Zero, null);
+        }
+
+        // Original HUD caches its glyph Text objects during construction.
+        // The native keyboard settings menu calls exactly this API after
+        // updating bindings. Refresh only after a committed remap/restore.
+        private static void RefreshNativeElementKeyLabels()
+        {
+            try
+            {
+                // HasInstance avoids constructing the graphics HUD from input.
+                // A HUD constructed later reads the then-current bindings.
+                if (Magicka.Misc.Singleton<Magicka.CoreFramework.GameSystem.HUDCustomisation.HUDManager>.HasInstance)
+                    Magicka.Misc.Singleton<Magicka.CoreFramework.GameSystem.HUDCustomisation.HUDManager>
+                        .Instance.UpdateControls();
+            }
+            catch (Exception error) { LogError(error); }
+        }
+
+
+        private static void RestoreBindings()
+        {
+            if (sAvatar != null && sHaveYaw && sEnabled)
+            {
+                PlayState ps = GameStateManager.Instance.CurrentState as PlayState;
+                if (ps != null && ps.IsPaused)
+                {
+                    sPausedAvatar = new WeakReference(sAvatar);
+                    sPausedYaw = sYaw;
+                    sPausedPitch = sPitch;
+                }
+            }
+            ResetButtons();
+            if (sOriginalBindings != null)
+            {
+                try
+                {
+                    Array active = sBindingsField == null ? null : sBindingsField.GetValue(null) as Array;
+                    SpellProfileBindings.Restore(active, sOriginalBindings);
+                    RefreshNativeElementKeyLabels();
+                    sOriginalBindings = null;
+                    sAppliedBindings = null;
+                    sRestorePending = false;
+                }
+                catch (Exception error)
+                {
+                    // Keep the snapshot and owner so a later input tick can
+                    // retry. Never replace it with a second, already-remapped
+                    // snapshot while any native value is still outstanding.
+                    sRestorePending = true;
+                    LogSpellProfileDiagnostic("Restore failed; 17-binding snapshot retained for retry: " +
+                        error.Message);
+                }
+            }
+            else
+            {
+                sAppliedBindings = null;
+                sRestorePending = false;
+            }
+            sRemapped = false;
+            sAuthorityBody = null;
+            if (!sRestorePending) sController = null;
+            sAvatar = null;
+            sSemanticCanDrive = false;
+            sSemanticForward = sSemanticStrafe = 0f;
+            sSemanticJump = false;
+            sSemanticLookYaw = sSemanticLookPitch = 0f;
+            sCaptureMouse = false;
+            sRelativeMouse.Sample(0, 0, 0, 0, false);
+            sHaveYaw = false;
+            sPitch = 0f;
+            sJump.Reset();
+            sDrawActive = false;
+            sHandsMovementAmount = 0f;
+            sHandsCasting = false;
+            sHandsAttacking = false;
+        }
+
+        private static void InitializeBindingReflection(object controller)
+        {
+            Type type = controller.GetType();
+            sBindingType = type.Assembly.GetType("Magicka.KeyboardBindings", true);
+            sSetKey = type.GetMethod("SetKey", BindingFlags.Instance | BindingFlags.Public);
+            sBindingsField = type.GetField("mKeyboardBindings",
+                BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+            if (sSetKey == null || sBindingsField == null || sBindingType == null || !sBindingType.IsEnum)
+                throw new MissingMemberException("KeyboardMouseController bindings are unavailable");
+            sIsValidMouseKey = null;
+            sMouseButtonType = null;
+            if (sSpellProfile == "fps_5button" || FpsLayout)
+            {
+                Type nativeType = sBindingsField.DeclaringType;
+                sMouseButtonType = nativeType.GetNestedType("MouseButton",
+                    BindingFlags.Public | BindingFlags.NonPublic);
+                if (sMouseButtonType == null || !sMouseButtonType.IsEnum)
+                    throw new MissingMemberException("KeyboardMouseController.MouseButton is unavailable");
+                // Select the exact public static native overload. SetKey accepts
+                // Keys only and must not be repurposed for MouseButton values.
+                sIsValidMouseKey = nativeType.GetMethod("IsValidKey",
+                    BindingFlags.Static | BindingFlags.Public, null,
+                    new Type[] { sMouseButtonType, sBindingType }, null);
+                if (sIsValidMouseKey == null || sIsValidMouseKey.ReturnType != typeof(bool))
+                    throw new MissingMethodException("KeyboardMouseController.IsValidKey(MouseButton, KeyboardBindings)");
+            }
+        }
+
+        private static bool IsBindingCaptureActive(object controller)
+        {
+            FieldInfo capture = controller.GetType().GetField("mCatchKeyActive",
+                BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            return capture != null && (bool)capture.GetValue(null);
+        }
+
+        private static bool ReadNativeInverted(object controller)
+        {
+            Type type = controller.GetType();
+            if (sInvertedField == null || !sInvertedField.DeclaringType.IsAssignableFrom(type))
+            {
+                sInvertedField = null;
+                for (Type cursor = type; cursor != null; cursor = cursor.BaseType)
+                {
+                    sInvertedField = cursor.GetField("mInverted",
+                        BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    if (sInvertedField != null) break;
+                }
+            }
+            if (sInvertedField == null || sInvertedField.FieldType != typeof(bool))
+                throw new MissingFieldException("Controller.mInverted");
+            return (bool)sInvertedField.GetValue(controller);
+        }
+
+        private static void ApplyCurrentProfile(object controller, Array bindings)
+        {
+            SpellProfileBindings.Apply(controller, bindings, sSpellProfile,
+                sSwapCastMoveButtons, sBindingType, sSetKey, sIsValidMouseKey, sMouseButtonType);
+            sAppliedBindings = (Array)bindings.Clone();
+        }
+
+        private static void EnsureNativeBindingsCurrent(object controller)
+        {
+            // The native key-capture screen writes Binding[] and then copies it
+            // to SaveManager itself. Suspend FPS before that screen sees input.
+            if (IsBindingCaptureActive(controller))
+            {
+                RestoreBindings();
+                return;
+            }
+            Array active = sBindingsField.GetValue(null) as Array;
+            if (active == null || active.Length != SpellProfileBindings.NativeBindingCount)
+                throw new InvalidOperationException("Unexpected binding layout");
+            bool inverted = ReadNativeInverted(controller);
+            if (inverted != sAppliedInverted)
+            {
+                // Invert(true) swaps element slots; Invert(false) copies the
+                // saved user array back. Reapply from the original snapshot so
+                // neither transition changes the selected FPS layout.
+                SpellProfileBindings.Restore(active, sOriginalBindings);
+                ApplyCurrentProfile(controller, active);
+                sAppliedInverted = inverted;
+                RefreshNativeElementKeyLabels();
+                return;
+            }
+            if (!SpellProfileBindings.Equal(active, sAppliedBindings))
+                throw new InvalidOperationException(
+                    "Native Binding[] changed outside spell_profile; refusing to overwrite user input");
+        }
+
+        private static void RemapBindings(object controller)
+        {
+            if (sRestorePending || (!sRemapped && sOriginalBindings != null))
+            {
+                RestoreBindings();
+                if (sRestorePending)
+                    throw new InvalidOperationException("Native binding restore is still pending");
+            }
+            if (IsBindingCaptureActive(controller))
+            {
+                if (sRemapped) RestoreBindings();
+                return;
+            }
+            if (sRemapped && Object.ReferenceEquals(sController, controller))
+            {
+                EnsureNativeBindingsCurrent(controller);
+                return;
+            }
+            if (sRemapped) RestoreBindings();
+            if (sRestorePending)
+                throw new InvalidOperationException("Cannot change binding owner before restoring the old snapshot");
+
+            InitializeBindingReflection(controller);
+            Array bindings = sBindingsField.GetValue(null) as Array;
+            if (bindings == null || bindings.Length != SpellProfileBindings.NativeBindingCount)
+                throw new InvalidOperationException("Unexpected binding layout");
+            sOriginalBindings = (Array)bindings.Clone();
+            sAppliedBindings = null;
+            sController = controller;
+            try
+            {
+                sAppliedInverted = ReadNativeInverted(controller);
+                // Snapshot all 17 native values before the first SetKey or
+                // IsValidKey call. Apply is transactional and restores the same
+                // snapshot if any reflective native call fails halfway.
+                ApplyCurrentProfile(controller, bindings);
+                sRemapped = true;
+                RefreshNativeElementKeyLabels();
+            }
+            catch (Exception error)
+            {
+                RestoreBindings();
+                LogSpellProfileDiagnostic("spell_profile=" + sSpellProfile + " failed closed: " +
+                    error.Message + (sRestorePending ? "; restore pending" :
+                    "; all 17 native Binding values restored/unchanged"));
+                throw;
+            }
+        }
+
+        private static void FailClosedInput(Exception error)
+        {
+            LogError(error);
+            try
+            {
+                SemanticBridge.CancelInput();
+                if (sAvatar != null) StopMovement(sAvatar);
+            }
+            catch (Exception movementError)
+            {
+                LogSpellProfileDiagnostic("Movement stop failed during binding rollback: " + movementError.Message);
+            }
+            RestoreBindings();
+            LogSpellProfileDiagnostic("Input hook failed closed: " + error.Message +
+                (sRestorePending ? "; restore pending" : "; all 17 native Binding values restored/unchanged"));
+        }
+
+        // Per-tick drift trace: records every controller tick in which the
+        // local avatar moved although no WASD key is held, with the native
+        // state that could explain it.
+        private static Vector3 sTracePosition;
+        private static bool sTraceHavePosition;
+        private static int sTraceLines;
+        private static readonly FieldInfo sMoveField = typeof(Avatar).GetField("mMove",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+
+        private static void TraceDrift(string phase, Avatar avatar, string reason)
+        {
+            if (!sInputDiagnostics || avatar == null || sTraceLines > 4000) return;
+            try
+            {
+                Vector3 position = avatar.Position;
+                Vector3 delta = sTraceHavePosition ? position - sTracePosition : Vector3.Zero;
+                sTracePosition = position;
+                sTraceHavePosition = true;
+                KeyboardState keys = Game.Instance.KeyboardState;
+                bool wasd = keys.IsKeyDown(Keys.W) || keys.IsKeyDown(Keys.A) ||
+                    keys.IsKeyDown(Keys.S) || keys.IsKeyDown(Keys.D);
+                float horizontal = delta.X * delta.X + delta.Z * delta.Z;
+                if ((reason == null || reason == "blocked" || reason == "scripted") && (wasd || horizontal < 0.0004f)) return;
+                object body = typeof(Magicka.GameLogic.Entities.Character).GetProperty("CharacterBody",
+                    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).GetValue(avatar, null);
+                Vector3 bodyMovement = Vector3.Zero, velocity = Vector3.Zero;
+                object touching = "?";
+                if (body != null)
+                {
+                    PropertyInfo m = body.GetType().GetProperty("Movement",
+                        BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    if (m != null) bodyMovement = (Vector3)m.GetValue(body, null);
+                    PropertyInfo v = body.GetType().GetProperty("Velocity",
+                        BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    if (v != null) velocity = (Vector3)v.GetValue(body, null);
+                    FieldInfo g = body.GetType().GetField("mIsTouchingGround",
+                        BindingFlags.Instance | BindingFlags.NonPublic);
+                    if (g != null) touching = g.GetValue(body);
+                    // Every bool/Vector3/float state field of CharacterBody.
+                    System.Text.StringBuilder fields = new System.Text.StringBuilder();
+                    for (Type t = body.GetType(); t != null && t.Name != "Body"; t = t.BaseType)
+                        foreach (FieldInfo f in t.GetFields(BindingFlags.Instance | BindingFlags.NonPublic |
+                            BindingFlags.Public | BindingFlags.DeclaredOnly))
+                        {
+                            object fv = f.GetValue(body);
+                            if (fv is bool && (bool)fv) fields.Append(' ').Append(f.Name);
+                            else if (fv is Vector3 && ((Vector3)fv).LengthSquared() > 1e-6f)
+                                fields.Append(' ').Append(f.Name).Append('=').Append(((Vector3)fv).ToString());
+                            else if (fv is float && f.Name.IndexOf("Speed") >= 0)
+                                fields.Append(' ').Append(f.Name).Append('=').Append(fv);
+                        }
+                    touching = touching + " |" + fields;
+                    // Current collision partners of the avatar's skin.
+                    try
+                    {
+                        object skin = body.GetType().GetProperty("CollisionSkin",
+                            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).GetValue(body, null);
+                        System.Collections.IList collisions = skin.GetType().GetProperty("Collisions",
+                            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).GetValue(skin, null)
+                            as System.Collections.IList;
+                        System.Text.StringBuilder partners = new System.Text.StringBuilder(" hits=");
+                        if (collisions != null)
+                            foreach (object info in collisions)
+                            {
+                                object skinInfo = info.GetType().GetField("SkinInfo").GetValue(info);
+                                object s0 = skinInfo.GetType().GetField("Skin0").GetValue(skinInfo);
+                                object s1 = skinInfo.GetType().GetField("Skin1").GetValue(skinInfo);
+                                object other = Object.ReferenceEquals(s0, skin) ? s1 : s0;
+                                if (other == null) { partners.Append("null;"); continue; }
+                                object otherOwner = other.GetType().GetProperty("Owner").GetValue(other, null);
+                                object tag = other.GetType().GetProperty("Tag").GetValue(other, null);
+                                object ownerEntity = otherOwner == null ? null :
+                                    (otherOwner.GetType().GetProperty("Owner") == null ? null :
+                                    otherOwner.GetType().GetProperty("Owner").GetValue(otherOwner, null));
+                                partners.Append(otherOwner == null ? "static" : otherOwner.GetType().Name)
+                                    .Append('/').Append(tag == null ? "-" : tag.GetType().Name)
+                                    .Append('/').Append(ownerEntity == null ? "-" : ownerEntity.GetType().Name).Append(';');
+                            }
+                        touching = touching + partners.ToString();
+                    }
+                    catch (Exception e) { touching = touching + " hits=err:" + e.GetType().Name; }
+                }
+                FieldInfo stateField = typeof(Magicka.GameLogic.Entities.Character).GetField("mCurrentState",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                object state = stateField == null ? null : stateField.GetValue(avatar);
+                MouseState mouse = Game.Instance.MouseState;
+                sTraceLines++;
+                File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+                    "MagickaFirstPerson.drift.log"), String.Format(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    "{0:HH:mm:ss.fff} {1} {2} d={3:F3},{4:F3} wasd={5} mMove={6} bodyMove={7:F2},{8:F2} vel={9:F2},{10:F2},{11:F2} ground={12} state={13} L={14} R={15} focus={16} remapped={17} enabled={18}{19}",
+                    DateTime.Now, phase, reason ?? "drift", delta.X, delta.Z, wasd,
+                    sMoveField == null ? "?" : sMoveField.GetValue(avatar),
+                    bodyMovement.X, bodyMovement.Z, velocity.X, velocity.Y, velocity.Z, touching,
+                    state == null ? "null" : state.GetType().Name, mouse.LeftButton, mouse.RightButton,
+                    Game.Instance.Focused, sRemapped, sEnabled, Environment.NewLine));
+            }
+            catch { }
+        }
+
+        private static string ReleaseReason(object controller)
+        {
+            if (controller == null) return "controller=null";
+            PlayState playState = GameStateManager.Instance.CurrentState as PlayState;
+            if (playState == null) return "not PlayState";
+            if (playState.IsPaused) return "paused";
+            if (playState.IsInCutscene) return "cutscene";
+            if (!playState.Initialized) return "not initialized";
+            return "player/avatar unavailable";
+        }
+
+        internal static bool ShouldPreserveCutsceneView(bool inCutscene, bool enabled,
+            bool remapped, bool avatarAlive, bool controllerMatches)
+        {
+            return inCutscene && enabled && remapped && avatarAlive && controllerMatches;
+        }
+
+        private static bool sLecture;
+        // Lean just past the raised book while seated. This moves the
+        // camera only, never the player, weapon sockets or collision body.
+        private static readonly Vector3 LectureLean = new Vector3(-.39f, .16f, .07f);
+
+        // The two scripted visits to the hall face opposite directions.
+        // Use the original world-space conversation markers, never the
+        // yaw carried over from the previous scene or the actor's movement.
+        internal static bool HallLook(Magicka.Levels.SpawnPoint entry, Vector3 eye, out float yaw)
+        {
+            yaw = 0f;
+            Vector2 speaker;
+            if (entry.Equals(HallEntry.Back))
+                speaker = new Vector2(3.768f,-.239f); // move_from
+            else if (entry.Equals(HallEntry.Start))
+                speaker = new Vector2(10.763f,5.200f); // spawn_from and move_propp
+            else return false;
+            float dx = speaker.X-eye.X, dz = speaker.Y-eye.Z;
+            if (dx*dx+dz*dz < .25f) return false;
+            yaw = (float)Math.Atan2(dx,dz);
+            return true;
+        }
+
+        private static bool IsLectureHall(PlayState state)
+        {
+            return state != null && state.Level != null && state.Level.CurrentScene != null &&
+                String.Equals(state.Level.CurrentScene.Name, "wc_s1", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static void PrepareLectureView(object controller, PlayState state)
+        {
+            // This conversation starts before the first playable frame.
+            // Only initialize from the opening desk. Later visits, pause,
+            // character controls and all script-driven movement stay native.
+            if (!sEnabled || state == null || !state.IsInCutscene || !IsLectureHall(state))
+            {
+                sLecture = false;
+                return;
+            }
+            if (state.IsPaused || controller == null || !Game.Instance.Focused) return;
+            if (!sRemapped)
+            {
+                Avatar seated;
+                if (!TryGetPlayer(controller, true, out seated)) return;
+                Vector3 p = seated.Position;
+                float dx = p.X + 10.998f, dz = p.Z - 35.830f;
+                if (dx*dx + dz*dz > 9f) return;
+                RemapBindings(controller);
+                if (!sRemapped) return;
+                sAvatar = seated;
+                sLecture = true;
+            }
+            if (sLecture && sAvatar != null && controller == sController)
+            {
+                // Point from the scripted seated position at spawn_teacher0.
+                Vector3 eye = sAvatar.Position + LectureLean;
+                sYaw = (float)Math.Atan2(-12.354f-eye.X, 27.402f-eye.Z);
+                sPitch = -.073f;
+                sHaveYaw = true;
+            }
+        }
+
+        public static void BeforeInput(object source)
+        {
+            // KeyboardMouseController.Update(DataChannel,float) is the sole
+            // game-thread pump. One fixed logic tick per native Update call.
+            const float deltaSecondsForSemantic = 1f / 60f;
+            try
+            {
+                SemanticBridge.Start();
+                SemanticBridge.Pump();
+                LoadConfig();
+                sInputAllowedAtStart = false;
+                sButtonRoute = false;
+                object controller = source;
+                PlayState current = GameStateManager.Instance.CurrentState as PlayState;
+                PrepareLectureView(controller, current);
+                // TryGetPlayer deliberately rejects cutscenes. Do not treat that
+                // temporary rejection as loss of the player: RestoreBindings and
+                // StopMovement would cancel scripted movement and FPS camera.
+                if (ShouldPreserveCutsceneView(current != null && current.IsInCutscene,
+                    sEnabled, sRemapped, sAvatar != null && !sAvatar.Dead,
+                    controller == sController || controller == null))
+                {
+                    float heading;
+                    if (!current.IsPaused && current.Level != null && current.Level.CurrentScene != null &&
+                        String.Equals(current.Level.CurrentScene.Name,"wc_s2",StringComparison.OrdinalIgnoreCase) &&
+                        HallLook(current.Level.NextSceneSpawnPoint,sAvatar.Position,out heading))
+                    {
+                        sYaw = heading;
+                        sPitch = -.064f;
+                        sHaveYaw = true;
+                    }
+                    ResetButtons();
+                    sAuthorityBody = null;
+                    sCaptureMouse = false;
+                    sRelativeMouse.Sample(0, 0, 0, 0, false);
+                    sHandsMovementAmount = 0f;
+                    sHandsCasting = false;
+                    sHandsAttacking = false;
+                    sDrawActive = false;
+                    RefreshSemanticInputGate(controller, sAvatar, false);
+                    SemanticBridge.TickInput(deltaSecondsForSemantic);
+                    return;
+                }
+                Avatar avatar;
+                if (controller == null || !TryGetPlayer(controller, out avatar))
+                {
+                    RefreshSemanticInputGate(controller, sAvatar, false);
+                    SemanticBridge.TickInput(deltaSecondsForSemantic);
+                    if ((sRemapped || sOriginalBindings != null) &&
+                        (controller == sController || controller == null))
+                    {
+                        if (sRemapped) TraceDrift("before", sAvatar, "release:" + ReleaseReason(controller));
+                        sAuthorityBody = null;
+                        StopMovement(sAvatar);
+                        RestoreBindings();
+                    }
+                    return;
+                }
+
+                KeyboardState keys = Game.Instance.KeyboardState;
+                bool allowed = !IsGameplayInputBlocked(avatar) && !IsBindingCaptureActive(controller);
+                bool toggle = keys.IsKeyDown(Keys.F8);
+                if (allowed && toggle && !sTogglePressed)
+                {
+                    sEnabled = !sEnabled;
+                }
+                sTogglePressed = toggle;
+                bool handsToggle = keys.IsKeyDown(Keys.F9);
+                if (allowed && handsToggle && !sHandsTogglePressed)
+                    sShowHands = !sShowHands;
+                sHandsTogglePressed = handsToggle;
+                if (!sEnabled)
+                {
+                    sSemanticCanDrive = false;
+                    sDrawActive = false;
+                    if (sRemapped || sOriginalBindings != null)
+                    {
+                        sAuthorityBody = null;
+                        StopMovement(sAvatar);
+                        RestoreBindings();
+                    }
+                    SemanticBridge.TickInput(deltaSecondsForSemantic);
+                    return;
+                }
+
+                RemapBindings(controller);
+                if (!sRemapped)
+                {
+                    // Key capture is active: native settings own Binding[] and
+                    // SaveManager until the screen closes.
+                    sAuthorityBody = null;
+                    StopMovement(avatar);
+                    sCaptureMouse = false;
+                    sRelativeMouse.Sample(0, 0, 0, 0, false);
+                    sDrawActive = false;
+                    RefreshSemanticInputGate(controller, avatar, false);
+                    SemanticBridge.TickInput(deltaSecondsForSemantic);
+                    return;
+                }
+                sAvatar = avatar;
+                if (!allowed)
+                {
+                    ResetButtons();
+                    sHelpKey = keys.IsKeyDown(Keys.F1);
+                    sAuthorityBody = null;
+                    StopMovement(avatar);
+                    sHandsMovementAmount = 0f;
+                    sHandsCasting = false;
+                    sHandsAttacking = false;
+                    sCaptureMouse = false;
+                    sRelativeMouse.Sample(0, 0, 0, 0, false);
+                    sDrawActive = false;
+                    RefreshSemanticInputGate(controller, avatar, false);
+                    SemanticBridge.TickInput(deltaSecondsForSemantic);
+                    return;
+                }
+                if (!sHaveYaw)
+                {
+                    Vector3 look = avatar.Direction;
+                    if (look.X * look.X + look.Z * look.Z < 0.0001f)
+                        look = Vector3.Forward;
+                    sYaw = (float)Math.Atan2(look.X, look.Z);
+                    if (sPausedAvatar != null && Object.ReferenceEquals(sPausedAvatar.Target, avatar))
+                    {
+                        sYaw = sPausedYaw;
+                        sPitch = sPausedPitch;
+                    }
+                    sPausedAvatar = null;
+                    sHaveYaw = true;
+                }
+
+                sInputAllowedAtStart = true;
+                PollActions(keys, avatar);
+                sGripped = avatar.IsGripped;
+                sChantingMagick = avatar.ChantingMagick;
+                sCaptureMouse = true;
+                int dx, dy;
+                sRelativeMouse.Consume(out dx, out dy);
+                sYaw -= dx * sSensitivity;
+                sYaw = MathHelper.WrapAngle(sYaw);
+                sPitch = MathHelper.Clamp(sPitch - dy * sSensitivity, -1.32f, 1.32f);
+                RefreshSemanticInputGate(controller, avatar, true);
+                // Expire/apply semantic input only after the native ownership
+                // gate is current for this tick, never from the previous tick's
+                // AfterInput snapshot. Apply the resulting look before deriving
+                // mDesiredInputDirection so movement and aiming agree immediately.
+                SemanticBridge.TickInput(deltaSecondsForSemantic);
+                ApplySemanticLookToView();
+                // Native spell states read this separately from locomotion.
+                // The original UpdateMouseDirection mixed both responsibilities.
+                if (sDesiredInputDirection == null)
+                    throw new MissingFieldException("Avatar.mDesiredInputDirection");
+                if (!NativeOwnsLocomotion(avatar))
+                    sDesiredInputDirection.SetValue(avatar, new Vector3(
+                        (float)Math.Sin(sYaw), 0f, (float)Math.Cos(sYaw)));
+                else sAuthorityBody = null;
+            }
+            catch (Exception error) { FailClosedInput(error); }
+        }
+
+        public static void AfterInput(object source, float deltaSeconds)
+        {
+            try
+            {
+                sSemanticCanDrive = false;
+                if (!sEnabled)
+                {
+                    if (sRemapped || sOriginalBindings != null) RestoreBindings();
+                    return;
+                }
+                if (!sRemapped || sController != source) return;
+                if (sAvatar == null || sOriginalBindings == null)
+                {
+                    RestoreBindings();
+                    return;
+                }
+                PlayState cutsceneState = GameStateManager.Instance.CurrentState as PlayState;
+                // Cutscenes drive the avatar natively; keep the FPS render
+                // bridges alive but never fight scripted locomotion with stop.
+                if (cutsceneState != null && cutsceneState.IsInCutscene)
+                    return;
+                RefreshSemanticInputGate(sController, sAvatar, false);
+                Avatar avatar;
+                if (!TryGetPlayer(sController, out avatar))
+                {
+                    sAuthorityBody = null;
+                    StopMovement(sAvatar);
+                    sCaptureMouse = false;
+                    sRelativeMouse.Sample(0, 0, 0, 0, false);
+                    sDrawActive = false;
+                    RestoreBindings();
+                    return;
+                }
+                // Scene walk-ins and other scripted AvatarMove events drive the
+                // body through the native AI, exactly as in vanilla where player
+                // input is ignored meanwhile. Never fight them with WASD/stop.
+                if (NativeOwnsLocomotion(avatar))
+                {
+                    sAuthorityBody = null;
+                    TraceDrift("after", avatar, "scripted");
+                    return;
+                }
+                if (!sInputAllowedAtStart || IsGameplayInputBlocked(avatar))
+                {
+                    ResetButtons();
+                    RefreshSemanticInputGate(sController, avatar, false);
+                    sAuthorityBody = null;
+                    TraceDrift("after", avatar, "blocked");
+                    sJump.Update(avatar, Game.Instance.KeyboardState.IsKeyDown(Keys.Space),
+                        sEnabled, false, deltaSeconds);
+                    StopMovement(avatar);
+                    sHandsMovementAmount = 0f;
+                    sHandsCasting = false;
+                    sHandsAttacking = false;
+                    sDrawActive = false;
+                    return;
+                }
+                KeyboardState keys = Game.Instance.KeyboardState;
+                if (sButtonRoute)
+                {
+                    // Native Move consumed V when the reticle was on an active
+                    // target. A miss can still use the nearby rack or lever.
+                    if (sButtons.UseFallback && !avatar.Chanting && !avatar.IsFocused)
+                        avatar.Action();
+                    int cursor = sCursor == null ? 0 : Convert.ToInt32(sCursor.GetValue(Game.Instance));
+                    bool usable = sCursorActive != null && (bool)sCursorActive.GetValue(Game.Instance);
+                    sAimCursor = (cursor == 1 || cursor == 2 || cursor == 3 || cursor == 5) ?
+                        (usable ? cursor : -cursor) : 0;
+                }
+                RefreshSemanticInputGate(sController, avatar, true);
+                bool semanticJump = sSemanticJump;
+                sSemanticJump = false;
+
+                Vector3 forward = new Vector3((float)Math.Sin(sYaw), 0f,
+                    (float)Math.Cos(sYaw));
+                Vector3 right = new Vector3(-forward.Z, 0f, forward.X);
+                float f = (keys.IsKeyDown(Keys.W) ? 1f : 0f) -
+                    (keys.IsKeyDown(Keys.S) ? 1f : 0f) + sSemanticForward;
+                float side = (keys.IsKeyDown(Keys.D) ? 1f : 0f) -
+                    (keys.IsKeyDown(Keys.A) ? 1f : 0f) + sSemanticStrafe;
+                Vector3 movement = forward * f + right * side;
+                SwordDirection = side < -.5f ? -1 : side > .5f ? 1 :
+                    f < -.5f ? -2 : f > .5f ? 2 : 0;
+                if (movement.LengthSquared() > 0.0001f)
+                {
+                    movement.Normalize();
+                    movement = ClampToNavMesh(avatar, movement);
+                }
+                // UpdateMouseDirection(forward) is unsafe as an aiming trick:
+                // it also changes mDesiredInputDirection and may write to the
+                // physics body's Movement. Aim with DesiredDirection alone.
+                avatar.MouseMoveStop();
+                sHandsMovementAmount = movement.LengthSquared();
+                MouseState mouse = Game.Instance.MouseState;
+                sHandsCasting = sButtonRoute ? sButtons.Casting :
+                    (sSwapCastMoveButtons ? mouse.LeftButton : mouse.RightButton)
+                    == ButtonState.Pressed;
+                sHandsAttacking = sButtonRoute ? sButtons.Attacking :
+                    keys.IsKeyDown(Keys.LeftShift) &&
+                    (sSwapCastMoveButtons ? mouse.RightButton : mouse.LeftButton)
+                    == ButtonState.Pressed;
+                sDrawActive = true;
+
+                // CharacterBody is internal in Magicka 1; use its original
+                // movement/state transitions rather than altering physics positions.
+                PropertyInfo bodyProperty = typeof(Magicka.GameLogic.Entities.Character).GetProperty("CharacterBody",
+                    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                if (bodyProperty != null)
+                {
+                    object body = bodyProperty.GetValue(avatar, null);
+                    if (body != null)
+                    {
+                        PropertyInfo movementProperty = body.GetType().GetProperty("Movement",
+                            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                        if (movementProperty != null && movementProperty.CanWrite)
+                        {
+                            SetAuthority(avatar, movement);
+                            movementProperty.SetValue(body, movement, null);
+                        }
+                        // Movement setter replaces DesiredDirection with movement:
+                        // restore camera yaw AFTER movement to permit strafing.
+                        PropertyInfo direction = body.GetType().GetProperty("DesiredDirection",
+                            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                        if (direction != null && direction.CanWrite)
+                            direction.SetValue(body, forward, null);
+                    }
+                }
+                // Zero movement has already been submitted above. Calling
+                // UpdateMouseDirection(Zero) here also undoes stationary aim.
+
+                // Low-rate diagnostics distinguish stuck keyboard input,
+                // continuing character movement and a drifting mouse.
+                if (sInputDiagnostics &&
+                    unchecked(Environment.TickCount - sLastInputDiagnosticTick) > 1500)
+                {
+                    sLastInputDiagnosticTick = Environment.TickCount;
+                    try
+                    {
+                        Vector3 position = avatar.Position;
+                        Microsoft.Xna.Framework.Rectangle bounds =
+                            Game.Instance.Window.ClientBounds;
+                        Point renderSize = RenderManager.Instance.ScreenSize;
+                        // Render-thread snapshot only: polling Mouse here would
+                        // race the frame capture/recenter on the logic thread.
+                        MouseState diagMouse = Game.Instance.MouseState;
+                        string line = String.Format(
+                            System.Globalization.CultureInfo.InvariantCulture,
+                            "FPS input W={0} A={1} S={2} D={3} movement={4:F3},{5:F3} " +
+                            "avatar={6:F2},{7:F2},{8:F2} yaw={9:F3} pitch={10:F3} " +
+                            "mouse={11},{12} mouseCenter={13},{14} client={15}x{16} " +
+                            "render={17}x{18}{19}",
+                            keys.IsKeyDown(Keys.W), keys.IsKeyDown(Keys.A),
+                            keys.IsKeyDown(Keys.S), keys.IsKeyDown(Keys.D),
+                            movement.X, movement.Z, position.X, position.Y,
+                            position.Z, sYaw, sPitch,
+                            diagMouse.X, diagMouse.Y,
+                            sMouseCenterX, sMouseCenterY, bounds.Width, bounds.Height,
+                            renderSize.X, renderSize.Y, Environment.NewLine);
+                        File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+                            "MagickaFirstPerson.log"), line);
+                    }
+                    catch { }
+                }
+
+                // Native ballistic Character.Jump() has no valid zero-distance
+                // solution and a broken network parameter layout. The verified
+                // FPS helper adds the native impulse without an NPC landing
+                // animation state that can permanently lock player movement.
+                sJump.Update(avatar, keys.IsKeyDown(Keys.Space) || semanticJump, true, true, deltaSeconds);
+                TraceDrift("after", avatar, null);
+                Game.Instance.IsMouseVisible = false;
+            }
+            catch (Exception error) { FailClosedInput(error); }
+        }
+
+        public static void CameraPose(Camera camera, DataChannel channel, float deltaTime)
+        {
+            try
+            {
+                if (camera == null)
+                    return;
+                if (sSavedCamera != null && !Object.ReferenceEquals(camera, sSavedCamera))
+                    sSavedCamera = null;
+                PlayState state = GameStateManager.Instance.CurrentState as PlayState;
+                if (!sEnabled || !sRemapped || sAvatar == null || state == null ||
+                    state.Camera != camera || state.IsPaused ||
+                    !Game.Instance.Focused || sAvatar.Dead)
+                {
+                    if (Object.ReferenceEquals(camera, sSavedCamera))
+                    {
+                        // Give the overhead camera its screen-edge walls back.
+                        Magicka.Graphics.MagickCamera restored = camera as Magicka.Graphics.MagickCamera;
+                        if (restored != null) restored.CollisionEnabled = sOriginalCameraCollision;
+                        camera.Direction = sOriginalCameraDirection;
+                        camera.Up = sOriginalCameraUp;
+                        camera.NearPlaneDistance = sOriginalNear;
+                        camera.FarPlaneDistance = sOriginalFar;
+                        sSavedCamera = null;
+                    }
+                    sDrawActive = false;
+                    sRenderActive = false;
+                    return;
+                }
+                if (sSavedCamera == null)
+                {
+                    sSavedCamera = camera;
+                    sOriginalCameraDirection = camera.Direction;
+                    sOriginalCameraUp = camera.Up;
+                    sOriginalNear = camera.NearPlaneDistance;
+                    sOriginalFar = camera.FarPlaneDistance;
+                    Magicka.Graphics.MagickCamera magick = camera as Magicka.Graphics.MagickCamera;
+                    sOriginalCameraCollision = magick == null || magick.CollisionEnabled;
+                }
+                // The overhead camera keeps players on screen with four
+                // collision planes around its view. At eye height those planes
+                // sit inside the avatar's capsule and shove it endlessly in the
+                // look direction (the "walks by itself / through walls" bug).
+                Magicka.Graphics.MagickCamera fpsCamera = camera as Magicka.Graphics.MagickCamera;
+                if (fpsCamera != null && fpsCamera.CollisionEnabled) fpsCamera.CollisionEnabled = false;
+                Vector3 position = sAvatar.Position;
+                // Character.Position is the capsule's centre. Use the
+                // player's actual body dimensions so every robe has a camera
+                // below its head top and clear of low indoor ceilings.
+                float head = sAvatar.Capsule.Length * 0.5f +
+                    sAvatar.Capsule.Radius;
+                position.Y += MathHelper.Clamp(head + sEyeOffsetFromHead,
+                    sAvatar.Capsule.Radius * 0.35f, 2.5f);
+                if (sLecture && state.IsInCutscene && IsLectureHall(state)) position += LectureLean;
+                float cp = (float)Math.Cos(sPitch);
+                Vector3 look = new Vector3((float)Math.Sin(sYaw) * cp,
+                    (float)Math.Sin(sPitch), (float)Math.Cos(sYaw) * cp);
+                camera.Position = position;
+                camera.Direction = look;
+                camera.Up = Vector3.Up;
+                camera.Fov = sFov;
+                camera.NearPlaneDistance = 0.15f;
+                // PolygonHead's deferred lighting reconstructs positions with
+                // inverse VP at z=1 and a fixed 1/500 factor. A longer frustum
+                // moves the sampled surface away from its actual light.
+#if LIGHTING_LAB
+                LightingLab.Poll();
+                sTwoSidedGeometry = LightingLab.TwoSided;
+                camera.FarPlaneDistance = LightingLab.FarPlane;
+#else
+                camera.FarPlaneDistance = 500f;
+#endif
+                sRenderActive = true;
+                // Caller immediately executes PolygonHead.Camera.Update and
+                // refreshes all three XNA camera state buffers and frusta.
+            }
+            catch (Exception error) { LogError(error); }
+        }
+    }
+}
