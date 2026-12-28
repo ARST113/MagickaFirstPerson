@@ -10,7 +10,7 @@ namespace MagickaFirstPerson
         private static readonly int[] binding = { -1, 6, 0, 3, 7, 4, 5, 1, 2 };
         private const int Earth = 1, Water = 2, Cold = 3, Fire = 4, Lightning = 5;
         private const int Arcane = 6, Life = 7, Shield = 8, Ice = 9, Steam = 10;
-        private const int MaxKeys = 11;
+        private const int MaxKeys = 19;
         private readonly int[] actions = new int[MaxKeys], snapshots = new int[MaxKeys];
         private int total, step, target, required, elementsRequired;
         private bool waiting;
@@ -180,32 +180,47 @@ namespace MagickaFirstPerson
             if (packed <= 0 || packed > 0xfffff) return false;
             if (Exact(packed,plan)) return true;
 
-            // The final reversal can leave Water beside Lightning (as for
-            // Amalgameddon). Freeze or boil the target slot before Lightning.
-            // Reversal selects the newest such slot. No earlier cancellation,
-            // later matching Ice/Steam slot or second merge may change it.
-            int waterShift = -1, lastIce = -1, lastSteam = -1;
-            bool lightning = false;
+            // Preserve Amalgameddon's freeze-then-thaw. In a full queue the
+            // native resolver changes only the newest match. This lets several
+            // Water slots coexist with Lightning without adding a sixth slot.
+            int firstWater = -1, lastLiquid = -1;
+            bool lightning = false, steam = false;
             for (int p = packed, shift = 0; p != 0; p >>= 4, shift += 4)
             {
                 int tile = p & 15;
                 if (tile == Cold || tile == Fire) return false;
-                if (tile == Water)
-                {
-                    if (waterShift >= 0) return false;
-                    waterShift = shift;
-                }
+                if (tile == Water && firstWater < 0) firstWater = shift;
+                if (tile == Water || tile == Ice || tile == Steam) lastLiquid = shift;
                 if (tile == Lightning) lightning = true;
-                if (tile == Ice) lastIce = shift;
-                if (tile == Steam) lastSteam = shift;
+                if (tile == Steam) steam = true;
             }
-            if (!lightning || waterShift < 0) return false;
-            int prefix = packed & ~(15 << waterShift);
-            if (lastIce < waterShift && Exact(prefix | (Ice << waterShift),plan))
-                Put(plan,Fire,packed);
-            else if (lastSteam < waterShift && Exact(prefix | (Steam << waterShift),plan))
-                Put(plan,Cold,packed);
-            else return false;
+            if (!lightning || firstWater < 0) return false;
+
+            // Multiple transformations need five occupied slots. For a four-
+            // slot target append another Lightning, then remove it with Water.
+            bool fill = firstWater < lastLiquid && packed < 0x10000;
+            if (fill && packed < 0x1000) return false;
+            int state = fill ? packed | (Lightning << 16) : packed;
+            for (int i = firstWater; i <= lastLiquid; i += 4)
+                if (((state >> i) & 15) == Water)
+                    state = (state & ~(15 << i)) | ((steam ? Steam : Ice) << i);
+            if (!Exact(state,plan)) return false;
+
+            // Resolve left to right. To change one slot, the original game
+            // must change every matching slot to its right first.
+            for (int i = firstWater; i <= lastLiquid; i += 4)
+            {
+                int from = (state >> i) & 15, to = (packed >> i) & 15;
+                if (from == to) continue;
+                int trigger = from == Steam || to == Ice ? Cold : Fire;
+                for (int j = lastLiquid; j >= i; j -= 4)
+                {
+                    if (((state >> j) & 15) != from) continue;
+                    state = (state & ~(15 << j)) | (to << j);
+                    Put(plan,trigger,state);
+                }
+            }
+            if (fill) Put(plan,Water,packed);
             return true;
         }
     }

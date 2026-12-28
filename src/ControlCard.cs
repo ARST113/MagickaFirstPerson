@@ -182,7 +182,7 @@ namespace MagickaFirstPerson
                     escape = Make(device, 380, 36, "Часто нажимайте G, чтобы вырваться");
                     magick = Make(device, 44, 30, "G");
                     prompt = Make(device, 44, 30, "V");
-                    tip = RuntimeHooks.DialProfile ? Make(device, 626, 34, "T Y H J   Наборы    N   Выбор    B   Повтор    X   Стихии    F1   Помощь")
+                    tip = RuntimeHooks.DialProfile ? Make(device, 642, 34, "T Y H J   Наборы    N   Выбор    B   Повтор    X   Стихии    F1   Помощь")
                         : Make(device, 194, 34, "F1    Управление");
                     firstFrame = Environment.TickCount;
                 }
