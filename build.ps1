@@ -50,6 +50,8 @@ try {
         (Join-Path $root 'src\FpsButtons.cs'),
         (Join-Path $root 'src\SpellDial.cs'),
         (Join-Path $root 'src\SpellDialView.cs'),
+        (Join-Path $root 'src\SpellSlots.cs'),
+        (Join-Path $root 'src\SpellQueueView.cs'),
         (Join-Path $root 'src\SemanticBridge.cs'),
         (Join-Path $root 'src\SemanticSceneCatalog.cs'),
         (Join-Path $root 'src\SemanticProtocol.cs'),

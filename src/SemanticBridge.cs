@@ -1219,6 +1219,22 @@ namespace MagickaFirstPerson
             value["load_task_count"] = Game.Instance == null ? (object)null : Game.Instance.LoadTaskCount;
             value["areas"] = state != null && state.Level != null && state.Level.CurrentScene != null ?
                 SemanticSceneCatalog.GetAreas(state.Level.Name, state.Level.CurrentScene.Name) : new string[0];
+            // Read only the aggregate conditions used by the stock monastery
+            // exit. Never run Count(), update triggers, or mutate scene state.
+            if (String.Equals(value["scene_name"] as string,"sw_s3",StringComparison.OrdinalIgnoreCase) &&
+                !state.Level.Busy)
+            {
+                try
+                {
+                    GameScene scene = state.Level.CurrentScene;
+                    MethodInfo hash = typeof(Game).Assembly.GetType("Magicka.Helper").GetMethod("GetHashCodeCustom");
+                    int fight = (int)hash.Invoke(null,new object[]{"monastery_fight"});
+                    int type = (int)hash.Invoke(null,new object[]{"necromancer"});
+                    value["monastery_fight"] = state.Level.GetCounterValue(fight);
+                    value["monastery_present"] = scene.GetTriggerArea(GameScene.ANYAREA).GetCount(type);
+                }
+                catch (Exception) { value["monastery_present"] = null; }
+            }
             return value;
         }
 

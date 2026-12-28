@@ -1703,6 +1703,17 @@ internal static class PatchMagicka
                 InstallLocalDialog(original,mod);
                 InstallLocalWorldHud(original,original.MainModule.ImportReference(GetHook(mod,"HideLocalWorldHud",1)));
                 InstallElementKeys(original,mod);
+                // Preserve the five resolved slots for the FPS HUD before the
+                // native CombineSpell discards their order. No input is changed.
+                var combine = GetMethod(original,"Magicka.GameLogic.Entities.Avatar","CombineSpell",0);
+                EnsureUnmodified(combine);
+                if (combine.Body.Instructions.Count(i => AimCall(i,"Magicka.GameLogic.Spells.SpellManager","Combine")) != 1)
+                    throw new InvalidOperationException("Unexpected Avatar.CombineSpell");
+                var combineIL = combine.Body.GetILProcessor();
+                var combineHead = combine.Body.Instructions[0];
+                combineIL.InsertBefore(combineHead, combineIL.Create(OpCodes.Ldarg_0));
+                combineIL.InsertBefore(combineHead, combineIL.Create(OpCodes.Call,
+                    original.MainModule.ImportReference(GetHook(mod,"CaptureSpellSlots",1))));
                 InstallWorldIndicators(original,mod);
                 InstallDamageCue(original,mod);
                 InstallItemWorldRenderHook(GetMethod(original,
@@ -1760,6 +1771,7 @@ internal static class PatchMagicka
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","Update",2,"HideThirdPersonBody",1);
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","Update",2,"HideLocalWorldHud",1);
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","InternalDamage",5,"DamageTaken",1);
+                VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","CombineSpell",0,"CaptureSpellSlots",1);
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Character/SelfShield","Update",2,"HideLocalWorldHud",1);
                 VerifyAim(verified,"Magicka.Graphics.TextBox","Update",3,"PositionLocalDialog",1);
                 VerifyAim(verified,"Magicka.Graphics.TextBox/RenderData","PreRenderUpdate",5,"AvoidSpellIcons",1);

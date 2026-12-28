@@ -387,6 +387,13 @@ namespace MagickaFirstPerson
         {
             get { return sCombatHud && HudEnabled && sAvatar != null && !sAvatar.Dead ? sAvatar : null; }
         }
+
+        public static void CaptureSpellSlots(Avatar avatar)
+        {
+            if (!sEnabled || !sRemapped || !sCombatHud || avatar == null ||
+                !Object.ReferenceEquals(avatar, sAvatar)) return;
+            SpellQueueView.Capture(avatar);
+        }
         // A point at the local wizard's feet can project above the reticle
         // from behind the FPS camera. The replacement combat HUD owns it.
         public static bool HideLocalWorldHud(object owner)
@@ -434,7 +441,7 @@ namespace MagickaFirstPerson
                     bottom = limit;
                     if (sCombatHud && sAvatar.SpellQueue != null && sAvatar.SpellQueue.Count > 0 &&
                         bottom - 2f * halfH < view.Y * .82f)
-                        bottom = Math.Min(bottom, view.Y * .75f - 8f);
+                        bottom = Math.Min(bottom, view.Y * .737f - 8f);
                     if (bottom - 2f * halfH < view.Y * .5f + 12f)
                         bottom = Math.Min(bottom, view.Y * .5f - 12f);
                 }
