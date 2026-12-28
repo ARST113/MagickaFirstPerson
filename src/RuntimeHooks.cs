@@ -2388,28 +2388,45 @@ namespace MagickaFirstPerson
                 String.Equals(state.Level.CurrentScene.Name, "wc_s1", StringComparison.OrdinalIgnoreCase);
         }
 
-        private static void PrepareLectureView(object controller, PlayState state)
+        private static void PrepareOpeningView(object controller, PlayState state)
         {
-            // This conversation starts before the first playable frame.
-            // Only initialize from the opening desk. Later visits, pause,
-            // character controls and all script-driven movement stay native.
-            if (!sEnabled || state == null || !state.IsInCutscene || !IsLectureHall(state))
+            // A newly loaded chapter can go straight into a conversation,
+            // without a single playable tick to initialize the camera. Bind
+            // only the live local player. The regular cutscene branch below
+            // still yields input and scripted movement to the game.
+            if (!sEnabled || state == null || !state.IsInCutscene)
             {
                 sLecture = false;
                 return;
             }
+            bool hall = IsLectureHall(state);
+            if (!hall) sLecture = false;
             if (state.IsPaused || controller == null || !Game.Instance.Focused) return;
             if (!sRemapped)
             {
-                Avatar seated;
-                if (!TryGetPlayer(controller, true, out seated)) return;
-                Vector3 p = seated.Position;
-                float dx = p.X + 10.998f, dz = p.Z - 35.830f;
-                if (dx*dx + dz*dz > 9f) return;
+                Avatar local;
+                if (!TryGetPlayer(controller, true, out local) ||
+                    !Object.ReferenceEquals(local.PlayState, state)) return;
+                if (hall)
+                {
+                    // The desk lean is only safe at the original seat.
+                    Vector3 p = local.Position;
+                    float dx = p.X + 10.998f, dz = p.Z - 35.830f;
+                    if (dx*dx + dz*dz > 9f) return;
+                }
                 RemapBindings(controller);
                 if (!sRemapped) return;
-                sAvatar = seated;
-                sLecture = true;
+                sAvatar = local;
+                sLecture = hall;
+                if (!hall)
+                {
+                    Vector3 look = local.Direction;
+                    if (look.X * look.X + look.Z * look.Z < .0001f)
+                        look = Vector3.Forward;
+                    sYaw = (float)Math.Atan2(look.X, look.Z);
+                    sPitch = 0f;
+                    sHaveYaw = true;
+                }
             }
             if (sLecture && sAvatar != null && controller == sController)
             {
@@ -2435,7 +2452,7 @@ namespace MagickaFirstPerson
                 sButtonRoute = false;
                 object controller = source;
                 PlayState current = GameStateManager.Instance.CurrentState as PlayState;
-                PrepareLectureView(controller, current);
+                PrepareOpeningView(controller, current);
                 // TryGetPlayer deliberately rejects cutscenes. Do not treat that
                 // temporary rejection as loss of the player: RestoreBindings and
                 // StopMovement would cancel scripted movement and FPS camera.

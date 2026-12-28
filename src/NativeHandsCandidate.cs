@@ -630,7 +630,12 @@ namespace FirstPersonMod.Research.Hands
                 model.Translation = Vector3.Zero;
                 axis = axis.LengthSquared() < .0025f ? Vector3.Up :
                     Vector3.TransformNormal(axis,Matrix.Invert(model));
-                weaponVisual = Matrix.CreateScale(WeaponVisualScale*1.14f) *
+                // The long burning blade clips the upper edge even at rest
+                // with the short sword's magnification. Keep the shared grip
+                // and attack timing, and fit its tip above the guard.
+                float magnification = String.Equals(weapon.Name, "weapon_blade_of_surt",
+                    StringComparison.OrdinalIgnoreCase) ? 1.035f : 1.14f;
+                weaponVisual = Matrix.CreateScale(WeaponVisualScale*magnification) *
                     AimAxis(axis,Vector3.Up) * grip;
             }
             else

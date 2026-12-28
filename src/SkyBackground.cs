@@ -1,11 +1,13 @@
 using System;
 using System.IO;
+using System.Reflection;
 using System.Security.Cryptography;
 using Magicka.GameLogic.GameStates;
 using Magicka.Levels;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using PolygonHead;
+using PolygonHead.Effects;
 
 namespace MagickaFirstPerson
 {
@@ -25,6 +27,40 @@ namespace MagickaFirstPerson
         private VertexDeclaration declaration;
         private readonly TextureCube cube; // borrowed from scene.Content
 
+        // Only the static coast in hl_s1 has been fitted. Other water can
+        // move with a level part or be a ford, a pond, or an indoor pool.
+        private const string CoastModel = "Content/Levels/Highlands/hl_s1.xnb";
+        private const string CoastHash = "61F1416490655361698E12375F47775C936F8FC9352310D5B725233E4AF73147";
+        private static readonly FieldInfo WaterTime = typeof(Water).GetField("mTime",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        private readonly Water ocean;
+
+        private static Water Coast(GameScene scene, out Texture2D normal)
+        {
+            normal = null;
+            if (!String.Equals(scene.Name, "hl_s1", StringComparison.OrdinalIgnoreCase) ||
+                WaterTime == null || WaterTime.FieldType != typeof(float) || scene.LevelModel == null)
+                return null;
+            Liquid[] waters = scene.LevelModel.Waters;
+            if (waters == null || waters.Length != 1) return null;
+            Water water = waters[0] as Water;
+            if (water == null || water.Parent != null) return null;
+            FieldInfo model = typeof(GameScene).GetField("mModelName", BindingFlags.Instance | BindingFlags.NonPublic);
+            FieldInfo source = typeof(Liquid).GetField("effect", BindingFlags.Instance | BindingFlags.NonPublic);
+            string root = AppDomain.CurrentDomain.BaseDirectory;
+            if (source == null || model == null || !SceneEnclosureSource.Matches(root,
+                scene.Content.RootDirectory, model.GetValue(scene) as string, CoastModel)) return null;
+            string path = Path.Combine(root, CoastModel);
+            if (!File.Exists(path)) return null;
+            using (SHA256 hash = SHA256.Create())
+            using (Stream stream = File.OpenRead(path))
+                if (BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "") != CoastHash) return null;
+            RenderDeferredLiquidEffect liquid = source.GetValue(water) as RenderDeferredLiquidEffect;
+            if (liquid == null || liquid.IsDisposed) return null;
+            normal = liquid.WaterNormalMap;
+            return normal != null && !normal.IsDisposed ? water : null;
+        }
+
         internal const string Shader = @"
 float4x4 InverseViewProjection;
 float3 CameraPosition;
@@ -34,6 +70,30 @@ samplerCUBE SkySampler = sampler_state {
     Texture = <SkyCube>; MinFilter = Linear; MagFilter = Linear; MipFilter = Linear;
     AddressU = Clamp; AddressV = Clamp; AddressW = Clamp;
 };
+#ifdef HIGHLANDS_COAST
+float WaveTime;
+texture WaterNormals;
+sampler2D WaveSampler : register(s1) = sampler_state {
+    Texture = <WaterNormals>; MinFilter = Linear; MagFilter = Linear; MipFilter = Linear;
+    AddressU = Wrap; AddressV = Wrap;
+};
+float3 Offshore(float3 ray) {
+    // Intersect the actual XNB water level. Clamp only within the haze.
+    float distance = max(.01,CameraPosition.y + 20.16378) / max(.012,-ray.y);
+    float2 q = CameraPosition.xz + distance*ray.xz;
+    // Least-squares fit to the original 23,303 UVs. Keep both wave
+    // velocities from the liquid material and borrow its animation clock.
+    float2 uv = float2(dot(q,float2(.063988,.035128)) + 1.524169,
+                       dot(q,float2(-.035296,.064243)) + 12.302573);
+    float2 ripple = tex2D(WaveSampler,uv + float2(0,.12396)*WaveTime).rg - .5;
+    float2 swell = tex2D(WaveSampler,uv*.29 + float2(0,.00034)*WaveTime).rg - .5;
+    float glint = dot(ripple + .8*swell,float2(.036,.024));
+    float3 sea = lerp(float3(.272,.372,.433),float3(.233,.331,.386),
+                      smoothstep(.205,.585,-ray.y));
+    sea += glint*float3(.83,1,1.14)*smoothstep(.028,.16,-ray.y);
+    return lerp(float3(.333,.397,.443),sea,smoothstep(.0,.175,-ray.y));
+}
+#endif
 struct VOut { float4 Position : POSITION0; float2 UV : TEXCOORD0; };
 VOut VS(float3 position : POSITION0, float2 uv : TEXCOORD0) {
     VOut o; o.Position=float4(position.xy+HalfPixel,1,1); o.UV=uv; return o;
@@ -55,6 +115,15 @@ float4 PS(VOut input) : COLOR0 {
                 + .012*sin(dot(a,float2(52,71)))) + .005*sin(dot(a,float2(93,-136)));
     float bank = .028 + .013*sin(dot(a,float2(-7,16)))
                + .006*sin(dot(a,float2(27,44))) + .003*sin(dot(a,float2(126,-94)));
+#ifdef HIGHLANDS_COAST
+    // The sea runs along the east cliff and around the northern headland.
+    // Fade the silhouettes down to sea level along the two coast tangents.
+    float2 bearing = CameraPosition.xz + a*275;
+    float seaward = max(bearing.x + .5*bearing.y,-bearing.y-180);
+    float coast = smoothstep(-30,4,seaward);
+    ridge = lerp(ridge,-.012,coast);
+    bank = lerp(bank,-.012,coast);
+#endif
     float edge = max(.0015,.65*fwidth(h));
     float3 farHill = lerp(float3(.226,.289,.326),float3(.293,.350,.389),
                           smoothstep(.01,.16,h));
@@ -62,6 +131,9 @@ float4 PS(VOut input) : COLOR0 {
     float3 lowHill = lerp(float3(.095,.140,.158),float3(.165,.228,.244),
                           smoothstep(-.036,.046,h));
     sky = lerp(sky,lowHill,smoothstep(-edge,edge,bank-h));
+#ifdef HIGHLANDS_COAST
+    sky = lerp(sky,Offshore(direction),coast*smoothstep(-edge,edge,-h));
+#endif
     return float4(sky,1);
 }
 technique Sky { pass P {
@@ -82,11 +154,15 @@ technique Sky { pass P {
             cube = scene.Content.Load<TextureCube>(CubeAsset);
             try
             {
-                CompiledEffect compiled = Effect.CompileEffectFromSource(Shader, null, null,
+                Texture2D normal;
+                ocean = Coast(scene, out normal);
+                string source = ocean == null ? Shader : "#define HIGHLANDS_COAST 1\n" + Shader;
+                CompiledEffect compiled = Effect.CompileEffectFromSource(source, null, null,
                     CompilerOptions.None, TargetPlatform.Windows);
                 if (!compiled.Success) throw new InvalidOperationException(compiled.ErrorsAndWarnings);
                 effect = new Effect(graphics, compiled.GetEffectCode(), CompilerOptions.None, null);
                 effect.Parameters["SkyCube"].SetValue(cube);
+                if (ocean != null) effect.Parameters["WaterNormals"].SetValue(normal);
                 declaration = new VertexDeclaration(graphics, VertexPositionTexture.VertexElements);
             }
             catch { Dispose(); throw; }
@@ -138,10 +214,12 @@ technique Sky { pass P {
             effect.Parameters["InverseViewProjection"].SetValue(Matrix.Invert(view * projection));
             effect.Parameters["CameraPosition"].SetValue(Matrix.Invert(view).Translation);
             effect.Parameters["HalfPixel"].SetValue(new Vector2(-1f/graphics.Viewport.Width, 1f/graphics.Viewport.Height));
+            if (ocean != null) effect.Parameters["WaveTime"].SetValue((float)WaterTime.GetValue(ocean));
             VertexDeclaration previous = graphics.VertexDeclaration;
             // XNA 3.1 SaveStateMode does not restore bound textures; leaving the
             // sky cube on sampler 0 tints later additive billboards (quest "!").
             Texture previousTexture = graphics.Textures[0];
+            Texture previousWave = ocean == null ? null : graphics.Textures[1];
             bool begun = false;
             try
             {
@@ -164,7 +242,11 @@ technique Sky { pass P {
                 finally
                 {
                     try { graphics.VertexDeclaration = previous; }
-                    finally { graphics.Textures[0] = previousTexture; }
+                    finally
+                    {
+                        try { graphics.Textures[0] = previousTexture; }
+                        finally { if (ocean != null) graphics.Textures[1] = previousWave; }
+                    }
                 }
             }
         }
