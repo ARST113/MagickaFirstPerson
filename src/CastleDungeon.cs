@@ -1452,6 +1452,19 @@ namespace MagickaFirstPerson
         {
             MineBand rock = new MineBand(scene,4,new int[]{5539,6,6068,101,6187,33,6565,5,6572,2,6649,22},
                 new Vector3(1.78f,1.88f,1.49f),0.018f,0.003f,18.074f,6.8f,6,-12.5f,20.2f);
+            // The western ledge still has its UVs beyond the last walkable
+            // strip, but tree 155 has no diffuse map. Continue the materials
+            // from the two rocks that share its seams. A 6 mm offset keeps
+            // the copy ahead of the black floor and its vertical return.
+            BiTreeRootNode ledge = (BiTreeRootNode)scene.Model.Trees[155];
+            if (ledge.Visible && ledge.VertexStride == 60)
+            {
+                Matrix offset = Matrix.CreateTranslation(.006f,.006f,0);
+                rock.Pieces.Add(new Surface(ledge,(BiTreeRootNode)scene.Model.Trees[2],new int[]{0,2},
+                    offset,new BoundingBox(new Vector3(-91.5f,2.2f,13.6f),new Vector3(-62.8f,2.5f,37))));
+                rock.Pieces.Add(new Surface(ledge,(BiTreeRootNode)scene.Model.Trees[5],new int[]{2,24},
+                    offset,new BoundingBox(new Vector3(-122.7f,-17.8f,-45.3f),new Vector3(-62.8f,14.7f,37.3f))));
+            }
             // Run the two rails into the existing inclined rock. The last
             // bay's rail section and sleeper spacing differ by 3.8 cm.
             BiTreeRootNode rail = (BiTreeRootNode)scene.Model.Trees[72];
@@ -1739,6 +1752,27 @@ namespace MagickaFirstPerson
                         if (x<46 || x>64 || y<.7f || y>12 || z> -141 || z< -168) continue;
                         floor = .64f + .014f*(z+141);
                     }
+                    else if (tree == 2 || tree == 5)
+                    {
+                        // mi_s3: the west cliff and secret ledge beyond the
+                        // falling scaffold fade to zero in the overhead view.
+                        // Keep the recessed niche and the drop much darker.
+                        if (y< -11) continue;
+                        float recess = MathHelper.Clamp((-x-75)*.011f,0,.22f);
+                        floor = .565f - recess - .012f*Math.Max(0,y-8);
+                        if (x< -75 && z> -6 && z<0 && y<4) floor *= .58f;
+                        floor *= MathHelper.Clamp((y+11)/8,0,1);
+                    }
+                    else if (tree == 4 && x< -92 && z> -69 && z< -65 && y>18)
+                    {
+                        // High corner of the adjacent wall. Keep its foot black.
+                        floor = .58f;
+                    }
+                    else if (tree == 4 && x> -11 && x<10 && z< -91 && y> -4)
+                    {
+                        // Recess behind the upper path, before the final bend.
+                        floor = .49f;
+                    }
                     else if (x>9 && x<20 && y> -2 && y<18 && z>1.8f && z<19)
                     {
                         // mi_s3, the rails and the lip above the open shaft.
@@ -1826,13 +1860,14 @@ namespace MagickaFirstPerson
 
         private void PrepareMineTint(GameScene scene, bool drift)
         {
-            TunnelPart[] parts = drift ? new TunnelPart[]{ new TunnelPart() } :
-                new TunnelPart[]{ new TunnelPart(),new TunnelPart(),new TunnelPart() };
+            TunnelPart[] parts = new TunnelPart[drift ? 1 : 5];
+            for (int i=0; i<parts.Length; ++i) parts[i] = new TunnelPart();
             try
             {
                 if (drift ? parts[0].PrepareTint(scene,18,2307) :
                     parts[0].PrepareTint(scene,1,923) && parts[1].PrepareTint(scene,4,4958) &&
-                    parts[2].PrepareTint(scene,72,3718))
+                    parts[2].PrepareTint(scene,72,3718) && parts[3].PrepareTint(scene,2,109) &&
+                    parts[4].PrepareTint(scene,5,476))
                 {
                     alcoveOwner = scene;
                     mineTint = parts;
@@ -2403,6 +2438,16 @@ namespace MagickaFirstPerson
                 material.EmissiveAmount0 = Math.Max(material.EmissiveAmount0,
                     Math.Min(RuntimeHooks.EnclosureEmissive, .075f));
             }
+            private readonly bool originalWinding;
+            internal Surface(BiTreeRootNode untextured, BiTreeRootNode adjacent, int[] spans,
+                Matrix transform, BoundingBox box) : this(adjacent,spans,transform,box,true)
+            {
+                root = untextured;
+                originalWinding = true;
+                material.VertexColorEnabled = false;
+                material.DiffuseColor0 *= .565f;
+                material.DiffuseColor1 *= .565f;
+            }
             private bool backOnly;
             internal Surface BackFaces()
             {
@@ -2475,7 +2520,8 @@ namespace MagickaFirstPerson
                     effect.CommitChanges();
                     // A reflection reverses winding. Limit this change to these
                     // draws, including the matching depth prepass.
-                    device.RenderState.CullMode = backOnly ? CullMode.CullClockwiseFace : CullMode.None;
+                    if (!originalWinding)
+                        device.RenderState.CullMode = backOnly ? CullMode.CullClockwiseFace : CullMode.None;
                     for (int i=0; i<ranges.Length; i+=2)
                         device.DrawIndexedPrimitives(PrimitiveType.TriangleList,0,0,
                             Vertices.SizeInBytes / VertexStride,3*ranges[i],ranges[i+1]);
