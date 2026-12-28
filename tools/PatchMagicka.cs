@@ -664,6 +664,17 @@ internal static class PatchMagicka
         il.InsertBefore(at,il.Create(OpCodes.Ldfld,(FieldReference)args[8].Operand));
         AimMode(game,il,at);
         il.InsertBefore(at,il.Create(OpCodes.Call,m.Module.ImportReference(GetHook(mod,"AimMissile",7))));
+        // The native SpawnMissile has already populated the trail references.
+        // Never skip the spawn or touch its source, direction, or damage.
+        var after = call.Next;
+        var missile = (VariableDefinition)args[0].Operand;
+        if (missile.VariableType.FullName != "Magicka.GameLogic.Entities.MissileEntity")
+            throw new InvalidOperationException("Unexpected projectile reference");
+        il.InsertBefore(after,il.Create(OpCodes.Ldloc,missile));
+        il.InsertBefore(after,il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(after,il.Create(OpCodes.Ldfld,(FieldReference)args[10].Operand));
+        AimMode(game,il,after);
+        il.InsertBefore(after,il.Create(OpCodes.Call,m.Module.ImportReference(GetHook(mod,"IceVolleyVisual",3))));
         m.Body.OptimizeMacros();
     }
 
@@ -1262,6 +1273,7 @@ internal static class PatchMagicka
                 VerifyAim(verified,SprayType,"Execute",2,"AimSprayArc",2);
                 VerifyAim(verified,SprayType,"CastUpdate",3,"AimSpray",1);
                 VerifyAim(verified,AimProjectileType,"CastUpdate",3,"AimMissile",1);
+                VerifyAim(verified,AimProjectileType,"CastUpdate",3,"IceVolleyVisual",1);
                 VerifyAim(verified,AimItemType,"Update",2,"AimSpacePistol",1);
                 Console.WriteLine("Verified vertical aim: 8 hooks, 6 methods");
                 if (GetMethod(verified,BoltType,"Cast",10).Body.Instructions.Count(i =>

@@ -1145,7 +1145,10 @@ namespace MagickaFirstPerson
             Matrix source = Matrix.CreateRotationY(MathHelper.ToRadians(-33.7001f)) *
                 Matrix.CreateTranslation(-95.94150f,-1.62268f,-8.72424f);
             Matrix place = Matrix.CreateRotationY(MathHelper.ToRadians(turn)) *
-                Matrix.CreateTranslation(turn==0 ? shift : 0,0,turn==0 ? 0 : shift) * Matrix.CreateRotationY(MathHelper.ToRadians(yaw)) *
+                // The two overhanging beams meet at the corner. Step the short
+                // return down 16 mm to keep their horizontal faces distinct.
+                Matrix.CreateTranslation(turn==0 ? shift : 0,turn!=0 && rise>0 ? -.016f : 0,
+                    turn==0 ? 0 : shift) * Matrix.CreateRotationY(MathHelper.ToRadians(yaw)) *
                 Matrix.CreateTranslation(x,y,z);
             Vector3 p = Vector3.Transform(new Vector3(0,1.90f,-3.65f),place);
             bool corner = turn != 0;
