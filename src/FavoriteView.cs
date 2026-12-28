@@ -68,7 +68,7 @@ namespace MagickaFirstPerson
             g.SmoothingMode = G2.SmoothingMode.AntiAlias;
             g.TextRenderingHint = G.Text.TextRenderingHint.AntiAliasGridFit;
             using (G.StringFormat center = new G.StringFormat())
-            using (G.Font title = new G.Font("Georgia",22,G.FontStyle.Bold,G.GraphicsUnit.Pixel))
+            using (G.Font title = new G.Font("Georgia",21,G.FontStyle.Bold,G.GraphicsUnit.Pixel))
             using (G.Font key = new G.Font("Georgia",33,G.FontStyle.Bold,G.GraphicsUnit.Pixel))
             using (G.Font text = new G.Font("Segoe UI",20,G.FontStyle.Bold,G.GraphicsUnit.Pixel))
             using (G.Brush brass = Shade(2,286,0xF6D398,0x94613A))
@@ -126,11 +126,12 @@ namespace MagickaFirstPerson
                 // the compass origin. A separate upright letter sits over it.
                 using (G2.GraphicsPath wedge = new G2.GraphicsPath())
                 {
-                    wedge.AddArc(264,5,280,280,226,88);
-                    wedge.AddArc(327,68,154,154,314,-88);
+                    wedge.AddArc(264,5,280,280,231,78);
+                    wedge.AddArc(327,68,154,154,309,-78);
                     wedge.CloseFigure();
                     g.FillPath(amber,wedge);
                     g.DrawPath(bright,wedge);
+                    g.DrawArc(line,270,11,268,268,233,74);
                 }
                 g.FillEllipse(gold,377,12,54,54);
                 g.DrawEllipse(bright,377,12,54,54);

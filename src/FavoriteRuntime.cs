@@ -63,6 +63,7 @@ namespace MagickaFirstPerson
         {
             if (!(a.CurrentState is IdleState || a.CurrentState is MoveState) ||
                 a.IsInAEvent || a.IsFocused || a.Dead || a.Player==null || a.Player.IsNetworkGamer ||
+                a.IsBlocking || a.Attacking || !a.Player.Playing || !Object.ReferenceEquals(a.Player.Avatar,a) ||
                 a.Player.InputQueue.Count!=0 || a.CurrentSpell!=null || a.CastType!=CastType.None)
                 return "Дождитесь конца действия";
             if (!WheelRecipe.MayPrepare(a,needed)) return "Эти стихии пока недоступны";
@@ -108,8 +109,7 @@ namespace MagickaFirstPerson
                 { EndFavorite(null); return; }
                 string blocked=FavoriteBlock(a,(Elements)sPlan.ElementsRequired);
                 if (blocked!=null) { EndFavorite(blocked); return; }
-                // Clamp only to the native tick. Real CanCast + queue confirmation
-                // remain authoritative even under Time Warp or a long frame.
+                // Native cooldowns and confirmation still apply during Time Warp.
                 sBuilding=true;
                 int next=sPlan.NextBinding;
                 Magicka.CoreFramework.CoreGame.ElementManager elements =
@@ -136,7 +136,7 @@ namespace MagickaFirstPerson
             }
             // Last nonempty resolved set. Includes a handmade set subsequently
             // moved to an item, which never passes through Avatar.CombineSpell.
-            if (actual>0 && SpellPreset.CanBuild(actual)) sBook.Last=actual;
+            if (actual>0) sBook.Last=actual;
         }
     }
 }

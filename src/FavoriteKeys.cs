@@ -75,7 +75,7 @@ namespace MagickaFirstPerson
             if (cancel || blocked || nonempty != writing) cancelled = true;
             if (!cancelled)
             {
-                if (writing && viaN && down && slot>=0 && slot<4)
+                if (writing && down && slot>=0 && slot<4)
                 {
                     Request = slot;
                     Store = true;
