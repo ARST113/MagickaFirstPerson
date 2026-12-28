@@ -25,6 +25,7 @@ namespace MagickaFirstPerson
         private static readonly int[] Wall = {14,2, 28,2, 98,4, 407,4, 623,6};
         private static readonly int[] EntryWall = {14,2, 98,2, 407,2, 623,6};
         private static readonly int[] EndBay = {28,2, 100,2, 409,2};
+        private static readonly int[] FurnaceSide = {244,4,550,2};
         private static readonly int[] StorePost = {601,2, 605,2, 609,2};
         private static readonly int[] BossJamb = {76,2, 114,2, 429,2};
         private static readonly int[] ExitWalls = {70,2, 102,2, 397,8, 411,6};
@@ -127,6 +128,99 @@ namespace MagickaFirstPerson
                 fit * Matrix.CreateTranslation(start, low, 18.55f) * World;
         }
 
+        // wc_s1 uses the same local axes as the classroom. Keep separate
+        // culling boxes because the spiral is outside the classroom bounds.
+        private static BoundingBox LectureBounds(float u, float v, float end, float far,
+            float bottom, float top)
+        {
+            Vector3 center = Vector3.Transform(new Vector3((u+end)*.5f,
+                (bottom+top)*.5f,(v+far)*.5f),World);
+            float radius = (end-u+far-v)*.353554f+.15f;
+            Vector3 half = new Vector3(radius,(top-bottom)*.5f+.15f,radius);
+            return new BoundingBox(center-half,center+half);
+        }
+
+        private static void AddLectureAnnex(GameScene scene, BiTreeRootNode marble, int[] floor,
+            System.Collections.Generic.List<Surface> parts)
+        {
+            // Continue the classroom's marble strips over the red carpet,
+            // both landings and the passage under the second pair of arches.
+            // Alternate the height slightly to avoid coplanar edge overlap.
+            float[] edges = { 7.8f,16.75f,25.62f,32.66f,40.54f,48.36f,56.25f };
+            for (int i=0; i<edges.Length-1; ++i)
+            {
+                float u = edges[i], end = edges[i+1];
+                float v = i == 2 ? -19.86f : i > 3 ? -19.62f : -17.90f;
+                float y = (i&1) == 0 ? 3.34f : 3.36f;
+                parts.Add(new Surface(marble,floor,Roof(u,end+.11f,y,y) *
+                    Local * Matrix.CreateTranslation(0,0,v-18.55f) * World,
+                    LectureBounds(u,v,end+.11f,v+19.55f,y,y)));
+            }
+            // The second arch frames the far cornice. Keep the ceiling
+            // continuous all the way to that wall, beyond the arch.
+            Matrix shortStrip = Local * Matrix.CreateTranslation(0,0,-18.55f) *
+                Matrix.CreateScale(1,1,13.95f/19.55f);
+            parts.Add(new Surface(marble,floor,Roof(25.55f,32.75f,3.32f,3.32f) *
+                shortStrip * Matrix.CreateTranslation(0,0,-33.63f) * World,
+                LectureBounds(25.55f,-33.63f,32.75f,-19.68f,3.32f,3.32f)));
+            for (int row=0; row<2; ++row)
+            {
+                float v = -59.55f+13.82f*row;
+                for (int i=0; i<4; ++i)
+                {
+                    float u = 13.70f+7.32f*i;
+                    float y = ((row+i)&1) == 0 ? 3.34f : 3.36f;
+                    parts.Add(new Surface(marble,floor,Roof(u,u+7.43f,y,y) *
+                        shortStrip * Matrix.CreateTranslation(0,0,v) * World,
+                        LectureBounds(u,v,u+7.43f,v+13.95f,y,y)));
+                }
+            }
+
+            BiTreeRootNode wall = (BiTreeRootNode)scene.Model.Trees[50];
+            BiTreeRootNode stairs = (BiTreeRootNode)scene.Model.Trees[52];
+            BiTreeRootNode pillars = (BiTreeRootNode)scene.Model.Trees[77];
+            // Keep the arch openings, continuing just the right side of the
+            // opposite passage up to the edge of the far room.
+            Matrix side = Matrix.CreateReflection(new Plane(Vector3.UnitX,-29.12f));
+            parts.Add(new Surface(wall,new int[]{18,2},Local * side * World,
+                LectureBounds(32.46f,-28.65f,32.55f,-18.80f,-2.73f,3.43f)));
+            parts.Add(new Surface(wall,new int[]{18,2},Local *
+                Matrix.CreateTranslation(-25.75f,0,18.84f) *
+                Matrix.CreateScale(-1,1,5.63f/9.80f) *
+                Matrix.CreateTranslation(32.49f,0,-29.15f) * World,
+                LectureBounds(32.46f,-34.80f,32.55f,-29.13f,-2.73f,3.43f)));
+
+            // Return the pilasters and their matching wall infill together.
+            // The short jamb stops at the near side of the red carpet.
+            Matrix mirror = Local * Matrix.CreateReflection(new Plane(Vector3.UnitZ,6.77f)) * World;
+            BoundingBox bay = LectureBounds(32.45f,-2.19f,40.94f,1.52f,-2.74f,3.43f);
+            parts.Add(new Surface(wall,new int[]{76,7,85,14},mirror,bay));
+            parts.Add(new Surface(pillars,new int[]{0,60},mirror,bay));
+            parts.Add(new Surface(wall,new int[]{0,2},Local *
+                Matrix.CreateTranslation(0,0,11.41f) * Matrix.CreateScale(1,1,-.88f) *
+                Matrix.CreateTranslation(0,0,-2.10f) * World,
+                LectureBounds(40.82f,-4.24f,40.90f,-2.07f,-2.73f,3.43f)));
+            parts.Add(new Surface(wall,new int[]{4,4},Local *
+                Matrix.CreateTranslation(-40.97f,0,9.08f) *
+                Matrix.CreateScale(8.26f/6.56f,1,-.44f) *
+                Matrix.CreateTranslation(40.80f,0,-4.08f) * World,
+                LectureBounds(40.78f,-4.17f,49.12f,-3.92f,-2.73f,3.43f)));
+
+            // Three turns of the original four-facet section complete the
+            // outside of the spiral. Overlap one facet at the join.
+            // Neither the stair treads nor the exit trigger are replaced.
+            int[] arc = {78,6,89,6};
+            BoundingBox spiral = LectureBounds(48.70f,-15.86f,56.00f,-3.85f,-6.58f,4.02f);
+            for (int i=0; i<3; ++i)
+            {
+                Matrix turn = Matrix.CreateTranslation(-48.3642f,0,11.4332f) *
+                    Matrix.CreateScale(.986f,1,.986f) *
+                    Matrix.CreateRotationY(MathHelper.ToRadians(-160f+i*40f)) *
+                    Matrix.CreateTranslation(48.3642f,0,-11.4332f);
+                parts.Add(new Surface(stairs,arc,Local * turn * World,spiral));
+            }
+        }
+
         private static Surface Riser(BiTreeRootNode step, float u, float y, float v)
         {
             // Same vertical stone face as the central steps, aligned with
@@ -202,7 +296,8 @@ namespace MagickaFirstPerson
                     Matrix.CreateScale(1,1.04f,7.23f/19.08f) *
                     Matrix.CreateRotationY(MathHelper.PiOver2) *
                     Matrix.CreateTranslation(25.46f,-2.91f,37.91f);
-                surfaces = new Surface[] {
+                System.Collections.Generic.List<Surface> lecture = new System.Collections.Generic.List<Surface>();
+                lecture.AddRange(new Surface[] {
                     new Surface(masonry, new int[] {10,2,14,2}, Local * opposite * World),
                     new Surface(masonry, panel, Local * rear *
                         Matrix.CreateTranslation(0,1.46f,0) * World),
@@ -220,7 +315,9 @@ namespace MagickaFirstPerson
                     StepSide(step,15.89f,18.47f,-4.194f,25.26f), StepSide(step,15.89f,18.47f,-4.194f,31.49f),
                     StepSide(step,19.32f,22.03f,-3.708f,25.26f), StepSide(step,19.32f,22.03f,-3.708f,31.49f),
                     StepSide(step,22.47f,24.84f,-3.245f,25.26f), StepSide(step,22.47f,24.84f,-3.245f,31.49f)
-                };
+                });
+                AddLectureAnnex(scene,marble,floor,lecture);
+                surfaces = lecture.ToArray();
                 return;
             }
             BiTreeRootNode wall = (BiTreeRootNode)scene.Model.Trees[43];
@@ -277,8 +374,25 @@ namespace MagickaFirstPerson
                 // Room 5. The wine, railings, casks and steps are original.
                 new Surface(wall, Wall, Place(-61.78f,-61.48f,19.07f/25,true,false)),
                 new Surface(wall, EndBay, Place(-66.30f,-42.47f,4.56f/5.54f,false,true)),
-                // Room 6. Only close the blank side of the furnace corridor.
-                // The three furnace mouths on the other side must stay open.
+                // Room 6. Leave all three furnace mouths open. Root 20
+                // has two black reveals at the ends of the grated floor.
+                // Mirror the opposite side up to the edge of each opening.
+                BackFace(wall,FurnaceSide,-75.26184f,-17.10993f,-72.038f,-35.824f,1.318f),
+                BackFace(wall,FurnaceSide,-75.26184f,-17.10993f,-72.038f,-17.11f,1.318f),
+                // Extend the lip of the first jamb by 27 mm to meet its side.
+                // Keep its own UVs and the full-height stone courses.
+                new Surface(wall,new int[]{276,2,280,2,522,2},Local *
+                    Matrix.CreateTranslation(72.01343f,0,0) *
+                    Matrix.CreateScale(1.022f,1,1) *
+                    Matrix.CreateTranslation(-72.041f,0,.022f) * World,
+                    new BoundingBox(new Vector3(-26.8f,-.1f,-75.5f),new Vector3(-25.5f,5.1f,-74.2f))),
+                // The final reveal also has a black face towards the grate.
+                // Reflect the jamb at V=-20.728 onto that return.
+                new Surface(wall,new int[]{292,2,300,2,532,2},Local *
+                    Matrix.CreateTranslation(72.01343f,0,20.72814f) *
+                    Matrix.CreateScale(1.022f,1,-1) *
+                    Matrix.CreateTranslation(-72.041f,0,-17.135f) * World,
+                    new BoundingBox(new Vector3(-39,-.1f,-63.2f),new Vector3(-37.7f,5.1f,-61.9f))),
                 new Surface(wall, Wall, Place(-66.28f,-42.49f,16.49f/25,true,false)),
                 new Surface(wall, Wall, Place(-66.28f,-26.02f,16.55f/25,true,false)),
                 // Room 7. The crusher and its approach span V=-9.52..17.

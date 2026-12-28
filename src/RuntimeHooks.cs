@@ -258,7 +258,7 @@ namespace MagickaFirstPerson
         // card supplies the actual keyboard prompt for these two actions.
         public static int BoostButtonIcon(int original, int none)
         {
-            return sEnabled && sRemapped && FpsLayout && sDrawActive ? none : original;
+            return sEnabled && sRemapped && sDrawActive ? none : original;
         }
         internal static bool ControlHelp { get { return sControlHelp; } }
         internal static bool FpsLayout { get { return sSpellProfile == "fps"; } }
@@ -327,9 +327,28 @@ namespace MagickaFirstPerson
             return IsCastleReturn(scene.Name,condition.Name,scene.Level.NextSceneSpawnPoint,mode) ? 1 : value;
         }
 
+        // The tutorial atlas has fixed shift+click, space and primary mouse
+        // sprites. Retain the native element sequence, wheel and gamepad hints.
+        // Only omit the conflicting icons when their labels carry the new key.
+        public static int TutorialIcons(int animation, string text)
+        {
+            if (!sEnabled || !sRemapped || String.IsNullOrEmpty(text)) return animation;
+            if (text.IndexOf(" G") >= 0) animation &= ~0x4000;
+            if (!FpsLayout) return animation;
+            if (animation == 1 && text.IndexOf(" V") >= 0) return 0;
+            if (animation == 0x10000 && (text.IndexOf("ЛКМ") >= 0 || text.IndexOf("ПКМ") >= 0 ||
+                text.IndexOf("LMB") >= 0 || text.IndexOf("RMB") >= 0)) return 0;
+            if (Swapped) animation &= ~(0x0800 | 0x1000);
+            return animation;
+        }
+
         public static string TutorialText(string text, int animation)
         {
-            if (!sEnabled || !sRemapped || !FpsLayout || String.IsNullOrEmpty(text)) return text;
+            if (!sEnabled || !sRemapped || String.IsNullOrEmpty(text)) return text;
+            if ((animation & 0x4000) != 0 || (animation & 0x20) != 0)
+                text = text.Replace("пробел", "G").Replace("Пробел", "G")
+                    .Replace("the Spacebar", "G").Replace("tapping Space", "tapping G");
+            if (!FpsLayout) return text;
             // Force and Area hints can include an element flag in the same animation.
             if (Swapped && (animation & (0x0800 | 0x1000)) != 0)
                 text = text.Replace("правую кнопку мыши", "левую кнопку мыши")
@@ -344,12 +363,13 @@ namespace MagickaFirstPerson
                     (Swapped ? "RMB" : "LMB") + ".";
             if (animation == 1 && text.IndexOf("стойку") >= 0)
                 return "Подойдите к оружейной стойке и нажмите V, чтобы взять посох и меч.";
+            if (animation == 1 && text.IndexOf("rack", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "Walk up to the weapon rack and press V to take your staff and sword.";
+            if (animation == (0x400 | 0x2000) && text.IndexOf("промокла") >= 0)
+                return "Мантия промокла. Нажмите F, затем C, чтобы высохнуть перед разрядом молнии. Если уже высохли, огонь подожжёт мантию.";
             if (animation == 0x2000)
                 return text.Replace("средняя кнопка мыши", "C или средняя кнопка мыши")
                     .Replace("Middle Mouse Button", "C or Middle Mouse Button");
-            if ((animation & 0x4000) != 0 || (animation & 0x20) != 0)
-                return text.Replace("пробел", "G").Replace("Пробел", "G")
-                    .Replace("the Spacebar", "G").Replace("tapping Space", "tapping G");
             return text;
         }
 
@@ -1178,6 +1198,184 @@ namespace MagickaFirstPerson
         // Called only at visual submission sites. Collision, damage,
         // target selection and decals keep their native data.
         private static int sLastStaffLog;
+        // Gameplay pitch affects only a local copy of each outgoing ray/velocity.
+        // Never rotate the body, camera picker, native projectile source or reticle.
+        internal static class AimMath
+        {
+            internal static float Weight(float pitch, bool missile)
+            {
+                if (!(pitch >= -1.33f && pitch <= 1.33f)) return 0f;
+                // The normal walking view is already a few degrees below level.
+                float start = pitch >= 0f ? .025f : missile ? .16f : .095f;
+                float t = MathHelper.Clamp((Math.Abs(pitch) - start) /
+                    (missile ? .16f : .10f), 0f, 1f);
+                return t * t * (3f - 2f*t);
+            }
+
+            internal static float Slope(float pitch, float eyeMinusSource, float distance)
+            {
+                // Approximate eye-to-muzzle parallax. Never reverse the pitch sign.
+                float k = (float)Math.Tan(pitch) +
+                    MathHelper.Clamp(eyeMinusSource, -.85f, .85f) / distance;
+                return pitch > 0f ? Math.Max(0f,k) : Math.Min(0f,k);
+            }
+
+            internal static bool Tilt(ref Vector3 v, float pitch, float eyeMinusSource,
+                float distance, bool missile, float clearance, float splash)
+            {
+                float blend = Weight(pitch, missile);
+                float horizontal2 = v.X*v.X + v.Z*v.Z;
+                float speed2 = horizontal2 + v.Y*v.Y;
+                if (blend <= 0f || !(horizontal2 > .000001f && speed2 < 1000000f))
+                    return false;
+                float horizontal = (float)Math.Sqrt(horizontal2);
+                float native = v.Y/horizontal;
+                float slope = MathHelper.Lerp(native, Slope(pitch,eyeMinusSource,distance), blend);
+                if (missile && slope < 0f)
+                {
+                    // From flight y = h - d*k - g*d^2*(1+k^2)/(2*v^2) at the
+                    // native launch speed. Preserve the stock shot if even a
+                    // flat launch cannot clear the requested distance.
+                    float d = Math.Max(3f,splash + 1f);
+                    float drop = 9.82f*d*d/speed2; // local gravity is 19.64
+                    float h = clearance - drop;
+                    if (!(h > 0f)) return false;
+                    float maxDown = 2f*h/(d + (float)Math.Sqrt(d*d + 4f*drop*h));
+                    slope = Math.Max(-maxDown, slope);
+                }
+                if (!(slope > -8f && slope < 8f)) return false;
+                float flat = (float)Math.Sqrt(speed2/(1f + slope*slope));
+                v.X *= flat/horizontal;
+                v.Y = flat*slope;
+                v.Z *= flat/horizontal;
+                return true;
+            }
+
+            internal static bool SprayHeight(Vector3 delta, Vector3 ray, float horizontal,
+                float radius, float halfSegment, float range, float angle)
+            {
+                float ahead = (delta.X*ray.X + delta.Z*ray.Z)/horizontal;
+                float axis = ahead*horizontal + delta.Y*ray.Y;
+                float error = Math.Abs(delta.Y*horizontal - ahead*ray.Y);
+                float size = radius + halfSegment*Math.Abs(ray.Y);
+                return axis >= -size && axis <= range+size &&
+                    error <= radius + halfSegment*horizontal +
+                             Math.Max(0f,axis)*(float)Math.Tan(angle);
+            }
+        }
+
+        private static bool sVerticalAim = true;
+
+        private static bool AimAllowed(object source, Magicka.Network.NetworkState mode,
+            bool force)
+        {
+            Avatar a = sAvatar;
+            if (!sVerticalAim || mode != Magicka.Network.NetworkState.Offline ||
+                a == null || !Object.ReferenceEquals(source,a) ||
+                !RenderActive || !sDrawActive || !sRemapped || !sInputAllowedAtStart ||
+                !sHaveYaw || !Game.Instance.Focused || a.Dead ||
+                a.IsFocused || NativeOwnsLocomotion(a) ||
+                (force && a.CastType != Magicka.GameLogic.Spells.CastType.Force))
+                return false;
+            PlayState state = GameStateManager.Instance.CurrentState as PlayState;
+            if (state == null || state.IsPaused || !state.Initialized || state.IsInCutscene ||
+                !Object.ReferenceEquals(state,a.PlayState)) return false;
+            Player[] players = Game.Instance.Players;
+            int local = 0;
+            if (players == null) return false;
+            for (int i=0; i<players.Length; ++i)
+            {
+                Player p = players[i];
+                if (p == null || !p.Playing) continue;
+                if (!Object.ReferenceEquals(p.Avatar,a)) return false;
+                ++local;
+            }
+            return local == 1;
+        }
+
+        private static float AimEyeHeight(Avatar a, float sourceY)
+        {
+            float head = a.Capsule.Length*.5f + a.Capsule.Radius;
+            return a.Position.Y + MathHelper.Clamp(head + sEyeOffsetFromHead,
+                a.Capsule.Radius*.35f,2.5f) - sourceY;
+        }
+
+        public static Vector3 AimBeam(ISpellCaster caster, Magicka.Network.NetworkState mode)
+        {
+            Vector3 direction = caster.Direction;
+            if (AimAllowed(caster,mode,true))
+                AimMath.Tilt(ref direction,sPitch,AimEyeHeight(sAvatar,
+                    caster.CastSource.Translation.Y),12f,false,0f,0f);
+            return direction;
+        }
+
+        public static bool AimSpray(ISpellCaster caster, ref Vector3 direction,
+            Magicka.Network.NetworkState mode)
+        {
+            if (!AimAllowed(caster,mode,true)) return false;
+            return AimMath.Tilt(ref direction,sPitch,AimEyeHeight(sAvatar,
+                caster.CastSource.Translation.Y),6f,false,0f,0f);
+        }
+
+        // Entity.ArcIntersect flattens Y without renormalizing XZ. Supply
+        // a unit heading for its native arc, plus a vertical test for the
+        // character capsule / boss zone. Keep scenery and shield semantics.
+        public static bool AimSprayArc(IDamageable target, out Vector3 hit, Vector3 origin,
+            Vector3 direction, float range, float angle, float height, bool tilted)
+        {
+            if (tilted)
+            {
+                float horizontal = (float)Math.Sqrt(direction.X*direction.X +
+                                                     direction.Z*direction.Z);
+                if (horizontal > .0001f)
+                {
+                    Magicka.GameLogic.Entities.Character character =
+                        target as Magicka.GameLogic.Entities.Character;
+                    if (character != null ||
+                        target is Magicka.GameLogic.Entities.Bosses.BossDamageZone)
+                    {
+                        float half = character == null ? 0f : character.Capsule.Length*.5f;
+                        if (!AimMath.SprayHeight(target.Position-origin,direction,horizontal,
+                            target.Radius,half,range,angle))
+                        {
+                            hit = Vector3.Zero;
+                            return false;
+                        }
+                    }
+                    direction = new Vector3(direction.X/horizontal,0f,direction.Z/horizontal);
+                }
+            }
+            return target.ArcIntersect(out hit,origin,direction,range,angle,height);
+        }
+
+        public static void AimMissile(ISpellCaster caster, Magicka.GameLogic.Spells.CastType type,
+            Vector3 source, ref Vector3 velocity, ref Magicka.GameLogic.Spells.Spell spell,
+            float splash, Magicka.Network.NetworkState mode)
+        {
+            if (type != Magicka.GameLogic.Spells.CastType.Force ||
+                !AimAllowed(caster,mode,true)) return;
+            Avatar a = sAvatar;
+            float radius = .075f + .075f*spell.EarthMagnitude;
+            float clearance = source.Y - a.Position.Y + a.Capsule.Length*.5f +
+                a.Capsule.Radius - radius - .15f;
+            AimMath.Tilt(ref velocity,sPitch,AimEyeHeight(a,source.Y),12f,true,
+                         clearance,splash);
+        }
+
+        public static void AimSpacePistol(Magicka.GameLogic.Entities.Items.Item item,
+            Vector3 source, ref Vector3 direction, Magicka.Network.NetworkState mode)
+        {
+            if (item == null || !AimAllowed(item.Owner,mode,false) ||
+                !String.Equals(item.Name,"weapon_space_wizard_gun",
+                               StringComparison.OrdinalIgnoreCase)) return;
+            // Item.Update later generates XZ from atan2 and adds its random
+            // vertical spread to Y, then normalizes. At this point Y is slope.
+            float blend = AimMath.Weight(sPitch,false);
+            if (blend <= 0f) return;
+            float k = AimMath.Slope(sPitch,AimEyeHeight(sAvatar,source.Y),12f);
+            if (k > -8f && k < 8f) direction.Y = MathHelper.Lerp(direction.Y,k,blend);
+        }
+
         private static bool TryStaffRay(object caster, out Vector3 origin, out Vector3 direction)
         {
             return TryStaffRay(caster,1.28f,out origin,out direction);
@@ -1435,6 +1633,8 @@ namespace MagickaFirstPerson
                     string value = line.Substring(equal + 1).Trim();
                     float number;
                     if (key == "enabled") sEnabled = (value == "1" || value.ToLowerInvariant() == "true");
+                    else if (key == "vertical_aim") sVerticalAim =
+                        (value == "1" || value.ToLowerInvariant() == "true");
                     else if (key == "show_hands") sShowHands =
                         (value == "1" || value.ToLowerInvariant() == "true");
                     else if (key == "double_sided_geometry") sTwoSidedGeometry =
@@ -1958,6 +2158,69 @@ namespace MagickaFirstPerson
             return inCutscene && enabled && remapped && avatarAlive && controllerMatches;
         }
 
+        // The controller can be suspended between key-down and key-up. Release
+        // exactly our last WASD command before yielding to the cutscene. Native
+        // AvatarMove, panic, knockback and follow-up orders remain untouched.
+        private static void YieldToCutscene(Avatar avatar)
+        {
+            object body = sAuthorityBody;
+            Vector3 previous = sAuthorityMovement;
+            sAuthorityBody = null;
+            sAuthorityMovement = Vector3.Zero;
+            if (body == null || avatar == null || NativeOwnsLocomotion(avatar) ||
+                previous.LengthSquared() < .0001f) return;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+            PropertyInfo owner = typeof(Magicka.GameLogic.Entities.Character).GetProperty("CharacterBody", flags);
+            if (owner == null || !Object.ReferenceEquals(owner.GetValue(avatar, null), body)) return;
+            PropertyInfo command = body.GetType().GetProperty("Movement", flags);
+            if (command == null || !command.CanRead || !command.CanWrite) return;
+            Vector3 active = (Vector3)command.GetValue(body, null);
+            if ((active - previous).LengthSquared() < .0001f)
+                command.SetValue(body, Vector3.Zero, null);
+        }
+
+        // Read the original camera's interpolated point of interest, while
+        // keeping the viewpoint at eye height. The broad follow-players view
+        // has no authored subject and would turn toward our own feet.
+        private static readonly PropertyInfo CameraBehaviour =
+            typeof(Magicka.Graphics.MagickCamera).GetProperty("CurrentBehaviour",
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+
+        internal static float CutsceneTurn(float from, float to, float seconds)
+        {
+            float dt = MathHelper.Clamp(seconds, 0f, .075f);
+            float distance = MathHelper.WrapAngle(to - from);
+            float change = distance * (1f - (float)Math.Exp(-7f * dt));
+            return MathHelper.WrapAngle(from + MathHelper.Clamp(change, -2.95f*dt, 2.95f*dt));
+        }
+
+        private static void FrameCutscene(PlayState state, Magicka.Graphics.MagickCamera camera,
+            Vector3 eye, float delta)
+        {
+            if (camera == null || CameraBehaviour == null || state.Level == null ||
+                state.Level.CurrentScene == null || IsLectureHall(state) ||
+                String.Equals(state.Level.CurrentScene.Name, "wc_s2", StringComparison.OrdinalIgnoreCase))
+                return;
+            string behaviour = CameraBehaviour.GetValue(camera, null).ToString();
+            if (behaviour != "MoveToTarget" && behaviour != "FollowEntity") return;
+            Vector3 focus = camera.GroundPosition;
+            if (behaviour == "FollowEntity" && camera.TargetEntity != null)
+            {
+                if (Object.ReferenceEquals(camera.TargetEntity, sAvatar)) return;
+                focus = camera.TargetEntity.Position;
+                focus.Y += .5f;
+            }
+            else focus.Y += 1.15f;
+            Vector3 offset = focus - eye;
+            float flat = offset.X*offset.X + offset.Z*offset.Z;
+            if (!(flat > 2.25f && flat < 40000f && Math.Abs(offset.Y) < 70f)) return;
+            float yaw = (float)Math.Atan2(offset.X, offset.Z);
+            float pitch = (float)Math.Atan2(offset.Y, Math.Sqrt(flat));
+            sYaw = CutsceneTurn(sYaw, yaw, delta);
+            sPitch = CutsceneTurn(sPitch, MathHelper.Clamp(pitch, -.52f, .52f), delta);
+            sHaveYaw = true;
+        }
+
         private static bool sLecture;
         // Lean just past the raised book while seated. This moves the
         // camera only, never the player, weapon sockets or collision body.
@@ -2052,7 +2315,7 @@ namespace MagickaFirstPerson
                         sHaveYaw = true;
                     }
                     ResetButtons();
-                    sAuthorityBody = null;
+                    YieldToCutscene(sAvatar);
                     sCaptureMouse = false;
                     sRelativeMouse.Sample(0, 0, 0, 0, false);
                     sHandsMovementAmount = 0f;
@@ -2408,6 +2671,7 @@ namespace MagickaFirstPerson
                 position.Y += MathHelper.Clamp(head + sEyeOffsetFromHead,
                     sAvatar.Capsule.Radius * 0.35f, 2.5f);
                 if (sLecture && state.IsInCutscene && IsLectureHall(state)) position += LectureLean;
+                if (state.IsInCutscene) FrameCutscene(state, fpsCamera, position, deltaTime);
                 float cp = (float)Math.Cos(sPitch);
                 Vector3 look = new Vector3((float)Math.Sin(sYaw) * cp,
                     (float)Math.Sin(sPitch), (float)Math.Cos(sYaw) * cp);

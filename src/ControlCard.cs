@@ -95,7 +95,7 @@ namespace MagickaFirstPerson
                     firstFrame = Environment.TickCount;
                 }
                 int w = device.Viewport.Width, h = device.Viewport.Height;
-                bool help = RuntimeHooks.ControlHelp;
+                bool help = RuntimeHooks.FpsLayout && RuntimeHooks.ControlHelp;
                 Texture2D t = help ? card : RuntimeHooks.EscapePrompt ? escape :
                     RuntimeHooks.MagickPrompt ? magick : RuntimeHooks.AimCursor > 0 ? prompt :
                     unchecked((uint)(Environment.TickCount - firstFrame)) < 8000u ? tip : null;
