@@ -521,8 +521,30 @@ internal static class PatchMagicka
         il.InsertBefore(first, il.Create(OpCodes.Ldfld, hidden));
         il.InsertBefore(first, il.Create(OpCodes.Brfalse_S, first));
         il.InsertBefore(first, il.Create(OpCodes.Ret));
+
+        // DrawDepth and DrawShadows both invoke DrawShadow. Skip only the
+        // former for the hidden local shell. Its animated forearm otherwise
+        // cuts a hole in the native sky map and soft particles during casts.
+        // Scene.DrawDepth rejects negative techniques, also within batches.
+        var depth = new MethodDefinition("get_DepthTechnique", MethodAttributes.Public |
+            MethodAttributes.HideBySig | MethodAttributes.Virtual | MethodAttributes.SpecialName,
+            method.Module.TypeSystem.Int32);
+        shell.Methods.Add(depth);
+        shell.Properties.Add(new PropertyDefinition("DepthTechnique", PropertyAttributes.None,
+            method.Module.TypeSystem.Int32) { GetMethod = depth });
+        var inherited = new MethodReference(depth.Name, depth.ReturnType, shell.BaseType) { HasThis = true };
+        var body = depth.Body.GetILProcessor();
+        var original = body.Create(OpCodes.Ldarg_0);
+        body.Emit(OpCodes.Ldarg_0);
+        body.Emit(OpCodes.Ldfld, hidden);
+        body.Emit(OpCodes.Brfalse_S, original);
+        body.Emit(OpCodes.Ldc_I4_M1);
+        body.Emit(OpCodes.Ret);
+        body.Append(original);
+        body.Emit(OpCodes.Call, inherited);
+        body.Emit(OpCodes.Ret);
         method.Body.OptimizeMacros();
-        Console.WriteLine("Character.UpdateRenderData: body queues=2, armor draw guard=1");
+        Console.WriteLine("Character.UpdateRenderData: body queues=2, armor draw guard=1, armor depth guard=1");
     }
 
     // Suppress the original world-mesh enqueue for the local avatar's equipped

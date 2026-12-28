@@ -62,6 +62,18 @@ namespace MagickaFirstPerson
         private const string SwampGalleryDigest = "DDE24826005A2D6B45C15161FC5339194262E7890E9E5BEEC1DB254514B54E7E";
         private const string SwampThrone = "Content/Levels/Swamp/sw_s7BF.xnb";
         private const string SwampThroneDigest = "0D722078E605E5A43F121641DAB9DD0C47EE890BDEA332E19712074CBB06120B";
+        private const string RuinsTiers = "Content/Levels/Ruins/ru_s2.xnb";
+        private const string RuinsTiersDigest = "E780785CF89F8AA5026DD0156D64B5E5EB9CEB89DE3AF4FEA8C9A615F47582B6";
+        private const string RuinsBridge = "Content/Levels/Ruins/ru_s3.xnb";
+        private const string RuinsBridgeDigest = "5B5C026EA932055CB392594039D568E2C5DB202027307B3ABC135921A826217D";
+        private const string RuinsHexagon = "Content/Levels/Ruins/ru_s3s.xnb";
+        private const string RuinsHexagonDigest = "259128830DD1072490A442EA9710C385351EE1EC23ECC8F33B6AE3C953C3EDA1";
+        private const string RuinsArmy = "Content/Levels/Ruins/ru_s4.xnb";
+        private const string RuinsArmyDigest = "F20B9CBB54F6058F5E5E4793CDA53A2C1A7BF4E08E83ABC864CFAFC254AFE06B";
+        private const string RuinsSmith = "Content/Levels/Ruins/ru_s4s.xnb";
+        private const string RuinsSmithDigest = "B9ED56B919B31ABAD95B8FCE994B1567E90427939EC8E4BBAFF64ABF70BBD5F0";
+        private const string RuinsDragon = "Content/Levels/Ruins/ru_s6BF.xnb";
+        private const string RuinsDragonDigest = "627919ACBC9F32B6BFB832F9C642FC5E54DB8B30461436C8BFF9086AE439F044";
         private static readonly int[] Wall = {14,2, 28,2, 98,4, 407,4, 623,6};
         private static readonly int[] EntryWall = {14,2, 98,2, 407,2, 623,6};
         private static readonly int[] EndBay = {28,2, 100,2, 409,2};
@@ -168,7 +180,13 @@ namespace MagickaFirstPerson
             new SceneLayout("sw_s2S",true,SwampCrypt,SwampCryptDigest),
             new SceneLayout("sw_s3",true,SwampAbbey,SwampAbbeyDigest),
             new SceneLayout("sw_s6",true,SwampGallery,SwampGalleryDigest),
-            new SceneLayout("sw_s7BF",true,SwampThrone,SwampThroneDigest)
+            new SceneLayout("sw_s7BF",true,SwampThrone,SwampThroneDigest),
+            new SceneLayout("ru_s2",true,RuinsTiers,RuinsTiersDigest),
+            new SceneLayout("ru_s3",true,RuinsBridge,RuinsBridgeDigest),
+            new SceneLayout("ru_s3s",true,RuinsHexagon,RuinsHexagonDigest),
+            new SceneLayout("ru_s4",true,RuinsArmy,RuinsArmyDigest),
+            new SceneLayout("ru_s4s",true,RuinsSmith,RuinsSmithDigest),
+            new SceneLayout("ru_s6BF",true,RuinsDragon,RuinsDragonDigest)
         };
 
         private static SceneLayout FindLayout(GameScene scene)
@@ -1494,6 +1512,36 @@ namespace MagickaFirstPerson
 
         private CastleDungeon(GameScene scene, string model)
         {
+            if (model == RuinsTiers)
+            {
+                surfaces = RuinsEntrance(scene);
+                return;
+            }
+            if (model == RuinsBridge)
+            {
+                surfaces = RuinsGallery(scene);
+                return;
+            }
+            if (model == RuinsHexagon)
+            {
+                surfaces = RuneVault(scene);
+                return;
+            }
+            if (model == RuinsArmy)
+            {
+                surfaces = MarchingHall(scene);
+                return;
+            }
+            if (model == RuinsSmith)
+            {
+                surfaces = ForgeRoom(scene);
+                return;
+            }
+            if (model == RuinsDragon)
+            {
+                surfaces = TreasureRoom(scene);
+                return;
+            }
             if (model == SwampCrypt)
             {
                 surfaces = CryptRoom(scene);
