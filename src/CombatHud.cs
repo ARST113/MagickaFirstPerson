@@ -72,7 +72,7 @@ namespace MagickaFirstPerson
 
         private static Texture2D MakeSheet(GraphicsDevice device)
         {
-            using (Gdi.Bitmap image = new Gdi.Bitmap(512, 640))
+            using (Gdi.Bitmap image = new Gdi.Bitmap(512, 688))
             using (Gdi.Graphics g = Gdi.Graphics.FromImage(image))
             using (Gdi.Font num = new Gdi.Font("Segoe UI", 17, Gdi.FontStyle.Bold, Gdi.GraphicsUnit.Pixel))
             using (Gdi.Font small = new Gdi.Font("Segoe UI", 15, Gdi.FontStyle.Bold, Gdi.GraphicsUnit.Pixel))
@@ -113,6 +113,9 @@ namespace MagickaFirstPerson
                     g.FillRectangle(panel, 0,y,132,24);
                     g.DrawString(labels[i],small,i<4 ? Gdi.Brushes.LightSalmon : Gdi.Brushes.Wheat,66,y+12,center);
                 }
+                g.FillRectangle(panel, 0,314,174,24);
+                g.DrawString("Невидимость",small,Gdi.Brushes.PaleTurquoise,61,326,center);
+                g.DrawString("с",small,Gdi.Brushes.PaleTurquoise,158,326,center);
                 image.Save(data, System.Drawing.Imaging.ImageFormat.Png);
                 data.Position = 0;
                 return Texture2D.FromFile(device, data);
@@ -146,6 +149,14 @@ namespace MagickaFirstPerson
                 Part(batch,s,right-3,y+3,16,26,16*(n%10),68,16,26);
                 n/=10;
             } while (n>0);
+        }
+
+        // The game can cancel this buff before expiry. Read the local wizard's
+        // own clock, which also follows pause and changes in game speed.
+        internal static int InvisibleSeconds(float remaining)
+        {
+            if (!(remaining>0f) || float.IsInfinity(remaining)) return 0;
+            return (int)Math.Ceiling(Math.Min(remaining,99f));
         }
 
         private static void Bar(SpriteBatch batch, float s, int y, float hp, float max, bool armor)
@@ -205,6 +216,13 @@ namespace MagickaFirstPerson
                         Bar(sprites,s,y,shield.Health,shield.MaxHealth,true);
                         y+=35;
                     }
+                }
+                int seconds=InvisibleSeconds(avatar.InvisibilityTimer);
+                if (seconds>0)
+                {
+                    Part(sprites,s,26,y,174,24,0,314,174,24);
+                    Number(sprites,s,26+147,y-4,seconds);
+                    y+=26;
                 }
                 Magicka.StatusEffects active=avatar.CurrentStatusEffect;
                 for (int i=0; i<effects.Length; ++i)

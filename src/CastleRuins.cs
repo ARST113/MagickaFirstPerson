@@ -17,8 +17,9 @@ namespace MagickaFirstPerson
             Matrix fit = Matrix.CreateTranslation(-center) * Matrix.CreateScale(scale)
                 * Matrix.CreateTranslation(center);
             BiTreeRootNode donor = (BiTreeRootNode)scene.Model.Trees[tree];
-            band.Pieces.Add(new Surface(donor,spans,axis * fit * Matrix.Transpose(axis),
-                box).WithoutVertexTint());
+            Surface lining = new Surface(donor,spans,axis * fit * Matrix.Transpose(axis),box);
+            // ru_s2 tree 16 has stone on layer 0 and snow on layer 1.
+            band.Pieces.Add(tree == 16 ? lining.OpaqueLayer(false) : lining.WithoutVertexTint());
         }
 
         private static Surface[] RuinsPassage(GameScene scene)
@@ -48,13 +49,14 @@ namespace MagickaFirstPerson
             band.Deck(-9.01f,-41.27f,-2.49f,-37.36f,7.462f,2,1);
             // The eastern collision floor under the outside troll reaches X=75.50, 11 m past the snow.
             band.Deck(63.34f,-10.35f,75.56f,13.97f,-3.113f,2,4);
-            band.Source(19,12,new Vector3(60.5923f,-0.0518f,-25.1046f),
+            band.Source(19,12,MarshPaint.Second,new Vector3(60.5923f,-0.0518f,-25.1046f),
                 new Vector3(2.8262f,0,5.0976f),new Vector3(0,17.8335f,0.0002f));
             band.Wall(-8.98f,-41.25f,-2.49f,-41.25f,7.4f,17.58f,1,1);
             band.Wall(-8.98f,-37.38f,-2.49f,-37.38f,7.4f,17.58f,1,1);
             band.Wall(-8.92f,-41.29f,-8.92f,-37.36f,7.4f,17.58f,1,1);
             band.Deck(-9.01f,-41.31f,-2.45f,-37.31f,17.49f,1,1);
             // The model ends abruptly along the arrival side. Reuse its east gate, leaving the breach and snow trolls clear.
+            band.Facing = -1;
             band.Wall(0.78f,22.17f,10.48f,22.17f,-4.55f,38.39f,1,2);
             band.Wall(10.42f,22.26f,63.56f,22.26f,-4.55f,38.39f,6,2);
             band.Wall(63.47f,22.33f,78.77f,9.82f,-9.6f,38.39f,2,2);
@@ -64,8 +66,9 @@ namespace MagickaFirstPerson
             band.Wall(78.72f,-20.95f,78.72f,-49.91f,-8.4f,38.41f,3,2);
             band.Wall(78.76f,-49.85f,53.79f,-50.01f,-8.4f,38.41f,3,2);
             band.Wall(53.88f,-59.28f,53.88f,-49.74f,33.96f,38.39f,1,1);
-            band.Source(16,399,new Vector3(27.61676f,6.01043f,-89.11856f),
-                new Vector3(0,0,11.6192f),new Vector3(0.00092f,11.7709f,0));
+            // Keep the side wall's wall_cracked01 and matching normal map
+            // overhead. The old 16:399 pair selected the exterior snow.
+            band.Facing = 1;
             band.Deck(27.54f,-89.18f,38.92f,-71.88f,17.69f,1,2);
             band.Deck(3.55f,-79.75f,7.76f,-71.86f,17.34f,1,1);
             band.Deck(0.76f,-72.07f,53.94f,22.38f,38.19f,4,7);
@@ -88,6 +91,7 @@ namespace MagickaFirstPerson
             band.Mirror(18,new int[]{0,2,7,2,11,4,27,26,136,4,143,6},true,99.91f,0);
             band.Source(18,9,new Vector3(62.1096f,-6.575f,-65.3528f),
                 new Vector3(8.2432f,0,-12.2637f),new Vector3(0,7.3717f,0));
+            band.Facing = 1;
             band.Wall(27.54f,-47.78f,27.54f,-15.46f,14.88f,20.78f,2,1);
             band.Wall(72.38f,-47.78f,72.38f,-24.64f,14.88f,20.78f,2,1);
             band.Wall(27.54f,-47.78f,27.54f,-24.67f,-6.64f,2.61f,2,1);
@@ -110,6 +114,7 @@ namespace MagickaFirstPerson
             // Complete the outer arc along the native cliff. Keep the chasm under the bridge.
             band.Source(20,77,new Vector3(3.2551f,-6.575f,-68.4151f),
                 new Vector3(5.7146f,0,-8.4405f),new Vector3(0,7.3717f,0));
+            band.Facing = 1;
             band.Wall(3.69f,-56.88f,7.23f,-51.47f,14.87f,20.78f,1,1);
             band.Wall(7.16f,-51.54f,12.62f,-48.08f,14.87f,20.78f,1,1);
             band.Wall(12.54f,-48.13f,19.12f,-46.58f,14.87f,20.78f,1,1);
@@ -152,6 +157,7 @@ namespace MagickaFirstPerson
             band.Wall(15.31f,-2.94f,26.21f,-2.94f,0.26f,8.2f,1,1);
             band.Wall(15.31f,2.787f,26.21f,2.787f,0.26f,8.2f,1,1);
             band.Wall(26.16f,-3.02f,26.16f,2.88f,0.26f,8.2f,1,1);
+            band.Facing = -1;
             band.Deck(-15.64f,-18.04f,15.41f,17.81f,18.21f,2,4);
             band.Deck(15.31f,-3.1f,26.2f,2.89f,8.13f,1,1);
             band.Source(14,6,new Vector3(12.0846f,0.597f,-2.2356f),
@@ -167,6 +173,7 @@ namespace MagickaFirstPerson
             // Follow the surviving opposite scarps, leaving both side chambers and the gate axis open.
             band.Source(0,310,MarshPaint.Native,new Vector3(-26.148f,0.8274f,-6.4911f),
                 new Vector3(14.6451f,0,0),new Vector3(0,9.2702f,0));
+            band.Facing = -1;
             band.Wall(-79.76f,13.89f,-35.29f,13.89f,-0.14f,18.54f,3,2);
             band.Wall(-35.33f,13.92f,-28.63f,6.49f,-0.14f,18.54f,1,2);
             band.Wall(-28.69f,6.51f,34.41f,6.51f,-0.14f,18.54f,5,2);
@@ -185,6 +192,7 @@ namespace MagickaFirstPerson
             band.Source(0,266,MarshPaint.Native,new Vector3(-9.47823f,-0.0993f,-30.63685f),
                 new Vector3(11.8666f,0,0),new Vector3(0,0,8.2792f));
             band.Deck(19.94f,-6.54f,34.43f,6.59f,-0.116f,1,2);
+            band.Facing = -1;
             band.Deck(-72.98f,-13.69f,-28.61f,14.11f,18.42f,4,3);
             band.Deck(-85.76f,-13.68f,-72.82f,14.16f,21.32f,1,3);
             band.Deck(-28.68f,-6.57f,34.45f,6.58f,18.4f,5,2);
@@ -210,6 +218,7 @@ namespace MagickaFirstPerson
             band.Mirror(8,new int[]{6,4,18,4,24,20,52,14,78,6},true,-0.58f,0);
             band.Source(8,80,new Vector3(-6.7736f,2.1881f,-4.8187f),
                 new Vector3(0,0,4.8445f),new Vector3(-0.0028f,8.6711f,-0.0002f));
+            band.Facing = 1;
             band.Wall(-6.77f,4.58f,-6.77f,12.6f,-0.15f,15.72f,2,2);
             band.Wall(6.19f,4.58f,6.19f,12.6f,-0.15f,15.72f,2,2);
             band.Wall(-6.8f,12.55f,6.25f,12.55f,-0.15f,15.72f,3,2);
@@ -219,6 +228,7 @@ namespace MagickaFirstPerson
             band.Deck(-6.85f,4.56f,6.25f,12.61f,-0.114f,3,2);
             band.Deck(5.1f,-7.68f,6.32f,4.62f,-0.116f,1,2);
             band.Deck(6.26f,-7.64f,8.94f,-4.78f,-0.118f,1,1);
+            band.Facing = -1;
             band.Deck(-9.57f,-18.15f,9,-4.75f,15.54f,4,3);
             band.Deck(-6.87f,-4.82f,6.28f,12.67f,15.52f,3,3);
             return band.Pieces.ToArray();
@@ -236,7 +246,9 @@ namespace MagickaFirstPerson
             band.Mirror(8,new int[]{0,560},true,0,-41.54f);
             band.Source(6,2,new Vector3(22.2072f,1.5032f,-6.2599f),
                 new Vector3(0,0,9.5268f),new Vector3(0,10.5014f,0));
+            band.Facing = -1;
             band.Wall(-22.29f,11.46f,22.29f,11.46f,-0.38f,54.89f,5,5);
+            band.Facing = 1;
             band.Deck(-22.36f,-44.97f,22.36f,11.53f,54.81f,4,5);
             return band.Pieces.ToArray();
         }
