@@ -250,6 +250,11 @@ namespace MagickaFirstPerson
         private static float sPausedYaw, sPausedPitch;
 
         internal static int AimCursor { get { return sAimCursor; } }
+        private static bool sCombatHud = true;
+        internal static Avatar HudAvatar
+        {
+            get { return sCombatHud && HudEnabled && sAvatar != null && !sAvatar.Dead ? sAvatar : null; }
+        }
         private static volatile bool sGripped, sChantingMagick;
         internal static bool EscapePrompt { get { return sGripped; } }
         internal static bool MagickPrompt { get { return sChantingMagick; } }
@@ -1703,6 +1708,8 @@ namespace MagickaFirstPerson
                     else if (key == "vertical_aim") sVerticalAim =
                         (value == "1" || value.ToLowerInvariant() == "true");
                     else if (key == "show_hands") sShowHands =
+                        (value == "1" || value.ToLowerInvariant() == "true");
+                    else if (key == "combat_hud") sCombatHud =
                         (value == "1" || value.ToLowerInvariant() == "true");
                     else if (key == "double_sided_geometry") sTwoSidedGeometry =
                         (value == "1" || value.ToLowerInvariant() == "true");

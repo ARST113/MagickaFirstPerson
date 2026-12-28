@@ -1,4 +1,4 @@
-// Reticle-only HUD for Magicka 1 XNA 3.1.
+// Reticle and FPS interface for Magicka 1 XNA 3.1.
 // The former F9 hands/staff were untextured 2-D placeholder polygons, not
 // skinned game assets. Keep those polygons off-screen until the native
 // weapon/arm candidate passes the live geometry and material probes.
@@ -152,7 +152,8 @@ namespace MagickaFirstPerson
                 Magicka.Game game = source as Magicka.Game;
                 if (game == null || game.GraphicsDevice == null) return;
                 DrawForeground(game.GraphicsDevice);
-                if (RuntimeHooks.FpsLayout || RuntimeHooks.EscapePrompt || RuntimeHooks.MagickPrompt)
+                if (RuntimeHooks.FpsLayout || RuntimeHooks.EscapePrompt || RuntimeHooks.MagickPrompt ||
+                    RuntimeHooks.HudAvatar != null)
                     ControlCard.Draw(game.GraphicsDevice);
             }
             catch (Exception error)
