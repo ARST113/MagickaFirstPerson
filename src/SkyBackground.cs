@@ -234,9 +234,12 @@ namespace MagickaFirstPerson
 
         // The three campaign maps use torchlight or very dim directional
         // lighting. Check their model files once, when the sky resource opens.
-        private static bool Niflheim(GameScene scene, GameType mode)
+        private static WeakReference lastNiflheim;
+        private static bool lastNiflheimStock;
+        internal static bool Niflheim(GameScene scene, GameType mode)
         {
-            if (mode != GameType.Campaign || scene.Indoors) return false;
+            if (scene == null || mode != GameType.Campaign || scene.Indoors) return false;
+            if (lastNiflheim != null && Object.ReferenceEquals(lastNiflheim.Target, scene)) return lastNiflheimStock;
             string asset, digest;
             if (String.Equals(scene.Name, "nh_s1", StringComparison.OrdinalIgnoreCase))
             {
@@ -254,12 +257,17 @@ namespace MagickaFirstPerson
                 digest = "580C51D00D362E12D57AFA5CF84E71DDD7B0F92A14E6FDE701F27612022F4647";
             }
             else return false;
+            // Both the light pass and the sky need the same check. Never
+            // reopen a modified file on every frame or retain the level.
+            lastNiflheim = new WeakReference(scene);
+            lastNiflheimStock = false;
             try
             {
                 string root = AppDomain.CurrentDomain.BaseDirectory;
                 FieldInfo model = typeof(GameScene).GetField("mModelName", BindingFlags.Instance | BindingFlags.NonPublic);
-                return model != null && SceneEnclosureSource.Matches(root, scene.Content.RootDirectory,
+                lastNiflheimStock = model != null && SceneEnclosureSource.Matches(root, scene.Content.RootDirectory,
                     model.GetValue(scene) as string, asset) && StockFile(Path.Combine(root, asset), digest);
+                return lastNiflheimStock;
             }
             catch (IOException) { return false; }
             catch (UnauthorizedAccessException) { return false; }
@@ -418,13 +426,23 @@ struct VOut { float4 Position : POSITION0; float2 UV : TEXCOORD0; };
 VOut VS(float3 position : POSITION0, float2 uv : TEXCOORD0) {
     VOut o; o.Position=float4(position.xy+HalfPixel,1,1); o.UV=uv; return o;
 }
+#ifdef SWAMP_STAIR
+float4 PS(VOut input, out float skyZ : DEPTH0) : COLOR0 {
+#else
 float4 PS(VOut input) : COLOR0 {
+#endif
     float4 farPoint=mul(float4(input.UV.x*2-1,1-input.UV.y*2,1,1),InverseViewProjection);
     float3 direction=normalize(farPoint.xyz/farPoint.w-CameraPosition);
 #if defined(SWAMP_STAIR) || defined(SWAMP_THRONE)
 #ifdef SWAMP_STAIR
     // Roots 10 and 11. The upper bevel is a wall, not part of this opening.
     clip(TowerWindow(CameraPosition-float3(12.30,6.81,-29.85),direction,float2(0,-1)));
+    // Root 2 is a black floor at Y=0 extending far outside the castle.
+    // Intersect Y=.075 in projected depth, after the window clip. Upward
+    // rays stay at 1. The sill and bars are above Y=4 and still win Z.
+    float gap = farPoint.y - .075*farPoint.w;
+    float rise = .075*InverseViewProjection._34 - InverseViewProjection._32;
+    skyZ = saturate(1 + gap/max(.001,rise));
 #else
     // Invert the 45 degree room transform and VladHall's mirrored bay placement.
     float3 p = float3(CameraPosition.x+CameraPosition.z,CameraPosition.y,CameraPosition.z-CameraPosition.x);

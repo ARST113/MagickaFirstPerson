@@ -1063,7 +1063,7 @@ namespace MagickaFirstPerson
         private static bool sReconstructedCeilings;
         private static bool sMirrorDungeonWalls = true;
         private static float sIndoorFill = .21f;
-        private static bool sIndoorLightPass;
+        private static bool sLocalLightPass;
         private static volatile bool sDrawActive;
         // Render bridges (sky, two-sided culling) must survive interaction,
         // dialogue and cutscenes even when locomotion input is suspended.
@@ -1730,14 +1730,13 @@ namespace MagickaFirstPerson
                 device.RenderState.CullMode = CullMode.None;
         }
 
-        private static bool WorldView(Scene scene, bool indoorOnly)
+        private static PlayState WorldView(Scene scene)
         {
-            if (!RenderActive || scene == null) return false;
+            if (!RenderActive || scene == null) return null;
             PlayState state = GameStateManager.Instance.CurrentState as PlayState;
             return state != null && !state.IsPaused && Object.ReferenceEquals(state.Scene, scene) &&
                 state.Level != null && state.Level.CurrentScene != null &&
-                (!indoorOnly || state.Level.CurrentScene.Indoors) &&
-                Object.ReferenceEquals(state.Camera, scene.Camera);
+                Object.ReferenceEquals(state.Camera, scene.Camera) ? state : null;
         }
 
         // RestoreDepth projects the linear depth texture back into hardware Z.
@@ -1747,7 +1746,7 @@ namespace MagickaFirstPerson
         // Keep the linear depth texture for lighting, projections and particles.
         public static void BeginOpaque(GraphicsDevice device, Scene scene)
         {
-            if (WorldView(scene, false) && device.DepthStencilBuffer != null)
+            if (WorldView(scene) != null && device.DepthStencilBuffer != null)
                 device.Clear(ClearOptions.DepthBuffer, default(Color), 1f, 0);
         }
 
@@ -1782,9 +1781,28 @@ namespace MagickaFirstPerson
         public static void ClearLightBuffer(GraphicsDevice device, ClearOptions options,
             Color color, float depth, int stencil, Scene scene)
         {
-            sIndoorLightPass = options == ClearOptions.Target && WorldView(scene, true);
-            if (sIndoorLightPass && sIndoorFill > 0)
-                color = new Color(new Vector4(.89f*sIndoorFill, .94f*sIndoorFill, sIndoorFill, 0));
+            sLocalLightPass = false;
+            PlayState state = options == ClearOptions.Target ? WorldView(scene) : null;
+            if (state != null)
+            {
+                Magicka.Levels.GameScene level = state.Level.CurrentScene;
+                if (level.Indoors)
+                {
+                    sLocalLightPass = true;
+                    if (sIndoorFill > 0)
+                        color = new Color(new Vector4(.89f*sIndoorFill, .94f*sIndoorFill, sIndoorFill, 0));
+                }
+                else if (SkyBackground.Niflheim(level, state.GameType))
+                {
+                    // Niflheim is outdoors. Use the back of each light volume
+                    // here too. Only the first field has no directional light
+                    // at all between the four torches. Keep the warm pools of
+                    // firelight and give unlit snow a low blue floor.
+                    sLocalLightPass = true;
+                    if (String.Equals(level.Name, "nh_s1", StringComparison.OrdinalIgnoreCase))
+                        color = new Color(new Vector4(.085f, .112f, .175f, 0));
+                }
+            }
             device.Clear(options, color, depth, stencil);
         }
 
@@ -1794,7 +1812,7 @@ namespace MagickaFirstPerson
             int baseVertex, int minVertexIndex, int numVertices, int startIndex,
             int primitiveCount, bool spot)
         {
-            if (!RenderActive || !sIndoorLightPass)
+            if (!RenderActive || !sLocalLightPass)
             {
                 device.DrawIndexedPrimitives(primitive, baseVertex, minVertexIndex,
                     numVertices, startIndex, primitiveCount);
