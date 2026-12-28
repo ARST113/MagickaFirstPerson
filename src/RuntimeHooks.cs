@@ -1798,6 +1798,14 @@ namespace MagickaFirstPerson
             // Clear the prior command before any native setter sees the stop.
             sAuthorityMovement = Vector3.Zero;
             if (avatar == null) return;
+            // AvatarMove can outlive EndCutscene while input is still limited.
+            // Its previous tick's command must reach physics before the next
+            // Avatar.Update. Respect the same event guard as UpdateMouseDirection.
+            if (avatar.IsInAEvent)
+            {
+                sAuthorityBody = null;
+                return;
+            }
             avatar.MouseMoveStop();
             avatar.UpdateMouseDirection(Vector2.Zero, false);
             PropertyInfo bodyProperty = typeof(Magicka.GameLogic.Entities.Character).GetProperty(
@@ -2194,6 +2202,58 @@ namespace MagickaFirstPerson
             return MathHelper.WrapAngle(from + MathHelper.Clamp(change, -2.95f*dt, 2.95f*dt));
         }
 
+        // A cutscene has its own text box. Normal mTextBoxes may all be
+        // invisible, and the previous encounter can leave MoveToTarget set.
+        private static class CutsceneDialog
+        {
+            private static readonly Type Manager = typeof(PlayState).Assembly.GetType(
+                "Magicka.GameLogic.UI.DialogManager");
+            private static FieldInfo Field(string name, BindingFlags kind)
+            {
+                return Manager == null ? null : Manager.GetField(name, kind | BindingFlags.NonPublic);
+            }
+            private static readonly FieldInfo Instance = Field("mSingelton", BindingFlags.Static);
+            private static readonly FieldInfo Drawing = Field("mDrawCutsceneText", BindingFlags.Instance);
+            private static readonly FieldInfo Text = Field("mCutsceneText", BindingFlags.Instance);
+            private static readonly FieldInfo Active = Field("mActiveInteracts", BindingFlags.Instance);
+            private static readonly FieldInfo Slot = Field("mCutsceneInteract", BindingFlags.Instance);
+
+            internal static Magicka.Graphics.CutsceneText VisibleBox()
+            {
+                if (Instance == null || Drawing == null || Text == null || Active == null || Slot == null)
+                    return null;
+                object manager = Instance.GetValue(null); // never create a UI singleton
+                if (manager == null || !(bool)Drawing.GetValue(manager)) return null;
+                Array active = Active.GetValue(manager) as Array;
+                int index = (int)Slot.GetValue(manager);
+                if (active == null || index < 0 || index >= active.Length || active.GetValue(index) == null)
+                    return null; // EndAll may leave the box fading out
+                Magicka.Graphics.CutsceneText box = Text.GetValue(manager) as Magicka.Graphics.CutsceneText;
+                return box != null && box.Visible ? box : null;
+            }
+        }
+
+        internal static bool PreferSpeaker(string scene, string behaviour)
+        {
+            // Keep the castle's authored shots, e.g. the captain and troll.
+            return behaviour == "FollowPlayers" || (behaviour == "MoveToTarget" &&
+                !String.Equals(scene, "wc_s5", StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static bool TrySpeakerFocus(PlayState state, out Vector3 focus)
+        {
+            focus = Vector3.Zero;
+            Magicka.Graphics.CutsceneText box = CutsceneDialog.VisibleBox();
+            Magicka.GameLogic.Entities.Character speaker = box == null ? null :
+                box.Owner as Magicka.GameLogic.Entities.Character;
+            if (speaker == null || speaker is Avatar || speaker.Dead ||
+                !Object.ReferenceEquals(speaker.PlayState, state)) return false;
+            focus = speaker.Position;
+            focus.Y += MathHelper.Clamp(speaker.Capsule.Length * .5f +
+                speaker.Capsule.Radius - .24f, .25f, 2.5f);
+            return true;
+        }
+
         private static void FrameCutscene(PlayState state, Magicka.Graphics.MagickCamera camera,
             Vector3 eye, float delta)
         {
@@ -2202,15 +2262,19 @@ namespace MagickaFirstPerson
                 String.Equals(state.Level.CurrentScene.Name, "wc_s2", StringComparison.OrdinalIgnoreCase))
                 return;
             string behaviour = CameraBehaviour.GetValue(camera, null).ToString();
-            if (behaviour != "MoveToTarget" && behaviour != "FollowEntity") return;
-            Vector3 focus = camera.GroundPosition;
-            if (behaviour == "FollowEntity" && camera.TargetEntity != null)
+            Vector3 focus;
+            if (!PreferSpeaker(state.Level.CurrentScene.Name, behaviour) || !TrySpeakerFocus(state, out focus))
             {
-                if (Object.ReferenceEquals(camera.TargetEntity, sAvatar)) return;
-                focus = camera.TargetEntity.Position;
-                focus.Y += .5f;
+                if (behaviour != "MoveToTarget" && behaviour != "FollowEntity") return;
+                focus = camera.GroundPosition;
+                if (behaviour == "FollowEntity" && camera.TargetEntity != null)
+                {
+                    if (Object.ReferenceEquals(camera.TargetEntity, sAvatar)) return;
+                    focus = camera.TargetEntity.Position;
+                    focus.Y += .5f;
+                }
+                else focus.Y += 1.15f;
             }
-            else focus.Y += 1.15f;
             Vector3 offset = focus - eye;
             float flat = offset.X*offset.X + offset.Z*offset.Z;
             if (!(flat > 2.25f && flat < 40000f && Math.Abs(offset.Y) < 70f)) return;

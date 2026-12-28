@@ -1,0 +1,1204 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using Mono.Cecil.Rocks;
+
+// Offline, reproducible IL injection. Run against an original installation of
+// Magicka 1.10.4.2 only. Always emit to a NEW file; installer handles backups.
+internal static class PatchMagicka
+{
+    private const string ExpectedHash =
+        "D745D9E7A0F6E316F76EF64D611DC323CC189A64B8C07E2CAEB7BDB42B7373B3";
+
+    private static string Hash(string path)
+    {
+        using (var hasher = SHA256.Create())
+        using (var stream = File.OpenRead(path))
+            return BitConverter.ToString(hasher.ComputeHash(stream)).Replace("-", "");
+    }
+
+    private static MethodDefinition GetMethod(AssemblyDefinition assembly,
+        string fullType, string methodName, int parameters)
+    {
+        var type = assembly.MainModule.GetType(fullType);
+        if (type == null) throw new InvalidOperationException("Missing game type: " + fullType);
+        var matches = type.Methods.Where(m =>
+            m.Name == methodName && m.Parameters.Count == parameters).ToList();
+        if (matches.Count != 1) throw new InvalidOperationException(
+            "Expected exactly one method " + fullType + "::" + methodName);
+        return matches[0];
+    }
+
+    private static MethodDefinition GetHook(AssemblyDefinition mod,
+        string name, int parameters, string fullType = "MagickaFirstPerson.RuntimeHooks")
+    {
+        var type = mod.MainModule.GetType(fullType);
+        if (type == null) throw new InvalidOperationException("Runtime hook class not found");
+        var method = type.Methods.SingleOrDefault(m =>
+            m.Name == name && m.Parameters.Count == parameters);
+        if (method == null) throw new InvalidOperationException("Runtime hook missing: " + name);
+        return method;
+    }
+
+    private static void EnsureUnmodified(MethodDefinition method)
+    {
+        if (!method.HasBody) throw new InvalidOperationException("No IL body: " + method.FullName);
+        if (method.Body.Instructions.Any(i =>
+            (i.Operand as MethodReference) != null &&
+            ((MethodReference)i.Operand).DeclaringType.FullName == "MagickaFirstPerson.RuntimeHooks"))
+            throw new InvalidOperationException("Already instrumented: " + method.FullName);
+    }
+
+    private static void InstallInputHooks(MethodDefinition method,
+        MethodReference before, MethodReference after)
+    {
+        EnsureUnmodified(method);
+        method.Body.SimplifyMacros();
+        var processor = method.Body.GetILProcessor();
+        var first = method.Body.Instructions[0];
+        processor.InsertBefore(first, processor.Create(OpCodes.Ldarg_0));
+        processor.InsertBefore(first, processor.Create(OpCodes.Call, before));
+
+        var returns = method.Body.Instructions.Where(i =>
+            i.OpCode == OpCodes.Ret).ToList();
+        if (returns.Count < 1)
+            throw new InvalidOperationException("No input Update return");
+        foreach (var ret in returns)
+        {
+            var load = processor.Create(OpCodes.Ldarg_0);
+            processor.InsertBefore(ret, load);
+            processor.InsertBefore(ret, processor.Create(OpCodes.Ldarg_2));
+            processor.InsertBefore(ret, processor.Create(OpCodes.Call, after));
+            foreach (var instruction in method.Body.Instructions)
+            {
+                if (instruction == load) continue;
+                if (instruction.Operand == ret) instruction.Operand = load;
+                var targets = instruction.Operand as Instruction[];
+                if (targets == null) continue;
+                for (int t = 0; t < targets.Length; t++)
+                    if (targets[t] == ret) targets[t] = load;
+            }
+        }
+        method.Body.OptimizeMacros();
+        Console.WriteLine("KeyboardMouseController.Update: pre=1, post=" + returns.Count);
+    }
+
+    private static void InstallMousePickHook(MethodDefinition method, MethodReference hook)
+    {
+        EnsureUnmodified(method);
+        if (method.ReturnType.FullName != "JigLibX.Geometry.Segment" ||
+            method.Parameters.Count != 4 ||
+            method.Parameters[3].ParameterType.FullName !=
+                "Microsoft.Xna.Framework.Vector3&")
+            throw new InvalidOperationException("Unexpected GetMousePick signature.");
+        method.Body.SimplifyMacros();
+        var il = method.Body.GetILProcessor();
+        var originalFirst = method.Body.Instructions[0];
+        var pickedSegment = new VariableDefinition(method.ReturnType);
+        method.Body.Variables.Add(pickedSegment);
+        method.Body.InitLocals = true;
+
+        il.InsertBefore(originalFirst, il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(originalFirst,
+            il.Create(OpCodes.Ldarg, method.Parameters[3]));
+        il.InsertBefore(originalFirst, il.Create(OpCodes.Ldloca, pickedSegment));
+        il.InsertBefore(originalFirst, il.Create(OpCodes.Call, hook));
+        il.InsertBefore(originalFirst, il.Create(OpCodes.Brfalse, originalFirst));
+        il.InsertBefore(originalFirst, il.Create(OpCodes.Ldloc, pickedSegment));
+        il.InsertBefore(originalFirst, il.Create(OpCodes.Ret));
+        method.Body.OptimizeMacros();
+        Console.WriteLine("KeyboardMouseController.GetMousePick: FPS ray fallback hook=1");
+    }
+
+    private static void InstallNativeMouseRouting(MethodDefinition input, AssemblyDefinition mod)
+    {
+        input.Body.SimplifyMacros();
+        var il = input.Body.GetILProcessor();
+        int directions = 0, moves = 0, warps = 0, visibility = 0;
+        int buttons = 0, targetQueries = 0, boostIcons = 0;
+        var glyphs = input.Module.GetType("Magicka.ButtonChar").Fields;
+        int spaceIcon = Convert.ToInt32(glyphs.Single(f => f.Name == "SpaceBar").Constant);
+        int noIcon = Convert.ToInt32(glyphs.Single(f => f.Name == "None").Constant);
+        var routeButton = input.Module.ImportReference(GetHook(mod, "RouteButton", 3));
+        foreach (var instruction in input.Body.Instructions.ToList())
+        {
+            var call = instruction.Operand as MethodReference;
+            if (call == null) continue;
+            if (call.Name == "Show" && call.DeclaringType.FullName == "Magicka.Graphics.NotifierButton" &&
+                call.Parameters.Count == 3 && call.Parameters[1].ParameterType.FullName == "Magicka.ButtonChar")
+            {
+                var button = instruction.Previous.Previous;
+                if (button.OpCode == OpCodes.Ldc_I4 && (int)button.Operand == spaceIcon)
+                {
+                    var empty = il.Create(OpCodes.Ldc_I4, noIcon);
+                    il.InsertAfter(button, empty);
+                    il.InsertAfter(empty, il.Create(OpCodes.Call,
+                        input.Module.ImportReference(GetHook(mod, "BoostButtonIcon", 2))));
+                    boostIcons++;
+                }
+            }
+            if (call.DeclaringType == input.DeclaringType &&
+                (call.Name == "IsDown" || call.Name == "IsPressed" || call.Name == "IsReleased") &&
+                call.Parameters.Count == 2 && call.Parameters[0].ParameterType.FullName == "Magicka.KeyboardBindings")
+            {
+                var key = instruction.Previous.Previous;
+                if (key.OpCode != OpCodes.Ldc_I4 || instruction.Previous.OpCode != OpCodes.Ldloca)
+                    throw new InvalidOperationException("Unexpected controller query");
+                int action = (int)key.Operand;
+                if (action == 8 || action == 9 || action == 11 || action == 13)
+                {
+                    var binding = il.Create(OpCodes.Ldc_I4, action);
+                    var edge = il.Create(OpCodes.Ldc_I4, call.Name == "IsPressed" ? 1 :
+                        call.Name == "IsReleased" ? 2 : 0);
+                    il.InsertAfter(instruction, binding);
+                    il.InsertAfter(binding, edge);
+                    var routed = il.Create(OpCodes.Call, routeButton);
+                    il.InsertAfter(edge, routed);
+                    // The non-weapon Move press guards !avatar.Chanting, then
+                    // reads the exact bool that selects the native usable target.
+                    // Locate the local by its use, not by an assumed slot number.
+                    if (action == 11 && call.Name == "IsPressed")
+                    {
+                        var guard = routed.Next.Next.Next.Next;
+                        var getter = guard.Operand as MethodReference;
+                        if (getter != null && getter.Name == "get_Chanting")
+                        {
+                            var flag = guard.Next.Next;
+                            var local = flag.Operand as VariableDefinition;
+                            if (routed.Next.OpCode != OpCodes.Brfalse || guard.Next.OpCode != OpCodes.Brtrue ||
+                                flag.OpCode != OpCodes.Ldloc || local == null ||
+                                local.VariableType.MetadataType != MetadataType.Boolean ||
+                                flag.Next.OpCode != OpCodes.Brfalse)
+                                throw new InvalidOperationException("Unexpected interaction guard");
+                            var target = il.Create(OpCodes.Ldloc, local);
+                            il.InsertAfter(routed, target);
+                            il.InsertAfter(target, il.Create(OpCodes.Call,
+                                input.Module.ImportReference(GetHook(mod, "RouteUse", 2))));
+                            targetQueries++;
+                        }
+                    }
+                    buttons++;
+                }
+            }
+            string hook = null;
+            if (call.DeclaringType.FullName == "Magicka.GameLogic.Entities.Avatar")
+            {
+                if (call.Name == "UpdateMouseDirection") { hook = "NativeMouseDirection"; directions++; }
+                if (call.Name == "MouseMove") { hook = "NativeMouseMove"; moves++; }
+            }
+            if (call.DeclaringType.FullName == "Microsoft.Xna.Framework.Input.Mouse" && call.Name == "SetPosition")
+            {
+                hook = "NativeMouseWarp"; warps++;
+                // Original static call has (x,y) on the stack; append owner.
+                il.InsertBefore(instruction, il.Create(OpCodes.Ldarg_0));
+            }
+            if (call.Name == "set_IsMouseVisible" &&
+                (call.DeclaringType.FullName == "Microsoft.Xna.Framework.Game" || call.DeclaringType.FullName == "Magicka.Game"))
+            {
+                // (game, bool) on the stack; static hook takes the same pair.
+                instruction.OpCode = OpCodes.Call;
+                instruction.Operand = input.Module.ImportReference(GetHook(mod, "NativeMouseVisible", 2));
+                visibility++;
+                continue;
+            }
+            if (hook == null) continue;
+            int count = hook == "NativeMouseMove" ? 1 : 3;
+            instruction.OpCode = OpCodes.Call;
+            instruction.Operand = input.Module.ImportReference(GetHook(mod, hook, count));
+        }
+        if (boostIcons != 2) throw new InvalidOperationException("Unexpected boost prompts: " + boostIcons);
+        if (targetQueries != 1) throw new InvalidOperationException("Unexpected interaction branch count: " + targetQueries);
+        if (buttons != 12) throw new InvalidOperationException("Unexpected FPS action routes: " + buttons);
+        Console.WriteLine("FPS button queries routed: " + buttons);
+        if (directions != 2 || moves != 1 || warps != 1 || visibility < 1)
+            throw new InvalidOperationException("Unexpected native mouse sites: " + directions + "/" + moves + "/" + warps + "/" + visibility);
+        input.Body.OptimizeMacros();
+        Console.WriteLine("FPS-only native mouse routing: direction=2, move=1, warp=1, cursor visibility=" + visibility + "; spell/action paths retained");
+    }
+
+    private static void InstallRenderMouseCapture(MethodDefinition draw, AssemblyDefinition mod)
+    {
+        draw.Body.SimplifyMacros();
+        var polls = draw.Body.Instructions.Where(i => i.Operand is MethodReference &&
+            ((MethodReference)i.Operand).DeclaringType.FullName == "Microsoft.Xna.Framework.Input.Mouse" &&
+            ((MethodReference)i.Operand).Name == "GetState").ToList();
+        if (polls.Count != 2) throw new InvalidOperationException("Expected two Game.Draw mouse polling sites");
+        var snapshot = draw.Module.ImportReference(GetHook(mod, "RenderMouseState", 0));
+        foreach (var poll in polls) { poll.OpCode = OpCodes.Call; poll.Operand = snapshot; }
+        var il = draw.Body.GetILProcessor();
+        il.InsertBefore(draw.Body.Instructions[0], il.Create(OpCodes.Call,
+            draw.Module.ImportReference(GetHook(mod, "BeginMouseFrame", 0))));
+        draw.Body.OptimizeMacros();
+        Console.WriteLine("Game.Draw: one capture/recenter per frame; native wait loop reuses snapshot");
+    }
+
+    // value = RuntimeHooks.FilterBodyMovement(this, value) at setter entry.
+    private static void InstallMovementAuthority(MethodDefinition setter, MethodReference hook)
+    {
+        EnsureUnmodified(setter);
+        if (setter.Parameters.Count != 1 ||
+            setter.Parameters[0].ParameterType.FullName != "Microsoft.Xna.Framework.Vector3")
+            throw new InvalidOperationException("Unexpected CharacterBody.set_Movement signature");
+        setter.Body.SimplifyMacros();
+        var il = setter.Body.GetILProcessor();
+        var first = setter.Body.Instructions[0];
+        il.InsertBefore(first, il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(first, il.Create(OpCodes.Ldarg, setter.Parameters[0]));
+        il.InsertBefore(first, il.Create(OpCodes.Call, hook));
+        il.InsertBefore(first, il.Create(OpCodes.Starg, setter.Parameters[0]));
+        setter.Body.OptimizeMacros();
+        Console.WriteLine("CharacterBody.set_Movement: FPS movement authority hook=1");
+    }
+
+    private static void InstallLegalNoticeSkip(AssemblyDefinition game, MethodReference hook)
+    {
+        var tome = game.MainModule.GetType("Magicka.GameLogic.UI.Tome");
+        if (tome == null) throw new InvalidOperationException("Tome missing");
+        int sites = 0;
+        foreach (var method in tome.Methods.Where(m => m.HasBody))
+        {
+            var calls = method.Body.Instructions.Where(i => i.Operand is MethodReference &&
+                ((MethodReference)i.Operand).Name == "GetUnviewedDocumentList").ToList();
+            if (calls.Count == 0) continue;
+            method.Body.SimplifyMacros();
+            var il = method.Body.GetILProcessor();
+            foreach (var call in calls) { il.InsertAfter(call, il.Create(OpCodes.Call, hook)); sites++; }
+            method.Body.OptimizeMacros();
+        }
+        if (sites != 1) throw new InvalidOperationException("Expected one legal-document query in Tome, found " + sites);
+        Console.WriteLine("Tome: Paradox legal notice skip hook=1");
+    }
+
+    private static void InstallPhysicsClamp(MethodDefinition forces, MethodReference hook)
+    {
+        EnsureUnmodified(forces);
+        forces.Body.SimplifyMacros();
+        var gravity = forces.Body.Instructions.Where(i => i.Operand is MethodReference &&
+            ((MethodReference)i.Operand).Name == "AddGravityToExternalForce").ToList();
+        if (gravity.Count != 1) throw new InvalidOperationException("Expected one AddGravityToExternalForce call");
+        // Right after the (void) gravity call; gravity only touches the force
+        // accumulator, so the horizontal velocity clamp is unaffected.
+        var il = forces.Body.GetILProcessor();
+        var call = il.Create(OpCodes.Call, hook);
+        il.InsertAfter(gravity[0], call);
+        il.InsertAfter(gravity[0], il.Create(OpCodes.Ldarg_0));
+        forces.Body.OptimizeMacros();
+        Console.WriteLine("CharacterBody.AddExternalForces: FPS grounded velocity clamp hook=1");
+    }
+
+    // AnimationActions.Move pushes along facing via AdditionalForce; route it.
+    private static void InstallAnimationMoveHook(MethodDefinition execute, MethodReference hook)
+    {
+        EnsureUnmodified(execute);
+        execute.Body.SimplifyMacros();
+        var sites = execute.Body.Instructions.Where(i => i.Operand is MethodReference &&
+            ((MethodReference)i.Operand).Name == "set_AdditionalForce").ToList();
+        if (sites.Count != 1) throw new InvalidOperationException("Expected one AdditionalForce write in Move");
+        sites[0].OpCode = OpCodes.Call;
+        sites[0].Operand = hook;
+        execute.Body.OptimizeMacros();
+        Console.WriteLine("AnimationActions.Move: FPS animation push suppression hook=1");
+    }
+
+    private static void InstallCameraHook(MethodDefinition method, MethodReference hook)
+    {
+        EnsureUnmodified(method);
+        method.Body.SimplifyMacros();
+        var baseUpdate = method.Body.Instructions.Where(i =>
+        {
+            var called = i.Operand as MethodReference;
+            return called != null && called.Name == "Update" &&
+                called.DeclaringType.FullName == "PolygonHead.Camera" &&
+                called.Parameters.Count == 2;
+        }).ToList();
+        if (baseUpdate.Count != 1) throw new InvalidOperationException(
+            "Expected one base camera Update; found " + baseUpdate.Count);
+        var processor = method.Body.GetILProcessor();
+        processor.InsertBefore(baseUpdate[0], processor.Create(OpCodes.Ldarg_0));
+        processor.InsertBefore(baseUpdate[0], processor.Create(OpCodes.Ldarg_1));
+        processor.InsertBefore(baseUpdate[0], processor.Create(OpCodes.Ldarg_2));
+        processor.InsertBefore(baseUpdate[0], processor.Create(OpCodes.Call, hook));
+        method.Body.OptimizeMacros();
+        Console.WriteLine("MagickCamera.Update: first-person pose hook=1");
+    }
+
+    // Avatar.Update queues a second, depth-tested silhouette independently
+    // of Character.UpdateRenderData. Keep the targeting projection untouched.
+    private static void InstallAvatarOutlineHook(MethodDefinition method, MethodReference hideBody)
+    {
+        EnsureUnmodified(method);
+        method.Body.SimplifyMacros();
+        var projections = method.Body.Instructions.Where(i =>
+            AimCall(i,"PolygonHead.Scene","AddProjection")).ToArray();
+        var call = projections.Single(i => i.Previous.OpCode == OpCodes.Ldloc &&
+            ((VariableDefinition)i.Previous.Operand).VariableType.FullName ==
+                "Magicka.GameLogic.Entities.Avatar/OutlineRenderData");
+        var first = call.Previous.Previous.Previous.Previous.Previous;
+        if (projections.Length != 2 || first.OpCode != OpCodes.Ldarg ||
+            first.Operand != method.Body.ThisParameter ||
+            !AimField(first.Next,OpCodes.Ldfld,"mPlayState") ||
+            !AimCall(first.Next.Next,"Magicka.GameLogic.GameStates.GameState","get_Scene") ||
+            call.Previous.Previous.OpCode != OpCodes.Ldarg ||
+            call.Previous.Previous.Operand != method.Parameters[0])
+            throw new InvalidOperationException("Unexpected Avatar.Update projection layout");
+        // Both branch endpoints have an empty evaluation stack.
+        var il = method.Body.GetILProcessor();
+        il.InsertBefore(first,il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(first,il.Create(OpCodes.Call,hideBody));
+        il.InsertBefore(first,il.Create(OpCodes.Brtrue,call.Next));
+        method.Body.OptimizeMacros();
+        Console.WriteLine("Avatar.Update: local outline suppression=1, targeting unchanged");
+    }
+
+    private static void InstallBodyRenderHook(MethodDefinition method, MethodReference hook)
+    {
+        EnsureUnmodified(method);
+        method.Body.SimplifyMacros();
+        var processor = method.Body.GetILProcessor();
+        // Character.UpdateRenderData creates shields, damage effects and
+        // status overlays in addition to the avatar body. Early-returning
+        // suppresses those effects and makes spells look broken. Skip ONLY
+        // the two local-1 mesh enqueue calls, retaining all later updates.
+        if (method.Body.Variables.Count < 2)
+            throw new InvalidOperationException("Missing body renderData local");
+        var bodyLocal = method.Body.Variables[1];
+        var bodyCalls = method.Body.Instructions.Where(i =>
+        {
+            var invoked = i.Operand as MethodReference;
+            if (invoked == null ||
+                invoked.DeclaringType.FullName != "PolygonHead.Scene" ||
+                (invoked.Name != "AddRenderableObject" &&
+                 invoked.Name != "AddRenderableAdditiveObject"))
+                return false;
+            var previous = i.Previous;
+            return previous != null && previous.OpCode == OpCodes.Ldloc &&
+                previous.Operand == bodyLocal;
+        }).ToList();
+        if (bodyCalls.Count != 2 ||
+            bodyCalls.Count(i => ((MethodReference)i.Operand).Name == "AddRenderableObject") != 1 ||
+            bodyCalls.Count(i => ((MethodReference)i.Operand).Name == "AddRenderableAdditiveObject") != 1)
+            throw new InvalidOperationException("Expected exactly two avatar-body queue sites; got " +
+                bodyCalls.Count);
+        foreach (var call in bodyCalls)
+        {
+            // Stack before original call: Scene, DataChannel, RenderData.
+            var owner = processor.Create(OpCodes.Ldarg_0);
+            processor.InsertBefore(call, owner);
+            processor.InsertBefore(call, processor.Create(OpCodes.Call, hook));
+            processor.InsertBefore(call, processor.Create(OpCodes.Brfalse, call));
+            processor.InsertBefore(call, processor.Create(OpCodes.Pop)); // RenderData
+            processor.InsertBefore(call, processor.Create(OpCodes.Pop)); // Channel
+            processor.InsertBefore(call, processor.Create(OpCodes.Pop)); // Scene
+            processor.InsertBefore(call, processor.Create(OpCodes.Br, call.Next));
+        }
+        method.Body.OptimizeMacros();
+        Console.WriteLine("Character.UpdateRenderData: body-only queue suppression hooks=2");
+    }
+
+    // Suppress the original world-mesh enqueue for the local avatar's equipped
+    // items (weapon slot 0, staff slot 1) while the FPS camera is active.
+    // Never skips Item.Update: spell attachment, cooldowns and physics run as normal.
+    // The highlight (additive) queue is suppressed by the same logic so the
+    // golden equipment glow does not float at the player's death position.
+    private static void InstallItemWorldRenderHook(MethodDefinition method, MethodReference hook)
+    {
+        EnsureUnmodified(method);
+        method.Body.SimplifyMacros();
+        var calls = method.Body.Instructions.Where(i =>
+        {
+            var invoked = i.Operand as MethodReference;
+            return invoked != null && invoked.DeclaringType.FullName == "PolygonHead.Scene" &&
+                (invoked.Name == "AddRenderableObject" ||
+                 invoked.Name == "AddRenderableAdditiveObject");
+        }).ToList();
+        if (calls.Count != 2 ||
+            calls.Count(i => ((MethodReference)i.Operand).Name == "AddRenderableObject") != 1 ||
+            calls.Count(i => ((MethodReference)i.Operand).Name == "AddRenderableAdditiveObject") != 1)
+            throw new InvalidOperationException(
+                "Unexpected native Pickable.Update AddRenderable site count: " + calls.Count);
+        var il = method.Body.GetILProcessor();
+        foreach (var call in calls)
+        {
+            var after = call.Next;
+            // Stack before Scene.AddRenderable*: Scene, DataChannel, RenderData (== item self).
+            // Ldarg_0 pushes the Pickable 'this' (the Item) for the hook to inspect.
+            il.InsertBefore(call, il.Create(OpCodes.Ldarg_0));
+            il.InsertBefore(call, il.Create(OpCodes.Call, hook));
+            il.InsertBefore(call, il.Create(OpCodes.Brfalse, call)); // false → proceed normally
+            il.InsertBefore(call, il.Create(OpCodes.Pop));           // discard RenderData
+            il.InsertBefore(call, il.Create(OpCodes.Pop));           // discard DataChannel
+            il.InsertBefore(call, il.Create(OpCodes.Pop));           // discard Scene
+            il.InsertBefore(call, il.Create(OpCodes.Br, after));     // skip AddRenderable*
+        }
+        method.Body.OptimizeMacros();
+        Console.WriteLine("Pickable.Update: local equipped world/outline suppression hooks=2");
+    }
+
+    private const string AimRailType = "Magicka.GameLogic.Spells.SpellEffects.RailGunSpell";
+    private const string AimProjectileType = "Magicka.GameLogic.Spells.SpellEffects.ProjectileSpell";
+    private const string AimItemType = "Magicka.GameLogic.Entities.Items.Item";
+    private const string AimVec = "Microsoft.Xna.Framework.Vector3";
+
+    private static bool AimCall(Instruction ins, string owner, string name)
+    {
+        MethodReference m = ins.Operand as MethodReference;
+        return m != null && (ins.OpCode == OpCodes.Call || ins.OpCode == OpCodes.Callvirt) &&
+            m.Name == name && m.DeclaringType.FullName == owner;
+    }
+
+    private static bool AimField(Instruction ins, OpCode op, string name)
+    {
+        FieldReference f = ins.Operand as FieldReference;
+        return ins.OpCode == op && f != null && f.Name == name;
+    }
+
+    private static VariableDefinition AimVector(Instruction ins)
+    {
+        VariableDefinition v = ins.Operand as VariableDefinition;
+        if (ins.OpCode != OpCodes.Ldloca || v == null || v.VariableType.FullName != AimVec)
+            throw new InvalidOperationException("Unexpected aim vector " + ins);
+        return v;
+    }
+
+    private static void AimMode(AssemblyDefinition game, ILProcessor il, Instruction at)
+    {
+        il.InsertBefore(at,il.Create(OpCodes.Call,
+            GetMethod(game,"Magicka.Network.NetworkManager","get_Instance",0)));
+        il.InsertBefore(at,il.Create(OpCodes.Callvirt,
+            GetMethod(game,"Magicka.Network.NetworkManager","get_State",0)));
+    }
+
+    private static void InstallBeamAim(AssemblyDefinition game, AssemblyDefinition mod)
+    {
+        // Only the root force cast. Child beams, reflections and self effects
+        // also use directions, but must never read the camera here.
+        foreach (string name in new [] { "CastForce", "CastUpdate" })
+        {
+            var m = GetMethod(game,AimRailType,name,3);
+            EnsureUnmodified(m);
+            m.Body.SimplifyMacros();
+            var at = m.Body.Instructions.Single(i =>
+                AimCall(i,"Magicka.GameLogic.Entities.ISpellCaster","get_Direction") &&
+                (name == "CastForce" ||
+                 AimCall(i.Next,"Magicka.GameLogic.Spells.Railgun","set_Direction")));
+            if (at.Previous.OpCode != OpCodes.Ldarg || at.Previous.Operand != m.Parameters[1])
+                throw new InvalidOperationException("Unexpected rail owner");
+            AimMode(game,m.Body.GetILProcessor(),at);
+            at.OpCode = OpCodes.Call;
+            at.Operand = m.Module.ImportReference(GetHook(mod,"AimBeam",2));
+            m.Body.OptimizeMacros();
+        }
+    }
+
+    private static void InstallSprayAim(AssemblyDefinition game, AssemblyDefinition mod)
+    {
+        foreach (string name in new [] { "Execute", "CastUpdate" })
+        {
+            bool execute = name == "Execute";
+            var m = GetMethod(game,SprayType,name,execute ? 2 : 3);
+            if (execute) EnsureUnmodified(m);
+            else if (m.Body.Instructions.Count(i => AimCall(i,"MagickaFirstPerson.RuntimeHooks",
+                "UpdateSprayVisual")) != 1)
+                throw new InvalidOperationException("Install spray visual first");
+            m.Body.SimplifyMacros();
+            var il = m.Body.GetILProcessor();
+            var code = m.Body.Instructions;
+            // Execute clips against the level and shields. CastUpdate performs
+            // an independent clip for effects and decals in the force branch.
+            var at = execute ?
+                code.Single(i => AimField(i,OpCodes.Stfld,"Origin")).Next :
+                code.First(i => AimCall(i,"Microsoft.Xna.Framework.Matrix",
+                                      "CreateWorld")).Previous.Previous.Previous.Previous;
+            if ((execute && (at.Next.OpCode != OpCodes.Ldarg ||
+                 at.Next.Operand != m.Parameters[1])) ||
+                (!execute && !AimCall(at.Previous.Previous,AimVec,"get_Up")))
+                throw new InvalidOperationException("Unexpected spray clip " + name);
+            var v = AimVector(execute ? at : at.Next);
+            il.InsertBefore(at,il.Create(OpCodes.Ldarg,m.Parameters[execute ? 0 : 1]));
+            il.InsertBefore(at,il.Create(OpCodes.Ldloca,v));
+            AimMode(game,il,at);
+            il.InsertBefore(at,il.Create(OpCodes.Call,
+                m.Module.ImportReference(GetHook(mod,"AimSpray",3))));
+            if (execute)
+            {
+                var tilted = new VariableDefinition(m.Module.TypeSystem.Boolean);
+                m.Body.Variables.Add(tilted);
+                il.InsertBefore(at,il.Create(OpCodes.Stloc,tilted));
+                var arcs = code.Where(i => AimCall(i,"Magicka.GameLogic.Entities.IDamageable",
+                                                    "ArcIntersect")).ToArray();
+                if (arcs.Length != 2) throw new InvalidOperationException("Unexpected spray arcs");
+                foreach (var arc in arcs)
+                {
+                    il.InsertBefore(arc,il.Create(OpCodes.Ldloc,tilted));
+                    arc.OpCode = OpCodes.Call;
+                    arc.Operand = m.Module.ImportReference(GetHook(mod,"AimSprayArc",8));
+                }
+            }
+            else il.InsertBefore(at,il.Create(OpCodes.Pop));
+            m.Body.OptimizeMacros();
+        }
+    }
+
+    private static void InstallMissileAim(AssemblyDefinition game, AssemblyDefinition mod)
+    {
+        var m = GetMethod(game,AimProjectileType,"CastUpdate",3);
+        EnsureUnmodified(m);
+        m.Body.SimplifyMacros();
+        var il = m.Body.GetILProcessor();
+        var code = m.Body.Instructions;
+        var call = code.Single(i => AimCall(i,AimProjectileType,"SpawnMissile"));
+        var args = code.Skip(code.IndexOf(call)-11).Take(11).ToArray();
+        if (args[0].OpCode != OpCodes.Ldloca || args[1].OpCode != OpCodes.Ldarg ||
+            args[1].Operand != m.Parameters[1] || args[2].OpCode != OpCodes.Ldc_R4 ||
+            !AimField(args[6],OpCodes.Ldflda,"mSpell") ||
+            !AimField(args[8],OpCodes.Ldfld,"mRadius") ||
+            !AimField(args[10],OpCodes.Ldfld,"mNumTotalProjectiles"))
+            throw new InvalidOperationException("Unexpected projectile arguments");
+        var at = args[0];
+        var castType = code.First(i => AimField(i,OpCodes.Ldfld,"mCastType"));
+        il.InsertBefore(at,il.Create(OpCodes.Ldarg,m.Parameters[1]));
+        il.InsertBefore(at,il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(at,il.Create(OpCodes.Ldfld,(FieldReference)castType.Operand));
+        il.InsertBefore(at,il.Create(OpCodes.Ldloc,AimVector(args[3])));
+        il.InsertBefore(at,il.Create(OpCodes.Ldloca,AimVector(args[4])));
+        il.InsertBefore(at,il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(at,il.Create(OpCodes.Ldflda,(FieldReference)args[6].Operand));
+        il.InsertBefore(at,il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(at,il.Create(OpCodes.Ldfld,(FieldReference)args[8].Operand));
+        AimMode(game,il,at);
+        il.InsertBefore(at,il.Create(OpCodes.Call,m.Module.ImportReference(GetHook(mod,"AimMissile",7))));
+        m.Body.OptimizeMacros();
+    }
+
+    private static void InstallPistolAim(AssemblyDefinition game, AssemblyDefinition mod)
+    {
+        var m = GetMethod(game,AimItemType,"Update",2);
+        EnsureUnmodified(m);
+        m.Body.SimplifyMacros();
+        var il = m.Body.GetILProcessor();
+        var code = m.Body.Instructions;
+        // Initial shot only. Keep both random draws, FireShot recursion, portals,
+        // deflection, target exclusion, tracer origin, clip and accuracy untouched.
+        var accuracy = code.Single(i => AimField(i,OpCodes.Ldfld,"mGunCurrentAccuracy"));
+        var at = accuracy.Previous.Previous;
+        var shot = code.Single(i => AimCall(i,AimItemType,"FireShot"));
+        var origin = AimVector(code[code.IndexOf(shot)-7]);
+        var dir = AimVector(code[code.IndexOf(shot)-6]);
+        if (at.OpCode != OpCodes.Ldc_R4 || !AimCall(at.Previous,AimVec,"Normalize") ||
+            AimVector(at.Previous.Previous) != dir || code.IndexOf(shot) <= code.IndexOf(at))
+            throw new InvalidOperationException("Unexpected weapon spread");
+        il.InsertBefore(at,il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(at,il.Create(OpCodes.Ldloc,origin));
+        il.InsertBefore(at,il.Create(OpCodes.Ldloca,dir));
+        AimMode(game,il,at);
+        il.InsertBefore(at,il.Create(OpCodes.Call,
+            m.Module.ImportReference(GetHook(mod,"AimSpacePistol",4))));
+        m.Body.OptimizeMacros();
+    }
+
+    private static void VerifyAim(AssemblyDefinition game, string type, string method,
+        int args, string name, int count)
+    {
+        if (GetMethod(game,type,method,args).Body.Instructions.Count(i =>
+            AimCall(i,"MagickaFirstPerson.RuntimeHooks",name)) != count)
+            throw new InvalidOperationException("Missing " + name + " in " + type + "." + method);
+    }
+
+    private const string SprayType = "Magicka.GameLogic.Spells.SpellEffects.SpraySpell";
+    private static void InstallSprayVisual(AssemblyDefinition game, AssemblyDefinition mod, bool start)
+    {
+        var m = GetMethod(game, SprayType, start ? "CastForce" : "CastUpdate", 3);
+        EnsureUnmodified(m);
+        m.Body.SimplifyMacros();
+        var call = m.Body.Instructions.Single(i => {
+            var target = i.Operand as MethodReference;
+            return target != null && target.DeclaringType.FullName == "Magicka.Graphics.EffectManager" &&
+                target.Name == (start ? "StartEffect" : "UpdateOrientation") &&
+                target.Parameters.Count == (start ? 4 : 2);
+        });
+        var first = start ? call.Previous.Previous.Previous : call.Previous;
+        var local = first.Operand as VariableDefinition;
+        string type = "Microsoft.Xna.Framework." + (start ? "Vector3" : "Matrix");
+        if (m.Parameters[1].ParameterType.Name != "ISpellCaster" ||
+            first.OpCode != OpCodes.Ldloca || local == null || local.VariableType.FullName != type ||
+            (start && (first.Next.OpCode != OpCodes.Ldloca ||
+              ((VariableDefinition)first.Next.Operand).VariableType.FullName != type)))
+            throw new InvalidOperationException("Unexpected spray particle arguments in " + m.Name);
+        var il = m.Body.GetILProcessor();
+        // The original effect manager and its first argument are still on
+        // the stack. Adjust only the local values passed to this renderer.
+        il.InsertBefore(first, il.Create(OpCodes.Ldarg,m.Parameters[1]));
+        il.InsertBefore(first, il.Create(OpCodes.Ldloca,local));
+        if (start) il.InsertBefore(first,il.Create(OpCodes.Ldloca,(VariableDefinition)first.Next.Operand));
+        var hook = GetHook(mod,start ? "StartSprayVisual" : "UpdateSprayVisual",start ? 3 : 2);
+        il.InsertBefore(first,il.Create(OpCodes.Call,m.Module.ImportReference(hook)));
+        m.Body.OptimizeMacros();
+        Console.WriteLine("SpraySpell." + m.Name + " particle anchor=1");
+    }
+
+    private static void InstallBeamVisual(AssemblyDefinition game, AssemblyDefinition mod)
+    {
+        var m = GetMethod(game,"Magicka.GameLogic.Spells.Railgun","Update",2);
+        EnsureUnmodified(m);
+        m.Body.SimplifyMacros();
+        var il = m.Body.GetILProcessor();
+        var code = m.Body.Instructions;
+        var ownerCall = code.First(i => i.OpCode == OpCodes.Call &&
+            ((MethodReference)i.Operand).Name == "GetFromHandle");
+        var parentField = code.First(i => i.OpCode == OpCodes.Ldfld &&
+            ((FieldReference)i.Operand).Name == "mParents");
+        var src = code.Single(i => i.OpCode == OpCodes.Ldflda &&
+            ((FieldReference)i.Operand).Name == "mSourceEffect");
+        var cuts = code.Where(i => i.OpCode == OpCodes.Stfld &&
+            ((FieldReference)i.Operand).Name == "Cut").ToList();
+        if (cuts.Count != 2 || parentField.Next.OpCode != OpCodes.Callvirt ||
+            ((MethodReference)parentField.Next.Operand).Name != "get_Count" ||
+            code.IndexOf(ownerCall) >= code.IndexOf(src))
+            throw new InvalidOperationException("Unexpected railgun renderer layout");
+        var owner = new VariableDefinition(((MethodReference)ownerCall.Operand).ReturnType);
+        m.Body.Variables.Add(owner);
+        // The game already resolves the caster to obtain PlayState. Retain
+        // that reference for this invocation only. Do not query another entity.
+        var duplicate = il.Create(OpCodes.Dup);
+        il.InsertAfter(ownerCall,duplicate);
+        il.InsertAfter(duplicate,il.Create(OpCodes.Stloc,owner));
+        var fields = new [] {"mPosition","mDirection","mLength"}.Select(
+            name => m.DeclaringType.Fields.Single(f => f.Name == name)).ToArray();
+        var locals = fields.Select(f => new VariableDefinition(f.FieldType)).ToArray();
+        foreach (var v in locals) m.Body.Variables.Add(v);
+        var hook = m.Module.ImportReference(GetHook(mod,"BeamVisual",5));
+        // Only rewrite the particle/light submission and the two render
+        // records. Locked and exploding beams skip the particle branch.
+        foreach (var anchor in new [] {src,cuts[0],cuts[1]})
+        {
+            bool particles = anchor == src;
+            var first = anchor.Next;
+            var p = first;
+            for (int k = 0; k < (particles ? 2 : 3); ++k)
+            {
+                if (!particles)
+                {
+                    if (p.OpCode != OpCodes.Ldloc) throw new InvalidOperationException("Beam render target");
+                    p = p.Next;
+                }
+                if (p.OpCode != OpCodes.Ldarg || p.Operand != m.Body.ThisParameter ||
+                    p.Next.OpCode != (particles ? OpCodes.Ldflda : OpCodes.Ldfld) ||
+                    p.Next.Operand != fields[k])
+                    throw new InvalidOperationException("Unexpected beam segment fields");
+                p.OpCode = particles ? OpCodes.Ldloca : OpCodes.Ldloc;
+                p.Operand = locals[k];
+                p = p.Next;
+                p.OpCode = OpCodes.Nop;
+                p.Operand = null;
+                p = particles ? p.Next : p.Next.Next;
+            }
+            if (particles)
+            {
+                // Lerp for the light starts at the same visual point. Do
+                // not change the hit-effect position or its direction.
+                var lerp = code.Skip(code.IndexOf(p)).First(i => i.OpCode == OpCodes.Call &&
+                    ((MethodReference)i.Operand).Name == "Lerp");
+                var light = lerp.Previous.Previous.Previous.Previous.Previous;
+                if (light.OpCode != OpCodes.Ldflda || light.Operand != fields[0] ||
+                    light.Previous.OpCode != OpCodes.Ldarg)
+                    throw new InvalidOperationException("Unexpected beam light position");
+                light.Previous.OpCode = OpCodes.Nop;
+                light.Previous.Operand = null;
+                light.OpCode = OpCodes.Ldloca;
+                light.Operand = locals[0];
+            }
+            for (int n=0; n<3; ++n)
+            {
+                il.InsertBefore(first,il.Create(OpCodes.Ldarg,m.Body.ThisParameter));
+                il.InsertBefore(first,il.Create(OpCodes.Ldfld,fields[n]));
+                il.InsertBefore(first,il.Create(OpCodes.Stloc,locals[n]));
+            }
+            il.InsertBefore(first,il.Create(OpCodes.Ldloc,owner));
+            il.InsertBefore(first,il.Create(OpCodes.Ldarg,m.Body.ThisParameter));
+            il.InsertBefore(first,il.Create(OpCodes.Ldfld,(FieldReference)parentField.Operand));
+            il.InsertBefore(first,il.Create(OpCodes.Callvirt,(MethodReference)parentField.Next.Operand));
+            foreach (var v in locals) il.InsertBefore(first,il.Create(OpCodes.Ldloca,v));
+            il.InsertBefore(first,il.Create(OpCodes.Call,hook));
+        }
+        m.Body.OptimizeMacros();
+        Console.WriteLine("Railgun.Update: source light and particle plus both beam renderers");
+    }
+
+    private const string BoltType = "Magicka.GameLogic.Spells.LightningBolt";
+    private static void InstallBoltVisual(AssemblyDefinition game, AssemblyDefinition mod)
+    {
+        var m = GetMethod(game,BoltType,"Cast",10);
+        EnsureUnmodified(m);
+        m.Body.SimplifyMacros();
+        var il = m.Body.GetILProcessor();
+        var calls = m.Body.Instructions.Where(i => {
+            var f = i.Operand as MethodReference;
+            return f != null && f.DeclaringType.FullName == BoltType && f.Name == "InitializeEffect";
+        }).ToList();
+        if (calls.Count != 2 || m.Parameters[1].ParameterType.FullName != "Microsoft.Xna.Framework.Vector3")
+            throw new InvalidOperationException("Unexpected lightning layout");
+        var start = new VariableDefinition(m.Parameters[1].ParameterType);
+        var facing = new VariableDefinition(start.VariableType);
+        m.Body.Variables.Add(start);
+        m.Body.Variables.Add(facing);
+        foreach (int count in new int[] {7,9})
+        {
+            // Both the hit and miss paths have finished target selection.
+            // Pass copies to InitializeEffect. The original locals feed
+            // recursive Cast and must retain the native values.
+            bool hit = count == 9;
+            var call = calls.Single(i => ((MethodReference)i.Operand).Parameters.Count == count);
+            var source = call;
+            for (int n=0;n<count;n++) source = source.Previous;
+            var direction = source.Next;
+            var target = direction.Next;
+            if (source.OpCode != OpCodes.Ldarga || source.Operand != m.Parameters[1] ||
+                (hit && (direction.OpCode != OpCodes.Ldloca || target.OpCode != OpCodes.Ldloca)) ||
+                (!hit && (direction.OpCode != OpCodes.Ldarg || direction.Operand != m.Parameters[2])))
+                throw new InvalidOperationException("Unexpected lightning effect inputs");
+            il.InsertBefore(source,il.Create(OpCodes.Ldarg,m.Parameters[1]));
+            il.InsertBefore(source,il.Create(OpCodes.Stloc,start));
+            il.InsertBefore(source,hit ? il.Create(OpCodes.Ldloc,(VariableDefinition)direction.Operand)
+                                       : il.Create(OpCodes.Ldarg,m.Parameters[2]));
+            il.InsertBefore(source,il.Create(OpCodes.Stloc,facing));
+            il.InsertBefore(source,il.Create(OpCodes.Ldarg,m.Parameters[0]));
+            il.InsertBefore(source,il.Create(OpCodes.Ldloca,start));
+            il.InsertBefore(source,il.Create(OpCodes.Ldloca,facing));
+            il.InsertBefore(source,il.Create(OpCodes.Ldloc,hit ? (VariableDefinition)target.Operand : start));
+            il.InsertBefore(source,il.Create(hit ? OpCodes.Ldc_I4_1 : OpCodes.Ldc_I4_0));
+            il.InsertBefore(source,il.Create(OpCodes.Call,m.Module.ImportReference(GetHook(mod,"BoltVisual",5))));
+            source.OpCode = OpCodes.Ldloca;
+            source.Operand = start;
+            direction.OpCode = hit ? OpCodes.Ldloca : OpCodes.Ldloc;
+            direction.Operand = facing;
+        }
+        m.Body.OptimizeMacros();
+        Console.WriteLine("LightningBolt.Cast: first bolt visual anchors=2");
+    }
+
+    private static VariableDefinition[] InstallReticleDrawHook(MethodDefinition method,
+        MethodReference hook)
+    {
+        EnsureUnmodified(method);
+        method.Body.SimplifyMacros();
+        var renderCalls = method.Body.Instructions.Where(i =>
+        {
+            var called = i.Operand as MethodReference;
+            return called != null && called.Name == "RenderScene" &&
+                called.DeclaringType.FullName == "PolygonHead.RenderManager";
+        }).ToList();
+        if (renderCalls.Count != 1) throw new InvalidOperationException(
+            "Expected exactly one RenderScene call in Game.Draw");
+        var renderCall = renderCalls[0];
+        var target = (MethodReference)renderCall.Operand;
+        if (target.Parameters.Count != 4 ||
+            target.Parameters[0].ParameterType.FullName != "PolygonHead.Scene" ||
+            target.Parameters[1].ParameterType.FullName != "PolygonHead.DataChannel" ||
+            target.Parameters[2].ParameterType.FullName != "Microsoft.Xna.Framework.GameTime&" ||
+            target.Parameters[3].ParameterType.FullName != "PolygonHead.Scene")
+            throw new InvalidOperationException("Unexpected RenderScene signature");
+        var args = target.Parameters.Select(p => new VariableDefinition(p.ParameterType)).ToArray();
+        foreach (var local in args) method.Body.Variables.Add(local);
+        method.Body.InitLocals = true;
+        var processor = method.Body.GetILProcessor();
+        for (int n = 3; n >= 0; n--)
+            processor.InsertBefore(renderCall, processor.Create(OpCodes.Stloc, args[n]));
+        var hudGame = processor.Create(OpCodes.Ldarg_0);
+        processor.InsertAfter(renderCall, hudGame);
+        processor.InsertAfter(hudGame, processor.Create(OpCodes.Call, hook));
+        method.Body.OptimizeMacros();
+        Console.WriteLine("Game.Draw: reticle after RenderScene=1");
+        return args;
+    }
+
+    private static void InstallDeviceResetHook(MethodDefinition method,
+        MethodReference reset, MethodReference renderReset)
+    {
+        EnsureUnmodified(method);
+        method.Body.SimplifyMacros();
+        var processor = method.Body.GetILProcessor();
+        var first = method.Body.Instructions[0];
+        processor.InsertBefore(first, processor.Create(OpCodes.Call, renderReset));
+        processor.InsertBefore(first, processor.Create(OpCodes.Call, reset));
+        method.Body.OptimizeMacros();
+        Console.WriteLine("Game.DeviceResetting: render diagnostics and native viewmodel reset hooks=2");
+    }
+
+    private static void InstallRenderCompletionHook(MethodDefinition method,
+        MethodReference probe, MethodReference complete)
+    {
+        if (!method.HasBody) throw new InvalidOperationException("No IL body: " + method.FullName);
+        if (method.Body.Instructions.Any(i =>
+        {
+            var called = i.Operand as MethodReference;
+            return called != null &&
+                called.DeclaringType.FullName == "MagickaFirstPerson.RuntimeHooks" &&
+                (called.Name == "ProbeRenderFrame" || called.Name == "RenderFrameCompleted");
+        }))
+            throw new InvalidOperationException("Already instrumented: " + method.FullName);
+        method.Body.SimplifyMacros();
+        var nativeDraw = method.Body.Instructions.Where(i =>
+        {
+            var called = i.Operand as MethodReference;
+            return called != null && called.Name == "Draw" &&
+                called.DeclaringType.FullName == "Microsoft.Xna.Framework.Game" &&
+                called.Parameters.Count == 1;
+        }).ToList();
+        if (nativeDraw.Count != 1)
+            throw new InvalidOperationException("Expected one base Game.Draw call; found " + nativeDraw.Count);
+        var processor = method.Body.GetILProcessor();
+        var probeLoad = processor.Create(OpCodes.Ldarg_0);
+        var probeCall = processor.Create(OpCodes.Call, probe);
+        processor.InsertBefore(nativeDraw[0], probeLoad);
+        processor.InsertBefore(nativeDraw[0], probeCall);
+        var completeLoad = processor.Create(OpCodes.Ldarg_0);
+        var completeCall = processor.Create(OpCodes.Call, complete);
+        processor.InsertAfter(nativeDraw[0], completeLoad);
+        processor.InsertAfter(completeLoad, completeCall);
+        method.Body.OptimizeMacros();
+        Console.WriteLine("Game.Draw: framebuffer probe and completed native Present path hooks=2");
+    }
+
+    private static void InstallPresentHook(MethodDefinition method, MethodReference present)
+    {
+        if (!method.HasBody) throw new InvalidOperationException("No IL body: " + method.FullName);
+        if (method.Body.Instructions.Any(i =>
+        {
+            var called = i.Operand as MethodReference;
+            return called != null && called.DeclaringType.FullName == "MagickaFirstPerson.RuntimeHooks" &&
+                called.Name == "PresentFrame";
+        }))
+            throw new InvalidOperationException("Already instrumented: " + method.FullName);
+        method.Body.SimplifyMacros();
+        var nativeEndDraw = method.Body.Instructions.Where(i =>
+        {
+            var called = i.Operand as MethodReference;
+            return called != null && called.Name == "EndDraw" &&
+                called.DeclaringType.FullName == "Microsoft.Xna.Framework.Game" &&
+                called.Parameters.Count == 0;
+        }).ToList();
+        if (nativeEndDraw.Count != 1)
+            throw new InvalidOperationException("Expected one base Game.EndDraw call; found " + nativeEndDraw.Count);
+        nativeEndDraw[0].Operand = present;
+        method.Body.OptimizeMacros();
+        Console.WriteLine("Game.Draw: native EndDraw replaced by instrumented single Present=1");
+    }
+
+    private static void InstallLogicCompletionHook(MethodDefinition method, MethodReference complete)
+    {
+        EnsureUnmodified(method);
+        method.Body.SimplifyMacros();
+        Instruction lastReturn = null;
+        foreach (var instruction in method.Body.Instructions)
+            if (instruction.OpCode.Code == Mono.Cecil.Cil.Code.Ret) lastReturn = instruction;
+        if (lastReturn == null)
+            throw new InvalidOperationException("No ret found in " + method.FullName);
+        var il = method.Body.GetILProcessor();
+        il.InsertBefore(lastReturn, il.Create(OpCodes.Call, complete));
+        method.Body.OptimizeMacros();
+        Console.WriteLine("Game.Update: logic completion diagnostic hook=1");
+    }
+
+    private static void InstallGeometryDrawHook(MethodDefinition method,
+        MethodReference hook, VariableDefinition[] args)
+    {
+        method.Body.SimplifyMacros();
+        // Game.Draw has selected the channel and holds its GraphicsDevice lock.
+        var calls = method.Body.Instructions.Where(i => i.Operand is MethodReference &&
+            ((MethodReference)i.Operand).Name == "RenderScene" &&
+            ((MethodReference)i.Operand).DeclaringType.FullName == "PolygonHead.RenderManager").ToList();
+        if (calls.Count != 1) throw new InvalidOperationException("Expected one RenderScene call");
+        var call = calls[0];
+        var target = (MethodReference)call.Operand;
+        if (target.Parameters.Count != 4 || args.Length != 4)
+            throw new InvalidOperationException("Unexpected RenderScene signature");
+        var il = method.Body.GetILProcessor();
+        il.InsertBefore(call, il.Create(OpCodes.Ldloc, args[0]));
+        il.InsertBefore(call, il.Create(OpCodes.Ldloc, args[1]));
+        il.InsertBefore(call, il.Create(OpCodes.Call, hook));
+        foreach (var local in args) il.InsertBefore(call, il.Create(OpCodes.Ldloc, local));
+        Console.WriteLine("Game.Draw: native level geometry before RenderScene hook=1");
+    }
+
+    // Cecil rebuilds the COFF header. All launch paths, including install.ps1
+    // and manual offline builds, need the same x86 large-address-aware image.
+    private static void WriteLargeAddressAware(AssemblyDefinition assembly, string output)
+    {
+        byte[] image;
+        using (var buffer = new MemoryStream())
+        {
+            assembly.Write(buffer, new WriterParameters { WriteSymbols = false });
+            image = buffer.ToArray();
+        }
+        int pe = BitConverter.ToInt32(image, 0x3c);
+        if (BitConverter.ToUInt32(image, pe) != 0x4550 ||
+            BitConverter.ToUInt16(image, pe + 4) != 0x14c ||
+            BitConverter.ToUInt16(image, pe + 24) != 0x10b)
+            throw new InvalidDataException("Expected an x86 PE32 image");
+        image[pe + 22] |= 0x20; // IMAGE_FILE_LARGE_ADDRESS_AWARE
+        int checksum = pe + 24 + 64;
+        Array.Clear(image, checksum, 4);
+        uint sum = 0;
+        for (int i = 0; i < image.Length; i += 2)
+        {
+            sum += image[i];
+            if (i + 1 < image.Length) sum += (uint)image[i + 1] << 8;
+            sum = (sum & 0xffff) + (sum >> 16);
+        }
+        BitConverter.GetBytes(sum + (uint)image.Length).CopyTo(image, checksum);
+        using (var file = new FileStream(output, FileMode.CreateNew, FileAccess.Write))
+            file.Write(image, 0, image.Length);
+    }
+
+    public static int Main(string[] args)
+    {
+        try
+        {
+            if (args.Length != 3)
+            {
+                Console.Error.WriteLine(
+                    "Usage: PatchMagicka.exe <original Magicka.exe> <MagickaFirstPerson.dll> <new exe path>");
+                return 2;
+            }
+            var source = Path.GetFullPath(args[0]);
+            var runtime = Path.GetFullPath(args[1]);
+            var output = Path.GetFullPath(args[2]);
+            if (source == output || source == runtime || output == runtime)
+                throw new InvalidOperationException("Input and output files must differ");
+            if (File.Exists(output))
+                throw new InvalidOperationException("Output exists; refusing to overwrite: " + output);
+            if (Hash(source) != ExpectedHash)
+                throw new InvalidOperationException("Unrecognized Magicka.exe SHA256: " + Hash(source) +
+                    ". Expected pristine Magicka v1.10.4.2.");
+
+            var resolver = new DefaultAssemblyResolver();
+            resolver.AddSearchDirectory(Path.GetDirectoryName(source));
+            resolver.AddSearchDirectory(Path.GetDirectoryName(runtime));
+            using (var original = AssemblyDefinition.ReadAssembly(source,
+                new ReaderParameters { AssemblyResolver = resolver, InMemory = true, ReadSymbols = false }))
+            using (var mod = AssemblyDefinition.ReadAssembly(runtime,
+                new ReaderParameters { AssemblyResolver = resolver, InMemory = true, ReadSymbols = false }))
+            {
+                var before = original.MainModule.ImportReference(GetHook(mod, "BeforeInput", 1));
+                var after = original.MainModule.ImportReference(GetHook(mod, "AfterInput", 2));
+                var pick = original.MainModule.ImportReference(GetHook(mod, "TryFirstPersonPick", 3));
+                var camera = original.MainModule.ImportReference(GetHook(mod, "CameraPose", 3));
+                var hideBody = original.MainModule.ImportReference(GetHook(mod, "HideThirdPersonBody", 1));
+                var hideItem = original.MainModule.ImportReference(GetHook(mod, "HideEquippedWorldItem", 1));
+                var hands = original.MainModule.ImportReference(GetHook(mod, "Draw", 1,
+                    "MagickaFirstPerson.HandsOverlay"));
+                var nativeReset = original.MainModule.ImportReference(GetHook(mod, "Reset", 0,
+                    "FirstPersonMod.Research.Hands.NativeHandsCandidate"));
+                var renderReset = original.MainModule.ImportReference(GetHook(mod, "RenderDeviceResetting", 0));
+                var renderProbe = original.MainModule.ImportReference(GetHook(mod, "ProbeRenderFrame", 1));
+                var renderComplete = original.MainModule.ImportReference(GetHook(mod, "RenderFrameCompleted", 1));
+                var presentFrame = original.MainModule.ImportReference(GetHook(mod, "PresentFrame", 1));
+                var logicComplete = original.MainModule.ImportReference(GetHook(mod, "LogicUpdateCompleted", 0));
+                InstallInputHooks(GetMethod(original,
+                    "Magicka.GameLogic.Controls.KeyboardMouseController", "Update", 2),
+                    before, after);
+                InstallNativeMouseRouting(GetMethod(original,
+                    "Magicka.GameLogic.Controls.KeyboardMouseController", "Update", 2), mod);
+                // Keep the game counter untouched. Filter the one value read
+                // by the condition, with access to the actual scene and mode.
+                var testCounter = GetMethod(original, "Magicka.Levels.Triggers.Conditions.Counter", "InternalMet", 1);
+                EnsureUnmodified(testCounter);
+                var readCounter = testCounter.Body.Instructions.Single(i => i.OpCode == OpCodes.Callvirt &&
+                    ((MethodReference)i.Operand).FullName == "System.Int32 Magicka.Levels.Level::GetCounterValue(System.Int32)");
+                var saveValue = readCounter.Next;
+                if (saveValue.OpCode != OpCodes.Stloc_0 || testCounter.Body.Variables[0].VariableType.MetadataType != MetadataType.Int32)
+                    throw new InvalidOperationException("Unexpected counter condition layout");
+                var counterIl = testCounter.Body.GetILProcessor();
+                counterIl.InsertBefore(saveValue,counterIl.Create(OpCodes.Ldarg_0));
+                counterIl.InsertBefore(saveValue,counterIl.Create(OpCodes.Call,
+                    GetMethod(original,"Magicka.Network.NetworkManager","get_Instance",0)));
+                counterIl.InsertBefore(saveValue,counterIl.Create(OpCodes.Callvirt,
+                    GetMethod(original,"Magicka.Network.NetworkManager","get_State",0)));
+                counterIl.InsertBefore(saveValue,counterIl.Create(OpCodes.Call,
+                    original.MainModule.ImportReference(GetHook(mod,"TutorialProgress",3))));
+                Console.WriteLine("Counter.InternalMet: offline castle return guard=1");
+                // Only BottomRight uses a 5% vertical margin. Change its shared
+                // centre before the native frame, text and key glyph read it.
+                var hintDraw = GetMethod(original, "Magicka.Graphics.TutorialManager/HintRenderData", "Draw", 1);
+                EnsureUnmodified(hintDraw);
+                var hintBody = hintDraw.Body;
+                hintBody.SimplifyMacros();
+                var margin = hintBody.Instructions.Single(i => i.OpCode == OpCodes.Ldc_R4 &&
+                    (float)i.Operand == .05f && i.Previous.OpCode == OpCodes.Conv_R4 &&
+                    i.Previous.Previous.Operand is FieldReference &&
+                    ((FieldReference)i.Previous.Previous.Operand).FullName == "System.Int32 Microsoft.Xna.Framework.Point::Y");
+                var storeY = hintBody.Instructions.SkipWhile(i => i != margin).First(i => i.OpCode == OpCodes.Stloc);
+                if (storeY.Operand != hintBody.Variables[3] || storeY.Previous.OpCode != OpCodes.Conv_R4 ||
+                    hintBody.Variables[0].VariableType.FullName != "Microsoft.Xna.Framework.Vector2" ||
+                    hintBody.Variables[1].VariableType.FullName != "Microsoft.Xna.Framework.Point" ||
+                    hintBody.Variables[3].VariableType.MetadataType != MetadataType.Single)
+                    throw new InvalidOperationException("Unexpected tutorial placement");
+                var hudIl = hintBody.GetILProcessor();
+                hudIl.InsertBefore(storeY, hudIl.Create(OpCodes.Ldloc, hintBody.Variables[0]));
+                hudIl.InsertBefore(storeY, hudIl.Create(OpCodes.Ldloc, hintBody.Variables[1]));
+                hudIl.InsertBefore(storeY, hudIl.Create(OpCodes.Call,
+                    original.MainModule.ImportReference(GetHook(mod, "TutorialHintY", 3))));
+                var boxColors = hintBody.Instructions.Where(i => i.OpCode == OpCodes.Callvirt &&
+                    ((MethodReference)i.Operand).FullName ==
+                    "System.Void Magicka.Graphics.Effects.TextBoxEffect::set_Color(Microsoft.Xna.Framework.Vector4)").ToArray();
+                if (boxColors.Length != 2 || boxColors[0].Previous.OpCode != OpCodes.Ldfld ||
+                    ((FieldReference)boxColors[0].Previous.Operand).Name != "mColor")
+                    throw new InvalidOperationException("Unexpected tutorial frame tint");
+                hudIl.InsertBefore(boxColors[0], hudIl.Create(OpCodes.Call,
+                    original.MainModule.ImportReference(GetHook(mod, "HintBackground", 1))));
+                hintBody.OptimizeMacros();
+                var hint = GetMethod(original, "Magicka.Graphics.TutorialManager", "SetHint", 4);
+                EnsureUnmodified(hint);
+                if (hint.Parameters[1].ParameterType.FullName != "System.String" ||
+                    hint.Parameters[2].ParameterType.Name != "HintAnimations")
+                    throw new InvalidOperationException("Unexpected tutorial hint signature");
+                var hintIl = hint.Body.GetILProcessor();
+                var entry = hint.Body.Instructions.First();
+                hintIl.InsertBefore(entry, hintIl.Create(OpCodes.Ldarg, hint.Parameters[1]));
+                hintIl.InsertBefore(entry, hintIl.Create(OpCodes.Ldarg, hint.Parameters[2]));
+                hintIl.InsertBefore(entry, hintIl.Create(OpCodes.Call,
+                    original.MainModule.ImportReference(GetHook(mod, "TutorialText", 2))));
+                hintIl.InsertBefore(entry, hintIl.Create(OpCodes.Starg, hint.Parameters[1]));
+                hintIl.InsertBefore(entry, hintIl.Create(OpCodes.Ldarg, hint.Parameters[2]));
+                hintIl.InsertBefore(entry, hintIl.Create(OpCodes.Ldarg, hint.Parameters[1]));
+                hintIl.InsertBefore(entry, hintIl.Create(OpCodes.Call,
+                    original.MainModule.ImportReference(GetHook(mod, "TutorialIcons", 2))));
+                hintIl.InsertBefore(entry, hintIl.Create(OpCodes.Starg, hint.Parameters[2]));
+                InstallMousePickHook(GetMethod(original,
+                    "Magicka.GameLogic.Controls.KeyboardMouseController", "GetMousePick", 4), pick);
+                InstallCameraHook(GetMethod(original, "Magicka.Graphics.MagickCamera", "Update", 2),
+                    camera);
+                InstallBodyRenderHook(GetMethod(original,
+                    "Magicka.GameLogic.Entities.Character", "UpdateRenderData", 3), hideBody);
+                InstallAvatarOutlineHook(GetMethod(original,
+                    "Magicka.GameLogic.Entities.Avatar", "Update", 2), hideBody);
+                InstallItemWorldRenderHook(GetMethod(original,
+                    "Magicka.GameLogic.Entities.Items.Pickable", "Update", 2), hideItem);
+                InstallSprayVisual(original,mod,true);
+                InstallSprayVisual(original,mod,false);
+                InstallBoltVisual(original,mod);
+        InstallBeamVisual(original,mod);
+                InstallBeamAim(original,mod);
+                InstallSprayAim(original,mod);
+                InstallMissileAim(original,mod);
+                InstallPistolAim(original,mod);
+                var draw = GetMethod(original, "Magicka.Game", "Draw", 1);
+                var renderArgs = InstallReticleDrawHook(draw, hands);
+                InstallRenderCompletionHook(draw, renderProbe, renderComplete);
+                InstallPresentHook(draw, presentFrame);
+                var logicUpdate = original.MainModule.GetType("Magicka.Game").Methods.Single(m =>
+                    m.Name == "Update" && m.Parameters.Count == 1 &&
+                    m.Parameters[0].ParameterType.FullName == "System.Single");
+                InstallLogicCompletionHook(logicUpdate, logicComplete);
+                InstallDeviceResetHook(GetMethod(original, "Magicka.Game",
+                    "mGraphics_DeviceResetting", 2), nativeReset, renderReset);
+                InstallRenderMouseCapture(draw, mod);
+                InstallGeometryDrawHook(draw,
+                    original.MainModule.ImportReference(GetHook(mod, "BeforeSceneRender", 2)),
+                    renderArgs);
+                InstallLegalNoticeSkip(original,
+                    original.MainModule.ImportReference(GetHook(mod, "SkipLegalDocuments", 1)));
+                InstallAnimationMoveHook(GetMethod(original, "Magicka.GameLogic.Entities.AnimationActions.Move", "InternalExecute", 2),
+                    original.MainModule.ImportReference(GetHook(mod, "AnimationMoveForce", 2)));
+                WriteLargeAddressAware(original, output);
+            }
+
+            using (var verified = AssemblyDefinition.ReadAssembly(output))
+            {
+                var input = GetMethod(verified,
+                    "Magicka.GameLogic.Controls.KeyboardMouseController", "Update", 2);
+                var mousePick = GetMethod(verified,
+                    "Magicka.GameLogic.Controls.KeyboardMouseController", "GetMousePick", 4);
+                var camera = GetMethod(verified, "Magicka.Graphics.MagickCamera", "Update", 2);
+                var character = GetMethod(verified,
+                    "Magicka.GameLogic.Entities.Character", "UpdateRenderData", 3);
+                var pickable = GetMethod(verified,
+                    "Magicka.GameLogic.Entities.Items.Pickable", "Update", 2);
+                VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","Update",2,"HideThirdPersonBody",1);
+                VerifyAim(verified,AimRailType,"CastForce",3,"AimBeam",1);
+                VerifyAim(verified,AimRailType,"CastUpdate",3,"AimBeam",1);
+                VerifyAim(verified,SprayType,"Execute",2,"AimSpray",1);
+                VerifyAim(verified,SprayType,"Execute",2,"AimSprayArc",2);
+                VerifyAim(verified,SprayType,"CastUpdate",3,"AimSpray",1);
+                VerifyAim(verified,AimProjectileType,"CastUpdate",3,"AimMissile",1);
+                VerifyAim(verified,AimItemType,"Update",2,"AimSpacePistol",1);
+                Console.WriteLine("Verified vertical aim: 8 hooks, 6 methods");
+                if (GetMethod(verified,BoltType,"Cast",10).Body.Instructions.Count(i =>
+                    i.OpCode == OpCodes.Call && ((MethodReference)i.Operand).Name == "BoltVisual") != 2)
+                    throw new InvalidOperationException("Unverified lightning anchors");
+                foreach (string method in new string[] { "CastForce", "CastUpdate" })
+                {
+                    string hook = method == "CastForce" ? "StartSprayVisual" : "UpdateSprayVisual";
+                    if (GetMethod(verified,SprayType,method,3).Body.Instructions.Count(i =>
+                        i.OpCode == OpCodes.Call && ((MethodReference)i.Operand).Name == hook) != 1)
+                        throw new InvalidOperationException("Missing spray hook in " + method);
+                }
+                var resetting = GetMethod(verified, "Magicka.Game",
+                    "mGraphics_DeviceResetting", 2);
+                var draw = GetMethod(verified, "Magicka.Game", "Draw", 1);
+                var logicUpdate = verified.MainModule.GetType("Magicka.Game").Methods.Single(m =>
+                    m.Name == "Update" && m.Parameters.Count == 1 &&
+                    m.Parameters[0].ParameterType.FullName == "System.Single");
+                if (input.Body.Instructions.Count(i => i.Operand is MethodReference &&
+                    ((MethodReference)i.Operand).Name == "BeforeInput") != 1 ||
+                    input.Body.Instructions.Count(i => i.Operand is MethodReference &&
+                    ((MethodReference)i.Operand).Name == "AfterInput") < 1 ||
+                    mousePick.Body.Instructions.Count(i => i.Operand is MethodReference &&
+                    ((MethodReference)i.Operand).Name == "TryFirstPersonPick") != 1 ||
+                    camera.Body.Instructions.Count(i => i.Operand is MethodReference &&
+                    ((MethodReference)i.Operand).Name == "CameraPose") != 1 ||
+                    character.Body.Instructions.Count(i => i.Operand is MethodReference &&
+                    ((MethodReference)i.Operand).Name == "HideThirdPersonBody") != 2 ||
+                    pickable.Body.Instructions.Count(i => i.Operand is MethodReference &&
+                        ((MethodReference)i.Operand).Name == "HideEquippedWorldItem") != 2 ||
+                    draw.Body.Instructions.Count(i => i.Operand is MethodReference &&
+                        ((MethodReference)i.Operand).DeclaringType.FullName ==
+                            "FirstPersonMod.Research.Hands.NativeHandsCandidate" &&
+                        ((MethodReference)i.Operand).Name == "Draw") != 0 ||
+                    resetting.Body.Instructions.Count(i => i.Operand is MethodReference &&
+                        ((MethodReference)i.Operand).DeclaringType.FullName ==
+                            "FirstPersonMod.Research.Hands.NativeHandsCandidate" &&
+                        ((MethodReference)i.Operand).Name == "Reset") != 1 ||
+                    resetting.Body.Instructions.Count(i => i.Operand is MethodReference &&
+                        ((MethodReference)i.Operand).DeclaringType.FullName ==
+                            "MagickaFirstPerson.RuntimeHooks" &&
+                        ((MethodReference)i.Operand).Name == "RenderDeviceResetting") != 1 ||
+                    draw.Body.Instructions.Count(i => i.Operand is MethodReference &&
+                        ((MethodReference)i.Operand).DeclaringType.FullName ==
+                            "MagickaFirstPerson.RuntimeHooks" &&
+                        ((MethodReference)i.Operand).Name == "ProbeRenderFrame") != 1 ||
+                    draw.Body.Instructions.Count(i => i.Operand is MethodReference &&
+                        ((MethodReference)i.Operand).DeclaringType.FullName ==
+                            "MagickaFirstPerson.RuntimeHooks" &&
+                        ((MethodReference)i.Operand).Name == "RenderFrameCompleted") != 1 ||
+                    draw.Body.Instructions.Count(i => i.Operand is MethodReference &&
+                        ((MethodReference)i.Operand).DeclaringType.FullName ==
+                            "MagickaFirstPerson.RuntimeHooks" &&
+                        ((MethodReference)i.Operand).Name == "PresentFrame") != 1 ||
+                    draw.Body.Instructions.Count(i => i.Operand is MethodReference &&
+                        ((MethodReference)i.Operand).DeclaringType.FullName ==
+                            "Microsoft.Xna.Framework.Game" &&
+                        ((MethodReference)i.Operand).Name == "EndDraw") != 0 ||
+                    logicUpdate.Body.Instructions.Count(i => i.Operand is MethodReference &&
+                        ((MethodReference)i.Operand).DeclaringType.FullName ==
+                            "MagickaFirstPerson.RuntimeHooks" &&
+                        ((MethodReference)i.Operand).Name == "LogicUpdateCompleted") != 1 ||
+                    draw.Body.Instructions.Count(i => i.Operand is MethodReference &&
+                    ((MethodReference)i.Operand).DeclaringType.FullName ==
+                        "MagickaFirstPerson.HandsOverlay") != 1)
+                    throw new InvalidOperationException("Patched IL failed verification");
+            }
+            Console.WriteLine("Patched output SHA256: " + Hash(output));
+            Console.WriteLine("Output: " + output);
+            return 0;
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine(error);
+            return 1;
+        }
+    }
+}
