@@ -35,7 +35,9 @@ try {
     Compile-Run 'SpellDial.Tests' @((Join-Path $mod 'src\SpellDial.cs'),(Join-Path $mod 'src\FpsButtons.cs'),(Join-Path $PSScriptRoot 'r15_input\SpellDial.Tests.cs'))
     Compile-Run 'SpellSlots.Tests' @((Join-Path $mod 'src\SpellSlots.cs'),(Join-Path $PSScriptRoot 'r15_slots\SpellSlots.Tests.cs'))
     Compile-Run 'FavoriteTests' @((Join-Path $mod 'src\SpellPreset.cs'),(Join-Path $mod 'src\FavoriteKeys.cs'),(Join-Path $PSScriptRoot 'r15_steel\FavoriteTests.cs'))
+    Compile-Run 'V3Hint.Tests' @((Join-Path $mod 'src\SpellPreset.cs'),(Join-Path $mod 'src\V3HintKeys.cs'),(Join-Path $PSScriptRoot 'r20_controls\V3Hint.Tests.cs'))
     Compile-Run 'SwordStroke.Tests' @((Join-Path $mod 'src\SwordStroke.cs'),(Join-Path $PSScriptRoot 'r12_sword\SwordStroke.Tests.cs')) @($xna)
+    Compile-Run 'Grip.Tests' @((Join-Path $mod 'src\ClosedGrip.cs'),(Join-Path $PSScriptRoot 'r25_grip\Grip.Tests.cs')) @($xna)
     & $csc4 /nologo /platform:x86 ("/out:"+(Join-Path $qa 'SpaceJumpLanding.Tests.exe')) (Join-Path $mod 'src\SpaceJumpBridge.cs') (Join-Path $mod 'src\FirstPersonJumpState.cs') (Join-Path $PSScriptRoot 'input_fix\SpaceJumpLanding.Tests.cs')
     Check-Exit 'SpaceJumpLanding regression compile'
     & (Join-Path $qa 'SpaceJumpLanding.Tests.exe')

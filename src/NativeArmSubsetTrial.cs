@@ -86,6 +86,8 @@ float4 Main(float2 uv : TEXCOORD0, float3 normal : TEXCOORD1) : COLOR0 {
         internal Vector3 BindGrip, BindShoulder;
         internal Matrix GripSpace = Matrix.Identity;
         private Vector3 bindWrist;
+        private ClosedGrip closedGrip;
+        private Matrix socketToBind, foldedBind;
         private int handIndex = -1, socketIndex = -1;
 
         public int TriangleCount
@@ -217,6 +219,16 @@ float4 Main(float2 uv : TEXCOORD0, float3 normal : TEXCOORD1) : COLOR0 {
                     reason = "No triangles entirely attached to requested arm bones";
                     trial.Dispose();
                     return false;
+                }
+                if (socket >= 0 && hand >= 0 && shaft.LengthSquared()>.0001f)
+                {
+                    trial.socketToBind = Matrix.Invert(trial.GripSpace);
+                    // Keep the original skin and cuff for free hands. For an
+                    // occupied socket fold the low-poly palm inside the glove.
+                    trial.foldedBind = Matrix.CreateTranslation(-wrist) *
+                        Matrix.CreateScale(.12f) * Matrix.CreateTranslation(wrist);
+                    try { trial.closedGrip = new ClosedGrip(device, shoulder.X < 0); }
+                    catch (Exception ex) { NativeGeometryProbe.Log("Original grip: "+ex.Message); }
                 }
                 result = trial;
                 return true;
@@ -541,9 +553,11 @@ float4 Main(float2 uv : TEXCOORD0, float3 normal : TEXCOORD1) : COLOR0 {
                 fabric = SwordStroke.Forearm(worldToViewModel, BindGrip, bindWrist, BindShoulder, projection.M22, reach);
             else if (bindPose && reach > 0f && handIndex >= 0)
                 fabric = SwordStroke.FitSleeve(worldToViewModel,bindWrist,BindShoulder,projection.M22,reach);
+            bool closed = bindPose && gripLocked && closedGrip != null;
+            Matrix handPose = closed ? foldedBind * worldToViewModel : worldToViewModel;
             for (int i = 0; i < gameBones.Length; i++)
                 viewBones[i] = !bindPose ? gameBones[i] * worldToViewModel :
-                    (i == handIndex || i == socketIndex ? worldToViewModel : fabric);
+                    (i == handIndex || i == socketIndex ? handPose : fabric);
 
             foreach (Section section in sections)
             {
@@ -580,6 +594,7 @@ float4 Main(float2 uv : TEXCOORD0, float3 normal : TEXCOORD1) : COLOR0 {
                 }
                 finally { effect.End(); }
             }
+            if (closed) closedGrip.Draw(device,socketToBind * worldToViewModel,projection,visibility);
         }
 
         private void DrawSurface(Section section, Vector3 tint, float visibility)
@@ -624,6 +639,8 @@ float4 Main(float2 uv : TEXCOORD0, float3 normal : TEXCOORD1) : COLOR0 {
             if (disposed) return;
             disposed = true;
             Exception firstError = null;
+            try { if (closedGrip != null) closedGrip.Dispose(); }
+            catch (Exception error) { firstError = error; }
             foreach (Section section in sections)
             {
                 try { section.Dispose(); }

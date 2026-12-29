@@ -206,7 +206,48 @@ namespace MagickaFirstPerson
             RuinLining(scene,band,45,15,new int[]{124,4,130,2,134,4},
                 new Vector3(-92.5f,-1.6f,0.15f),new Vector3(1,1.008f,1.004f),
                 new BoundingBox(new Vector3(-84,0,-84),new Vector3(-59,1,-59)));
+            SmithEntrance(scene,band);
             return band.Pieces.ToArray();
+        }
+
+        // The return alcove is complete, but painted black at the far end.
+        // Match the native shell a few centimetres inside its original surface.
+        private static void SmithEntrance(GameScene scene, MarshBand band)
+        {
+            Matrix axis = Matrix.CreateRotationY(MathHelper.ToRadians(45f));
+            Vector3 center = new Vector3(-61f,4f,-13.45f);
+            Matrix fit = Matrix.CreateTranslation(-center) * Matrix.CreateScale(.994f,.995f,.994f)
+                * Matrix.CreateTranslation(center);
+            Matrix lining = axis * fit * Matrix.Transpose(axis);
+            BoundingBox room = new BoundingBox(new Vector3(-38,-1,-62),new Vector3(-25,11,-48));
+            BiTreeRootNode wall = (BiTreeRootNode)scene.Model.Trees[0];
+            BiTreeRootNode skirt = (BiTreeRootNode)scene.Model.Trees[1];
+            band.Pieces.Add(new Surface(wall,new int[]{317,4,347,6},lining,room).OpaqueLayer(false));
+            band.Pieces.Add(new Surface(wall,new int[]{341,2},lining,room).OpaqueLayer(true));
+            band.Pieces.Add(new Surface(skirt,new int[]{72,4,96,6},lining,room).OpaqueLayer(true));
+
+            // Both UV sets collapse to a line on the right. Refit the opposite
+            // jamb and its sloped shoulder to the slightly lower spring point.
+            band.Source(0,351,MarshPaint.First,new Vector3(-65.4383f,.8274f,-13.4511f),
+                new Vector3(-.0081f,0,-6.3656f),new Vector3(0,5.8857f,0));
+            band.Facing = -1;
+            band.Wall(-56.581f,-13.449f,-56.59f,-19.80f,.835f,6.54f,1,1);
+            band.Source(0,349,MarshPaint.First,new Vector3(-65.4383f,6.7131f,-13.4511f),
+                new Vector3(-.0163f,0,-6.3738f),new Vector3(2.1161f,3.3845f,0));
+            band.Facing = -1;
+            band.Span(new Vector3(-56.577f,6.514f,-13.449f),
+                new Vector3(-.0163f,0,-6.351f),new Vector3(-2.321f,3.576f,0),1,1);
+            Matrix opposite = Matrix.CreateScale(-1f,1f,1f);
+            opposite.M41 = -121.98f;
+            band.Pieces.Add(new Surface(skirt,new int[]{100,2},
+                axis * opposite * fit * Matrix.Transpose(axis),room).OpaqueLayer(true));
+
+            // The short pier has a black, untextured front and cap in tree 7.
+            // Reuse its own intact left-hand face, leaving its base intact.
+            band.Source(5,42,MarshPaint.First,new Vector3(-71.6454f,1.2922f,12.2709f),
+                new Vector3(0,0,1.0213f),new Vector3(0,2.8966f,0));
+            band.Wall(-73.138f,11.771f,-71.506f,11.771f,1.288f,4.2f,1,1);
+            band.Deck(-73.524f,11.769f,-71.518f,13.8f,4.204f,1,1);
         }
 
         private static Surface[] ForgeRoom(GameScene scene)
@@ -232,6 +273,74 @@ namespace MagickaFirstPerson
             band.Deck(-9.57f,-18.15f,9,-4.75f,15.54f,4,3);
             band.Deck(-6.87f,-4.82f,6.28f,12.67f,15.52f,3,3);
             return band.Pieces.ToArray();
+        }
+
+        // The lava hall has two untextured masks and a fully modelled exit
+        // alcove. Keep the arch, the lava, the native door leaves and the path.
+        private static Surface[] MagmaCavern(GameScene scene)
+        {
+            BoundingBox tunnel = new BoundingBox(new Vector3(-106,-2,-134),new Vector3(-82,33,-109));
+            MarshBand band = new MarshBand(scene,45,tunnel);
+            // Tree 6, faces 39-42 and 49-50. Preserve the step below the masonry.
+            band.Source(0,14,MarshPaint.First,new Vector3(18.56488f,5.05635f,-90.09213f),
+                new Vector3(0,0,19.91205f),new Vector3(0,13.35989f,0));
+            band.Facing = -1;
+            band.Wall(-146.189f,2.369f,-146.189f,24.26f,3.892f,35.04f,1,2);
+            band.Wall(-147.232f,2.37f,-147.232f,24.26f,-7.99f,3.92f,1,1);
+            // Reuse the inside of the exit without the baked black vertex fade.
+            RuinLining(scene,band,45,10,new int[]{0,128},
+                new Vector3(-146f,8f,-16.6f),new Vector3(.996f),tunnel);
+
+            // Beside the exit, a separate rock recess has the same black
+            // vertex fade. Keep its broken masonry silhouette and native UVs.
+            RuinLining(scene,band,45,11,new int[]{0,80},
+                new Vector3(-146f,0,-1.7f),new Vector3(.993f),
+                new BoundingBox(new Vector3(-110,-7,-112),new Vector3(-99,7,-102)));
+            // Cover only the exposed underside of the step (tree 6, 37-38).
+            band.Source(0,79,MarshPaint.First,new Vector3(-20.32044f,.10061f,-90.09213f),
+                new Vector3(1.47754f,0,0),new Vector3(0,4.95574f,0));
+            band.Facing = 1;
+            band.Deck(-147.235f,2.369f,-146.186f,24.26f,3.892f,1,4);
+
+            // Return the ledge to the rock, keeping the opening recessed.
+            band.Source(0,47,MarshPaint.First,new Vector3(-128.84928f,.10061f,-90.09213f),
+                new Vector3(2.63067f,0,0),new Vector3(0,4.95574f,0));
+            band.Facing = 1;
+            band.Wall(-147.22f,2.382f,-152.44f,1.813f,-6.47f,3.932f,2,2);
+
+            // Tree 59, five untiled inner panels of the broken parapet.
+            // Retain the irregular ends and open section above the lava.
+            band.Wall(66.166f,-7.135f,62.279f,-3.552f,2.188f,8.428f,1,1);
+            band.Wall(62.279f,-3.552f,59.072f,-2.508f,2.188f,8.428f,1,1);
+            band.Wall(59.072f,-2.508f,56.084f,-2.283f,2.188f,8.428f,1,1);
+            band.Wall(56.084f,-2.283f,53.353f,-3.015f,2.188f,8.428f,1,1);
+            band.Wall(53.353f,-3.015f,50.878f,-4.704f,2.188f,8.428f,1,1);
+
+            // The same leaning pier occurs three times. Its two rear faces
+            // have compressed UVs and zero RGB. Copy the intact shaft between
+            // its own corners, following both components of the lean.
+            band.Source(44,266,MarshPaint.First,new Vector3(14.20292f,.91355f,-33.38573f),
+                new Vector3(1.19352f,.10629f,.01096f),new Vector3(-1.23203f,13.98591f,-1.47290f));
+            MagmaPier(band,new Vector3(13.83587f,.68443f,-35.25434f),
+                new Vector3(1.99203f,.17741f,.01829f),new Vector3(-.03663f,.20624f,1.989f),
+                new Vector3(-1.50685f,17.10576f,-1.80146f));
+            MagmaPier(band,new Vector3(16.32708f,.84587f,-89.80422f),
+                new Vector3(1.99855f,.02368f,.07231f),new Vector3(-.07274f,.03651f,1.99834f),
+                new Vector3(-.19283f,17.26215f,-.32240f));
+            MagmaPier(band,new Vector3(-64.30464f,1.20264f,-89.94404f),
+                new Vector3(1.99967f,.00378f,.03644f),new Vector3(-.03645f,.01149f,1.99963f),
+                new Vector3(-.03079f,17.26593f,-.09981f));
+            return band.Pieces.ToArray();
+        }
+
+        private static void MagmaPier(MarshBand band, Vector3 foot,
+            Vector3 side, Vector3 across, Vector3 rise)
+        {
+            foot -= .009f * (side + across);
+            band.Facing = 1;
+            band.Span(foot,1.009f * across,rise,1,1);
+            band.Facing = -1;
+            band.Span(foot,1.009f * side,rise,1,1);
         }
 
         private static Surface[] TreasureRoom(GameScene scene)

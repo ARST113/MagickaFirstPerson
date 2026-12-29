@@ -987,6 +987,27 @@ internal static class PatchMagicka
 
     private const string DreamBoss = "Magicka.GameLogic.Entities.Bosses.Grimnir";
 
+    private const string CheckpointPlay = "Magicka.GameLogic.GameStates.PlayState";
+    private static void InstallRuinCheckpoint(AssemblyDefinition game, AssemblyDefinition mod)
+    {
+        var m = GetMethod(game,CheckpointPlay,"ApplyState",2);
+        EnsureUnmodified(m);
+        var checkpoint = m.DeclaringType.Fields.Single(f => f.Name == "mCheckpointState");
+        var ret = m.Body.Instructions.Single(i => i.OpCode == OpCodes.Ret);
+        if (!AimCall(ret.Previous,CheckpointPlay+"/State","ApplyState") ||
+            checkpoint.FieldType.FullName != m.Parameters[0].ParameterType.FullName)
+            throw new InvalidOperationException("Unexpected checkpoint restore");
+        // Only a completed checkpoint load. A level reset uses mLevelStartState
+        // and a combat fairy never calls PlayState.ApplyState.
+        var il = m.Body.GetILProcessor();
+        il.InsertBefore(ret,il.Create(OpCodes.Ldarg_1));
+        il.InsertBefore(ret,il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(ret,il.Create(OpCodes.Ldfld,checkpoint));
+        il.InsertBefore(ret,il.Create(OpCodes.Bne_Un_S,ret));
+        il.InsertBefore(ret,il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(ret,il.Create(OpCodes.Call,m.Module.ImportReference(GetHook(mod,"RuinCheckpoint",1))));
+    }
+
     private static void InstallDreamArrival(AssemblyDefinition game, AssemblyDefinition mod)
     {
         var m = GetMethod(game,DreamBoss,"TeleportPlayers",1);
@@ -1864,6 +1885,7 @@ internal static class PatchMagicka
                 InstallSprayAim(original,mod);
                 InstallMissileAim(original,mod);
                 InstallDreamArrival(original,mod);
+                InstallRuinCheckpoint(original,mod);
                 InstallPistolAim(original,mod);
                 var draw = GetMethod(original, "Magicka.Game", "Draw", 1);
                 var renderArgs = InstallReticleDrawHook(draw, hands);
@@ -1938,6 +1960,7 @@ internal static class PatchMagicka
                 VerifyAim(verified,SprayType,"CastUpdate",3,"AimSpray",1);
                 VerifyAim(verified,AimProjectileType,"CastUpdate",3,"AimMissile",1);
                 VerifyAim(verified,DreamBoss,"TeleportPlayers",1,"DreamArrival",1);
+                VerifyAim(verified,CheckpointPlay,"ApplyState",2,"RuinCheckpoint",1);
                 VerifyAim(verified,AimProjectileType,"CastUpdate",3,"IceVolleyVisual",1);
                 VerifyAim(verified,AimItemType,"Update",2,"AimSpacePistol",1);
                 Console.WriteLine("Verified vertical aim: 8 hooks, 6 methods");

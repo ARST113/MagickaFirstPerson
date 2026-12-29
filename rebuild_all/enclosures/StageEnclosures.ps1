@@ -3,6 +3,16 @@ param([Parameter(Mandatory=$true)][string]$StageDir)
 $ErrorActionPreference='Stop'
 $source=Join-Path $PSScriptRoot 'generated_v3'
 $manifest=Join-Path $PSScriptRoot 'coverage_manifest_v3.json'
+# The public source tree omits the experimental generated overlays.
+# Skip only a completely absent package with the feature disabled.
+if (!(Test-Path -LiteralPath $manifest) -and !(Test-Path -LiteralPath $source)) {
+    $ini = Join-Path $PSScriptRoot '..\..\MagickaFirstPerson.ini'
+    $setting = @(Get-Content -LiteralPath $ini | Where-Object { $_ -match '^\s*reconstructed_ceilings\s*=' })
+    if ($setting.Count -eq 1 -and $setting[0] -match '^\s*reconstructed_ceilings\s*=\s*(false|0)\s*$') {
+        Write-Output 'STAGED_ENCLOSURES=0 (optional overlays disabled)'
+        return
+    }
+}
 if (!(Test-Path -LiteralPath $manifest)) { throw 'Verified enclosure catalog v3 missing' }
 $catalog=Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
 $rows=@($catalog.scenes | Where-Object {$_.binary})

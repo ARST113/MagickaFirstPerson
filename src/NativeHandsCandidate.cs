@@ -414,6 +414,7 @@ namespace FirstPersonMod.Research.Hands
                 case "weapon_dungeons_wurstmesser": tilt = 25f; break;
                 case "weapon_heirloom_ornate_war_sabre":
                 case "weapon_epic_sword_of_destruction": tilt = 15f; break;
+                case "weapon_light_saber": // its effect1 is at 1.529 m despite the hilt-only mesh
                 case "weapon_wight_blade":
                 case "weapon_masamune": tilt = 14f; break;
                 case "weapon_frostjoy": tilt = 11.5f; break;
@@ -815,6 +816,8 @@ namespace FirstPersonMod.Research.Hands
                     // Gungnir has its point on -Y and attach0 near the palm.
                     (IsGungnir(weapon) ? Matrix.CreateRotationX(MathHelper.Pi) :
                         AimAxis(axis,Vector3.Up)) * grip;
+                if (RuntimeHooks.GungnirGlow.IsSaber(weapon))
+                    RuntimeHooks.GungnirGlow.Remember(weapon, weaponVisual, projection.M22);
             }
             else
             {

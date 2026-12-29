@@ -1,4 +1,4 @@
-﻿// Magicka 1.10.4.2, .NET Framework 2.0 / XNA 3.1.
+// Magicka 1.10.4.2, .NET Framework 2.0 / XNA 3.1.
 // This file contains only original mod code. The user's own Magicka.exe is
 // instrumented by the separate installer; no game code is redistributed.
 using System;
@@ -34,7 +34,8 @@ namespace MagickaFirstPerson
             if (value == null) return true; // Missing INI option means default.
             string normalized = value.Trim().ToLowerInvariant();
             if (normalized == "default" || normalized == "fps_5button" ||
-                normalized == "fps" || normalized == "fps_dial")
+                normalized == "fps" || normalized == "fps_dial" ||
+                normalized == "fps_v2" || normalized == "fps_v3")
             {
                 profile = normalized;
                 return true;
@@ -136,7 +137,8 @@ namespace MagickaFirstPerson
                             "Profile not applied; native bindings restored.");
                 }
 
-                if (normalized == "fps" || normalized == "fps_dial")
+                if (normalized == "fps" || normalized == "fps_dial" ||
+                    normalized == "fps_v2" || normalized == "fps_v3")
                 {
                     // Set all 17 temporary bindings. A user's custom native
                     // Move/Shift/Block can otherwise overlap WASD or a spell.
@@ -552,16 +554,19 @@ namespace MagickaFirstPerson
             return sEnabled && sRemapped && sDrawActive ? none : original;
         }
         internal static bool ControlHelp { get { return sControlHelp; } }
-        internal static bool FpsLayout { get { return sSpellProfile == "fps" || DialProfile; } }
+        internal static bool FpsLayout { get { return sSpellProfile == "fps" || DialProfile || V2Profile || V3Profile; } }
         internal static bool DialProfile { get { return sSpellProfile == "fps_dial"; } }
+        internal static bool V2Profile { get { return sSpellProfile == "fps_v2"; } }
+        internal static bool V3Profile { get { return sSpellProfile == "fps_v3"; } }
         internal static bool LayeredSpells { get { return DialProfile && sRemapped && RenderActive; } }
         internal static bool SecondSpellLayer { get { return LayeredSpells && sDial.Upper; } }
         internal static int SpellWheelView { get { return LayeredSpells ? sDial.View : 0; } }
+        internal static bool V2Side { get { return sV2SideButtons; } }
         internal static bool Swapped { get { return sSwapCastMoveButtons; } }
 
         public static bool RouteElement(bool native, int action)
         {
-            if (!sRemapped || !DialProfile) return native;
+            if (!sRemapped || !(DialProfile || V2Profile || V3Profile)) return native;
             if (!sInputAllowedAtStart) return false;
             // Keep normal elemental input when under native control e.g. panic.
             bool pressed = sButtonRoute ? (sDial.Pressed & (1 << action)) != 0 : native;
@@ -573,6 +578,42 @@ namespace MagickaFirstPerson
         public static bool RouteShortcut(bool native, int action)
         {
             if (!native || !sRemapped || !FpsLayout) return native;
+            if ((V2Profile || V3Profile) && (sControlHelp ||
+                Game.Instance.KeyboardState.IsKeyDown(Keys.Tab) ||
+                Game.Instance.KeyboardState.IsKeyDown(Keys.Escape))) return false;
+            if (V3Profile)
+            {
+                if (!sInputAllowedAtStart || !Game.Instance.Focused) return false;
+                PlayState v3State = GameStateManager.Instance.CurrentState as PlayState;
+                if (v3State == null || v3State.IsPaused || v3State.IsInCutscene) return false;
+                if (action == 15 || action == 16) return false;
+                if (action == 10)
+                {
+                    sV3NQueued = false;
+                    sV3NForward = false;
+                    if (sV3FeedActive) CancelV3Feed();
+                    if (sV3Op >= 2) CancelV3Plan();
+                }
+                return native;
+            }
+            if (V2Profile)
+            {
+                if (!sInputAllowedAtStart || !Game.Instance.Focused) return false;
+                PlayState v2State = GameStateManager.Instance.CurrentState as PlayState;
+                if (v2State == null || v2State.IsPaused || v2State.IsInCutscene) return false;
+                if (action == 15 || action == 16)
+                {
+                    sV2DeckIndex = (sV2DeckIndex + (action == 16 ? 1 : 4)) % 5;
+                    Notice(V2DeckLabel());
+                    return false;
+                }
+                if (action == 10 && (sV2Plan.Active || sV2Plan.Awaiting || sV2Plan.Complete))
+                {
+                    CancelV2Plan();
+                    return native;
+                }
+                return native;
+            }
             if (DialProfile)
             {
                 if (!sInputAllowedAtStart || !Game.Instance.Focused) return false;
@@ -590,13 +631,17 @@ namespace MagickaFirstPerson
         public static bool RouteButton(bool native, int action, int edge)
         {
             if (!sRemapped || !FpsLayout) return native;
-            if (DialProfile && action == 13) native = false;
+            if ((DialProfile || V2Profile || V3Profile) && action == 13) native = false;
+            if (V3Profile) return sButtonRoute && sV3Buttons.Query(native, action, edge);
+            if (V2Profile) return sButtonRoute && sV2Buttons.Query(native, action, edge);
             return sButtonRoute && sButtons.Query(native, action, edge);
         }
 
         public static bool RouteUse(bool movePressed, bool canUse)
         {
             if (!sButtonRoute || !sRemapped || !FpsLayout) return movePressed;
+            if (V3Profile) return sV3Buttons.RouteUse(movePressed, canUse);
+            if (V2Profile) return sV2Buttons.RouteUse(movePressed, canUse);
             return sButtons.RouteUse(movePressed, canUse);
         }
 
@@ -631,7 +676,8 @@ namespace MagickaFirstPerson
         {
             float d = JigLibX.Geometry.Distance.PointSegmentDistanceSq(point, ray);
             if (sButtonRoute && sRemapped && Object.ReferenceEquals(controller, sController) &&
-                !sButtons.UsePressed && d <= radius * radius &&
+                !(V3Profile ? sV3Buttons.UsePressed : V2Profile ? sV2Buttons.UsePressed : sButtons.UsePressed) &&
+                d <= radius * radius &&
                 (point.X - ray.Origin.X) * ray.Delta.X +
                 (point.Z - ray.Origin.Z) * ray.Delta.Z < 0f)
             {
@@ -824,11 +870,19 @@ namespace MagickaFirstPerson
                 return "Подойдите к оружейной стойке и нажмите V, чтобы взять посох и меч.";
             if (animation == 1 && text.IndexOf("rack", StringComparison.OrdinalIgnoreCase) >= 0)
                 return "Walk up to the weapon rack and press V to take your staff and sword.";
+            if (V2Profile && animation == (0x400 | 0x2000) && text.IndexOf("промокла") >= 0)
+                return "Промокли? Нажмите F, затем СКМ. На сухой мантии огонь опасен.";
             if (animation == (0x400 | 0x2000) && text.IndexOf("промокла") >= 0)
                 return "Мантия промокла. Нажмите F, затем C, чтобы высохнуть перед разрядом молнии. Если уже высохли, огонь подожжёт мантию.";
             if (animation == 0x2000)
+            {
+                if (V2Profile) return text;
+                if (V3Profile)
+                    return text.Replace("средняя кнопка мыши", "C")
+                        .Replace("Middle Mouse Button", "C");
                 return text.Replace("средняя кнопка мыши", "C или средняя кнопка мыши")
                     .Replace("Middle Mouse Button", "C or Middle Mouse Button");
+            }
             return text;
         }
 
@@ -892,6 +946,7 @@ namespace MagickaFirstPerson
 
         private static bool sRecipeTurn;
         internal static volatile WheelRecipe Recipe;
+        internal static volatile string ThawNotice;
 
         internal sealed class WheelRecipe
         {
@@ -996,6 +1051,40 @@ namespace MagickaFirstPerson
                 return true;
             }
 
+            internal static bool MayCast(CastType type)
+            {
+                if (!TutorialAllows(Elements.None,false)) return false;
+                bool[] casts = enabledCasts.GetValue(tutorial.GetValue(null)) as bool[];
+                return casts != null && (int)type < casts.Length && casts[(int)type];
+            }
+
+            // Read only, after native input. Special runs before ConjureFire
+            // in the same tick, so show C separately once the slot exists.
+            internal static string Thaw(Avatar a)
+            {
+                if (!sButtonRoute || !sInputAllowedAtStart || !sRemapped || !FpsLayout ||
+                    sControlHelp || sDialTick || sBuilding || sGripped || a == null ||
+                    !a.HasStatus(StatusEffects.Frozen) || a.StatusMagnitude(StatusEffects.Frozen) <= .125f ||
+                    a.Dead || a.IsImmortal || a.IsEthereal || a.IsStunned || a.IsGripped || a.IsEntangled ||
+                    a.IsInAEvent || a.IsFocused || a.IsBlocking || a.CurrentSpell != null ||
+                    a.CastType != CastType.None || a.CurrentState is Magicka.GameLogic.Entities.CharacterStates.ChargeState ||
+                    a.HasStatus(StatusEffects.Greased) || a.HasStatus(StatusEffects.Wet) ||
+                    (a.IsSelfShielded && !a.IsSolidSelfShielded) || a.HitPoints <= 2f*Defines.SPELL_DAMAGE_SELF_FIRE ||
+                    a.Player == null || a.Player.InputQueue.Count != 0 || !MayPrepare(a,Elements.Fire)) return null;
+                bool[] casts = enabledCasts.GetValue(tutorial.GetValue(null)) as bool[];
+                if (casts == null || casts.Length <= (int)CastType.Self || !casts[(int)CastType.Self]) return null;
+                Magicka.StaticList<Spell> q = a.SpellQueue;
+                if (q.Count == 0)
+                {
+                    if (SecondSpellLayer || (V2Profile && sDial.Upper) || !Magicka.Misc.Singleton<Magicka.CoreFramework.CoreGame.ElementManager>
+                        .Instance.CanCast(Elements.Fire)) return null;
+                    if (V2Profile) return "Оттаять   F, затем СКМ   ·   Возможен урон";
+                    return "Оттаять   F, затем C   ·   Возможен урон";
+                }
+                return q.Count == 1 && q[0].Element == Elements.Fire && q[0].FireMagnitude == 1f
+                    ? (V2Profile ? "Оттаять   СКМ   ·   Возможен урон" : "Оттаять   C   ·   Возможен урон") : null;
+            }
+
             internal static WheelRecipe Read(Avatar avatar, WheelRecipe old, bool turned, int now)
             {
                 if (!turned && (old == null || unchecked((uint)(now-old.Started)) >= 3600u)) return null;
@@ -1026,17 +1115,146 @@ namespace MagickaFirstPerson
             }
         }
 
+        // Keep only an interrupted, confirmed Z across the native root pause.
+        // Never reconstruct a plan from a hand which merely looks like armor.
+        private sealed class ArmorPause
+        {
+            private static ArmorPause saved;
+            private readonly SpellPreset plan = sV3Plan;
+            private readonly Avatar owner = sV3Owner;
+            private readonly Player player = sV3ArmorPlayer;
+            private readonly object room = sV3Scene, controller = sController;
+            private readonly object hand = sV3Owner.SpellQueue, state = sV3Owner.PlayState;
+            private readonly bool swapped = Swapped;
+            private bool confirmed, closing;
+            private int unpausedAt;
+            private static object watched;
+            private static volatile bool lost;
+
+            // Also catch focus loss between two updates (e.g. suspended window).
+            private static void Lost(object sender, EventArgs args) { lost = true; }
+
+            private static bool WatchFocus()
+            {
+                object form = typeof(Game).GetProperty("Form").GetValue(Game.Instance, null);
+                if (form == null) return false;
+                if (!Object.ReferenceEquals(watched,form))
+                {
+                    form.GetType().GetEvent("LostFocus").AddEventHandler(form, new EventHandler(Lost));
+                    watched = form;
+                }
+                return true;
+            }
+
+            private bool Valid(object source, PlayState ps)
+            {
+                return !lost && Game.Instance.Focused && sEnabled && V3Profile && Swapped == swapped &&
+                    !sRestorePending && source != null && Object.ReferenceEquals(source,controller) &&
+                    !IsBindingCaptureActive(source) && !Game.Instance.KeyboardState.IsKeyDown(Keys.F8) &&
+                    ps != null && ps.Initialized && !ps.IsInCutscene && ps.Level != null && !ps.Level.Busy &&
+                    Object.ReferenceEquals(state,ps) && Object.ReferenceEquals(owner.PlayState,ps) &&
+                    room != null && Object.ReferenceEquals(room,ps.Level.CurrentScene) &&
+                    player != null && Object.ReferenceEquals(owner.Player,player) &&
+                    Object.ReferenceEquals(player.Avatar,owner) && player.Playing &&
+                    !player.IsNetworkGamer && SpireView.Local() && !owner.Dead &&
+                    !owner.IsInAEvent && !owner.IsGripped && !owner.IsFocused && player.InputQueue.Count == 0 &&
+                    Object.ReferenceEquals(hand,owner.SpellQueue) &&
+                    SpellQueueView.Snapshot(owner.SpellQueue) == plan.Expected;
+            }
+
+            private static class Menu
+            {
+                const BindingFlags Flags = BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
+                static readonly Type Root = typeof(Game).Assembly.GetType(
+                    "Magicka.GameLogic.GameStates.InGameMenus.InGameMenu", true);
+                static readonly FieldInfo Stack = Root.GetField("sMenuStack",Flags),
+                    Next = Root.GetField("sNextMenu",Flags), Source = Root.GetField("sController",Flags);
+                static readonly PropertyInfo Current = Root.GetProperty("CurrentMenu",Flags);
+
+                internal static bool Main(object source)
+                {
+                    System.Collections.ICollection stack = Stack.GetValue(null) as System.Collections.ICollection;
+                    object top = Current.GetValue(null,null);
+                    return stack != null && stack.Count == 1 && Next.GetValue(null) == null &&
+                        Object.ReferenceEquals(Source.GetValue(null),source) && top != null &&
+                        top.GetType().FullName == "Magicka.GameLogic.GameStates.InGameMenus.InGameMenuMain";
+                }
+            }
+
+            internal static void Observe(object source, PlayState ps, bool before)
+            {
+                if (saved == null && !sV3ArmorPaused) return;
+                try
+                {
+                    if (saved == null)
+                    {
+                        // Esc reaches PollV3Actions before native TogglePause.
+                        // A tentative handoff must be confirmed by this tick's AfterInput.
+                        if (ps == null || (!ps.IsPaused && (!before ||
+                            !Game.Instance.KeyboardState.IsKeyDown(Keys.Escape)))) return;
+                        if (sV3Op != 3 || sV3Pending != 0 || sV3Plan.Target != 0x41118 ||
+                            sV3Plan.Step == 0 || sV3Plan.Awaiting || sV3Owner == null ||
+                            !Object.ReferenceEquals(sAvatar,sV3Owner) || sControlHelp || sGripped) return;
+                        lost = false;
+                        if (!WatchFocus()) return;
+                        saved = new ArmorPause();
+                        sV3Plan = new SpellPreset();
+                        CancelV3Plan(); // ResetButtons may now clear everything else as usual.
+                    }
+                    if (!saved.Valid(source,ps)) { saved = null; return; }
+                    if (ps.IsPaused)
+                    {
+                        if (saved.closing || !Menu.Main(source)) { saved = null; return; }
+                        saved.confirmed = true;
+                    }
+                    else if (!saved.confirmed)
+                    {
+                        if (!before) saved = null;
+                    }
+                    else
+                    {
+                        // UnlimitInput imposes another 0.1 s of blocked input.
+                        if (!saved.closing) { saved.closing = true; saved.unpausedAt = Environment.TickCount; }
+                        if (unchecked((uint)(Environment.TickCount - saved.unpausedAt)) > 500u ||
+                            !Menu.Main(source)) saved = null;
+                    }
+                }
+                catch (Exception) { saved = null; }
+            }
+
+            // Only called on a valid gameplay input tick. ResetV3's neutral
+            // latch and PollV3Armor still require a fresh Z and all cast guards.
+            internal static void ReturnToPlay(Avatar avatar, KeyboardState keys)
+            {
+                ArmorPause p = saved;
+                if (p == null || !p.closing || keys.IsKeyDown(Keys.Escape)) return;
+                saved = null;
+                if (lost || !Object.ReferenceEquals(p.owner,avatar) || sV3Op != 0 ||
+                    !Object.ReferenceEquals(p.controller,sController) || sControlHelp || sGripped ||
+                    keys.IsKeyDown(Keys.Tab) || SpellQueueView.Snapshot(avatar.SpellQueue) != p.plan.Expected) return;
+                sV3Plan = p.plan;
+                sV3Op = 3;
+                sV3ArmorPaused = true;
+                sV3Owner = p.owner;
+                sV3ArmorPlayer = p.player;
+                sV3Scene = p.room;
+            }
+        }
+
         private static void ResetButtons()
         {
             Recipe = null;
             sRecipeTurn = false;
             sButtons.Reset();
             sDial.Reset();
+            ResetV2();
+            ResetV3();
             ResetFavorites();
             sDialTick = false;
             sButtonRoute = false;
             sAimCursor = 0;
             sGripped = sChantingMagick = false;
+            ThawNotice = null;
             sControlHelp = false;
         }
 
@@ -1053,6 +1271,17 @@ namespace MagickaFirstPerson
             sRearTrigger = false;
             if (keys.IsKeyDown(Keys.F1) && !sHelpKey) sControlHelp = !sControlHelp;
             sHelpKey = keys.IsKeyDown(Keys.F1);
+            if (V3Profile)
+            {
+                ArmorPause.ReturnToPlay(avatar,keys);
+                PollV3Actions(keys, avatar, mouse, ref dx, ref dy);
+                return;
+            }
+            if (V2Profile)
+            {
+                PollV2Actions(keys, avatar, mouse, ref dx, ref dy);
+                return;
+            }
             bool primary = sSwapCastMoveButtons ? right : left;
             bool secondary = sSwapCastMoveButtons ? left : right;
             bool self = mouse.MiddleButton == ButtonState.Pressed || keys.IsKeyDown(Keys.C);
@@ -2895,6 +3124,8 @@ namespace MagickaFirstPerson
                         (value == "1" || value.ToLowerInvariant() == "true");
                     else if (key == "swap_cast_move_buttons") sSwapCastMoveButtons =
                         (value == "1" || value.ToLowerInvariant() == "true");
+                    else if (key == "v2_side_buttons") sV2SideButtons =
+                        (value == "1" || value.ToLowerInvariant() == "true");
                     else if (key == "spell_profile")
                     {
                         string normalized;
@@ -2906,7 +3137,7 @@ namespace MagickaFirstPerson
                             // side-button profile or steal X1/X2.
                             sSpellProfile = "default";
                             LogSpellProfileDiagnostic("Invalid spell_profile='" + value +
-                                "'; expected default, fps or fps_5button; using default.");
+                                "'; expected default, fps, fps_dial, fps_v2, fps_v3 or fps_5button; using default.");
                         }
                     }
                     else if (float.TryParse(value, System.Globalization.NumberStyles.Float,
@@ -3624,6 +3855,18 @@ namespace MagickaFirstPerson
             return true;
         }
 
+        // ApplyState restores players in the existing room, without a new
+        // ChangeScene. Defer aiming until the first local FPS update.
+        private static volatile WeakReference sRuinCheckpoint;
+        public static void RuinCheckpoint(PlayState state)
+        {
+            Magicka.Levels.GameScene hall = !sEnabled || state == null || state.Level == null ||
+                state.GameType != GameType.Campaign ? null : state.Level.CurrentScene;
+            sRuinCheckpoint = hall != null && (String.Equals(hall.Name,"ru_s2",StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(hall.Name,"ru_s3",StringComparison.OrdinalIgnoreCase)) ? new WeakReference(hall) : null;
+            LateArrival.MarkCheckpoint(hall);
+        }
+
         private static class RuinGate
         {
             // The authored shot points at the threshold. During AvatarMove it
@@ -3642,50 +3885,325 @@ namespace MagickaFirstPerson
                     focus = eye + path - Vector3.Up * (.07f * length);
             }
 
-            // Columns: startN, moveN, upperN, uppermoveN. Use the actual path
-            // for each wizard rather than aiming at a waypoint we can overrun.
+            // Columns: startN, moveN, upperN, uppermoveN, backN, movebackN.
             private static readonly int[,] Marks = {
-                { -1584551588, 1245816229, 2087971661, -704490953 },
-                { -1584486052, 1245816230, 2088037197, -704556489 },
-                { -1584682660, 1245816231, 2087840589, -704359881 },
-                { -1584617124, 1245816232, 2087906125, -704425417 }
+                { -1584551588, 1245816229, 2087971661, -704490953, -26046273, 1168049843 },
+                { -1584486052, 1245816230, 2088037197, -704556489, -26046274, 1168049842 },
+                { -1584682660, 1245816231, 2087840589, -704359881, -26046275, 1168049841 },
+                { -1584617124, 1245816232, 2087906125, -704425417, -26046276, 1168049840 }
             };
             private static readonly Magicka.Levels.SpawnPoint Lower = new Magicka.Levels.SpawnPoint("ru_s2","start",true);
             private static readonly Magicka.Levels.SpawnPoint Upper = new Magicka.Levels.SpawnPoint("ru_s2","upper",true);
+            private static readonly Magicka.Levels.SpawnPoint Bridge = new Magicka.Levels.SpawnPoint("ru_s3","start",true);
+            private static readonly Magicka.Levels.SpawnPoint Back = new Magicka.Levels.SpawnPoint("ru_s3","back",true);
             private static readonly WeakReference seen = new WeakReference(null);
+            private static Magicka.Levels.GameScene pendingScene;
+            private static int pendingCol = -1, pendingAge;
+            private static bool pendingOriginOk;
+
+            private static void ClearPending()
+            {
+                pendingScene = null;
+                pendingCol = -1;
+                pendingAge = 0;
+                pendingOriginOk = false;
+            }
 
             // A frame can precede the first input tick. Consume the entry
             // once, before applying any mouse delta.
-            internal static void Arrive(PlayState state, Avatar avatar)
+            internal static void Arrive(PlayState state, Avatar avatar, bool input)
             {
                 if (state == null || state.GameType != GameType.Campaign || state.Level == null) return;
                 Magicka.Levels.GameScene hall = state.Level.CurrentScene;
+                if (hall == null || state.Level.Busy) return;
                 Magicka.Levels.GameScene previous = seen.Target as Magicka.Levels.GameScene;
-                if (hall == null || Object.ReferenceEquals(hall,previous)) return;
-                if (!String.Equals(hall.Name,"ru_s2",StringComparison.OrdinalIgnoreCase))
+                WeakReference checkpoint = sRuinCheckpoint;
+                bool restored = checkpoint != null && Object.ReferenceEquals(checkpoint.Target,hall);
+                if (checkpoint != null && !restored) sRuinCheckpoint = null;
+                bool changed = !Object.ReferenceEquals(hall,previous);
+                if (changed)
                 {
+                    // Remember the room even while the party is still being
+                    // placed; ChangeScene publishes the room before positions.
                     seen.Target = hall;
+                    ClearPending();
+                }
+                bool bridge = String.Equals(hall.Name,"ru_s3",StringComparison.OrdinalIgnoreCase);
+                bool ruin2 = String.Equals(hall.Name,"ru_s2",StringComparison.OrdinalIgnoreCase);
+                if (!bridge && !ruin2)
+                {
+                    ClearPending();
+                    if (restored) sRuinCheckpoint = null;
                     return;
                 }
+                if (restored)
+                {
+                    if (avatar == null || avatar.Player == null || hall.LevelModel == null) return;
+                    // A checkpoint restore is one-shot. It restores moveN even
+                    // if the last entry was upper or back. Never infer a
+                    // restart from death alone: a fairy revival does not call
+                    // PlayState.ApplyState.
+                    sRuinCheckpoint = null;
+                    ClearPending();
+                }
+                else if (changed)
+                {
+                    Magicka.Levels.SpawnPoint entry = state.Level.NextSceneSpawnPoint;
+                    int col;
+                    string origin;
+                    if (bridge && entry.Equals(Back)) { col = 4; origin = "ru_s3s"; }
+                    else if (ruin2 && entry.Equals(Upper)) { col = 2; origin = "ru_s3"; }
+                    else if (entry.Equals(bridge ? Bridge : Lower)) { col = 0; origin = bridge ? "ru_s2" : "ru_s1"; }
+                    else return;
+                    pendingScene = hall;
+                    pendingCol = col;
+                    pendingAge = 0;
+                    pendingOriginOk = previous != null && Object.ReferenceEquals(previous.Level,state.Level) &&
+                        String.Equals(previous.Name,origin,StringComparison.OrdinalIgnoreCase);
+                }
+                if (!restored)
+                {
+                    if (pendingScene != hall || pendingCol < 0) return;
+                    if (pendingAge++ > 64) { ClearPending(); return; }
+                }
                 if (avatar == null || avatar.Player == null || hall.LevelModel == null) return;
-                Magicka.Levels.SpawnPoint entry = state.Level.NextSceneSpawnPoint;
-                bool upper = entry.Equals(Upper);
-                if (!upper && !entry.Equals(Lower)) { seen.Target = hall; return; } // checkpoint "move"
-                int row = avatar.Player.ID, col = upper ? 2 : 0;
+                int row = avatar.Player.ID, useCol = restored ? 0 : pendingCol;
                 Matrix start, move;
-                if (row < 0 || row >= 4 || !hall.TryGetLocator(Marks[row,col],out start) ||
-                    !hall.TryGetLocator(Marks[row,col+1],out move)) return;
+                if (row < 0 || row >= 4 || !hall.TryGetLocator(Marks[row,useCol],out start) ||
+                    !hall.TryGetLocator(Marks[row,useCol+1],out move))
+                {
+                    if (!restored) ClearPending();
+                    return;
+                }
                 Vector3 path = move.Translation - start.Translation;
-                Vector3 p = avatar.Position - start.Translation;
-                // ChangeScene publishes its room before placing the party.
-                if (!(Math.Abs(p.Y) < 3f && p.X*p.X+p.Z*p.Z < 81f &&
+                Vector3 p = avatar.Position - (restored ? move.Translation : start.Translation);
+                if (!(Math.Abs(p.Y) < 3f && p.X*p.X+p.Z*p.Z < (restored ? .25f : 81f) &&
                     path.X*path.X+path.Z*path.Z > 1f)) return;
-                seen.Target = hall;
-                if (!avatar.IsInAEvent && (previous == null || !Object.ReferenceEquals(previous.Level,state.Level) ||
-                    !String.Equals(previous.Name,upper ? "ru_s3" : "ru_s1",StringComparison.OrdinalIgnoreCase))) return;
+                if (!restored && !avatar.IsInAEvent && !pendingOriginOk) { ClearPending(); return; }
+                // A render tick or an AvatarMove can precede a controller reset.
+                // Confirm a return on the first playable tick, before mouse input.
+                if (!restored && useCol != 0 && (!input || avatar.IsInAEvent)) pendingAge = 0;
+                else if (!restored) ClearPending();
+                Matrix mage;
+                if (bridge && useCol == 4 && hall.TryGetLocator(-2088821622,out mage)) // spawn_mage
+                {
+                    Vector3 aisle = mage.Translation - move.Translation;
+                    if (aisle.X*aisle.X + aisle.Z*aisle.Z > 1f) path = aisle;
+                }
                 sYaw = (float)Math.Atan2(path.X,path.Z);
                 sPitch = -.07f;
                 sHaveYaw = true;
+            }
+        }
+
+        // Chapters 11-12 continue the campaign with scripted walks and
+        // checkpoints in scenes whose placement names are not part of the
+        // RuinGate pair table. Snap only when the authored transition places
+        // the local player; free look, cutscenes and manual turns are left
+        // alone. The names below are the stock 1.10.4.2 locator hashes.
+        private static class LateArrival
+        {
+            private const int PendingLimit = 300;
+            private static readonly Magicka.Levels.SpawnPoint RuinSecret =
+                new Magicka.Levels.SpawnPoint("ru_s3s","start",true);
+            private static readonly Magicka.Levels.SpawnPoint RuinArmy =
+                new Magicka.Levels.SpawnPoint("ru_s4","start",true);
+            private static readonly Magicka.Levels.SpawnPoint RuinSmithBack =
+                new Magicka.Levels.SpawnPoint("ru_s4","back",true);
+            private static readonly Magicka.Levels.SpawnPoint RuinLava =
+                new Magicka.Levels.SpawnPoint("ru_s5","start",true);
+            // Action.Read lowercases XML strings before ChangeScene hashes the scene.
+            private static readonly Magicka.Levels.SpawnPoint RuinDragon =
+                new Magicka.Levels.SpawnPoint("ru_s6bf","start",true);
+            private static readonly Magicka.Levels.SpawnPoint EndWorldStart =
+                new Magicka.Levels.SpawnPoint("ew2_s2","start",true);
+            private static readonly int[] Start = { -1584551588, -1584486052, -1584682660, -1584617124 };
+            private static readonly int[] Move = { 1245816229, 1245816230, 1245816231, 1245816232 };
+            private static readonly int[] Back = { -26046273, -26046274, -26046275, -26046276 };
+            private static readonly int[] MoveBack = { 1168049843, 1168049842, 1168049841, 1168049840 };
+            private static readonly int[] Checkpoint = { 1606428828, -732223332, 1224091804, -1114560356 };
+            private static readonly int[] MoveAfterVlad = { 1246864852, 1246799316, 1246733780, 1246668244 };
+            private const int SpawnFvladSecond = 614231053; // ru_s4 south-east room
+            private const int LightSaber = -312035914; // ru_s5 first crossing target
+            private const int FafnirSpawn = -1549268187;
+            private const int GrimnirAim = 1265708006;
+            private const int AssaturSpawn = 1225042353;
+            private static readonly WeakReference seen = new WeakReference(null);
+            private static volatile WeakReference checkpoint;
+            private static Magicka.Levels.GameScene pendingScene;
+            private static int pendingKind = -1;
+            private static int pendingAge;
+
+            private static bool NameIs(string value, string expected)
+            {
+                return String.Equals(value, expected, StringComparison.OrdinalIgnoreCase);
+            }
+
+            private static void ClearPending()
+            {
+                pendingScene = null;
+                pendingKind = -1;
+                pendingAge = 0;
+            }
+
+            internal static void MarkCheckpoint(Magicka.Levels.GameScene hall)
+            {
+                ClearPending();
+                checkpoint = hall != null &&
+                    (NameIs(hall.Name,"ru_s4") || NameIs(hall.Name,"ru_s5") ||
+                     NameIs(hall.Name,"ru_s6BF") || NameIs(hall.Name,"ew2_s1") ||
+                     NameIs(hall.Name,"ew2_s2")) ? new WeakReference(hall) : null;
+            }
+
+            private static int Rule(PlayState state, Magicka.Levels.GameScene hall,
+                Magicka.Levels.GameScene previous)
+            {
+                if (previous == null || !Object.ReferenceEquals(previous.Level,state.Level))
+                    return -1;
+                Magicka.Levels.SpawnPoint entry = state.Level.NextSceneSpawnPoint;
+                string name = hall.Name, origin = previous.Name;
+                if (NameIs(name,"ru_s3s") && entry.Equals(RuinSecret) &&
+                    NameIs(origin,"ru_s3")) return 0;
+                if (NameIs(name,"ru_s4") && entry.Equals(RuinArmy) &&
+                    NameIs(origin,"ru_s2")) return 1;
+                if (NameIs(name,"ru_s4") && entry.Equals(RuinSmithBack) &&
+                    NameIs(origin,"ru_s4s")) return 2;
+                if (NameIs(name,"ru_s5") && entry.Equals(RuinLava) &&
+                    NameIs(origin,"ru_s4")) return 3;
+                if (NameIs(name,"ru_s6BF") && entry.Equals(RuinDragon) &&
+                    NameIs(origin,"ru_s5")) return 4;
+                if (NameIs(name,"ew2_s2") && entry.Equals(EndWorldStart) &&
+                    NameIs(origin,"ew2_s1")) return 5;
+                return -1;
+            }
+
+            private static void Aim(Vector3 eye, Vector3 target, float pitch)
+            {
+                float dx = target.X - eye.X, dz = target.Z - eye.Z;
+                if (!(dx*dx + dz*dz > .0001f)) return;
+                sYaw = (float)Math.Atan2(dx, dz);
+                sPitch = pitch;
+                sHaveYaw = true;
+            }
+
+            private static bool Enter(Avatar avatar, Magicka.Levels.GameScene hall, int kind)
+            {
+                int row = avatar.Player.ID;
+                if (row < 0 || row >= 4) return true;
+                if (kind == 5)
+                {
+                    Matrix start, target;
+                    if (!hall.TryGetLocator(Start[row],out start) ||
+                        !hall.TryGetLocator(AssaturSpawn,out target)) return true;
+                    Vector3 relStart = avatar.Position - start.Translation;
+                    if (!(Math.Abs(relStart.Y) < 3f && relStart.X*relStart.X + relStart.Z*relStart.Z < 16f)) return false;
+                    Aim(avatar.Position,target.Translation,.08f);
+                    return true;
+                }
+                bool back = kind == 2;
+                int[] from = back ? Back : Start;
+                int[] to = back ? MoveBack : Move;
+                Matrix a, b;
+                if (!hall.TryGetLocator(from[row],out a) ||
+                    !hall.TryGetLocator(to[row],out b)) return true;
+                Vector3 path = b.Translation - a.Translation;
+                float length2 = path.X*path.X + path.Z*path.Z;
+                if (!(length2 > 1f)) return true;
+                Vector3 rel = avatar.Position - a.Translation;
+                if (Math.Abs(rel.Y) >= 3f) return false;
+                float t = (rel.X*path.X + rel.Z*path.Z) / length2;
+                if (t < -.5f || t > 1.5f) return false;
+                float cx = rel.X - path.X*t, cz = rel.Z - path.Z*t;
+                if (cx*cx + cz*cz > 6.25f) return false;
+                sYaw = (float)Math.Atan2(path.X,path.Z);
+                sPitch = -.07f;
+                sHaveYaw = true;
+                return true;
+            }
+
+            private static bool Restore(Avatar avatar, Magicka.Levels.GameScene hall)
+            {
+                int row = avatar.Player.ID;
+                if (row < 0 || row >= 4) return true;
+                string name = hall.Name;
+                int spawnId, targetId;
+                if (NameIs(name,"ru_s4") || NameIs(name,"ru_s5")) spawnId = Checkpoint[row];
+                else if (NameIs(name,"ru_s6BF")) spawnId = Move[row];
+                else if (NameIs(name,"ew2_s1")) spawnId = MoveAfterVlad[row];
+                else if (NameIs(name,"ew2_s2")) spawnId = Start[row];
+                else return true;
+                Matrix spawn;
+                if (!hall.TryGetLocator(spawnId,out spawn)) return true;
+                Vector3 rel = avatar.Position - spawn.Translation;
+                if (!(Math.Abs(rel.Y) < 3f && rel.X*rel.X + rel.Z*rel.Z < 1f)) return false;
+                if (NameIs(name,"ru_s4")) targetId = SpawnFvladSecond;
+                else if (NameIs(name,"ru_s5")) targetId = LightSaber;
+                else if (NameIs(name,"ru_s6BF")) targetId = FafnirSpawn;
+                else if (NameIs(name,"ew2_s1")) targetId = GrimnirAim;
+                else targetId = AssaturSpawn;
+                Matrix target;
+                if (!hall.TryGetLocator(targetId,out target)) return true;
+                Aim(avatar.Position,target.Translation,NameIs(name,"ew2_s2") ? .08f : -.07f);
+                return true;
+            }
+
+            // Called after RuinGate from both the input tick and CameraPose.
+            // Recording the previous scene is harmless when no late-scene
+            // transition starts; only a matching authored origin creates a
+            // pending snap.
+            internal static void Arrive(PlayState state, Avatar avatar, bool input)
+            {
+                if (state == null || state.Level == null) return;
+                Magicka.Levels.GameScene hall = state.Level.CurrentScene;
+                if (hall == null || state.Level.Busy) return;
+                Magicka.Levels.GameScene previous = seen.Target as Magicka.Levels.GameScene;
+                WeakReference reference = checkpoint;
+                bool restored = reference != null && Object.ReferenceEquals(reference.Target,hall);
+                if (!restored) checkpoint = null;
+                bool changed = !Object.ReferenceEquals(hall,previous);
+                if (changed)
+                {
+                    seen.Target = hall;
+                    ClearPending();
+                    if (!restored)
+                    {
+                        int kind = state.GameType == GameType.Campaign ? Rule(state,hall,previous) : -1;
+                        if (kind >= 0)
+                        {
+                            pendingScene = hall;
+                            pendingKind = kind;
+                            pendingAge = 0;
+                        }
+                    }
+                }
+                if (state.IsInCutscene) return;
+                if (restored)
+                {
+                    if (avatar == null || avatar.Player == null || hall.LevelModel == null) return;
+                    if (Restore(avatar,hall))
+                    {
+                        checkpoint = null;
+                        ClearPending();
+                    }
+                    else if (++pendingAge > PendingLimit)
+                    {
+                        checkpoint = null;
+                        ClearPending();
+                    }
+                    return;
+                }
+                if (pendingScene != hall || pendingKind < 0) return;
+                if (state.GameType != GameType.Campaign || ++pendingAge > PendingLimit)
+                {
+                    ClearPending();
+                    return;
+                }
+                if (avatar == null || avatar.Player == null || hall.LevelModel == null) return;
+                if (Enter(avatar,hall,pendingKind))
+                {
+                    if (pendingKind == 2 && (!input || avatar.IsInAEvent)) pendingAge = 0;
+                    else ClearPending();
+                }
             }
         }
 
@@ -4030,6 +4548,7 @@ namespace MagickaFirstPerson
                 sDialTick = false;
                 object controller = source;
                 PlayState current = GameStateManager.Instance.CurrentState as PlayState;
+                ArmorPause.Observe(controller,current,true);
                 PrepareOpeningView(controller, current);
                 // TryGetPlayer deliberately rejects cutscenes. Do not treat that
                 // temporary rejection as loss of the player: RestoreBindings and
@@ -4148,9 +4667,10 @@ namespace MagickaFirstPerson
                 }
 
                 SpireView.Resume(current, avatar);
-                RuinGate.Arrive(current,avatar);
+                RuinGate.Arrive(current,avatar,true);
+                LateArrival.Arrive(current,avatar,true);
                 sInputAllowedAtStart = true;
-                sGripped = avatar.IsGripped || (DialProfile && avatar.IsEntangled);
+                sGripped = avatar.IsGripped || (FpsLayout && avatar.IsEntangled);
                 sChantingMagick = avatar.ChantingMagick;
                 sCaptureMouse = true;
                 int dx, dy;
@@ -4182,6 +4702,7 @@ namespace MagickaFirstPerson
         {
             try
             {
+                ArmorPause.Observe(source,GameStateManager.Instance.CurrentState as PlayState,false);
                 sSemanticCanDrive = false;
                 if (!sEnabled)
                 {
@@ -4240,9 +4761,13 @@ namespace MagickaFirstPerson
                 if (sButtonRoute)
                 {
                     if (DialProfile) ConfirmFavorite(avatar,deltaSeconds);
+                    else if (V2Profile) AfterV2Input(avatar,deltaSeconds);
+                    else if (V3Profile) AfterV3Input(avatar,deltaSeconds);
                     // Native Move consumed V when the reticle was on an active
                     // target. A miss can still use the nearby rack or lever.
-                    if (sButtons.UseFallback && !avatar.Chanting && !avatar.IsFocused)
+                    bool useFallback = V3Profile ? sV3Buttons.UseFallback :
+                        V2Profile ? sV2Buttons.UseFallback : sButtons.UseFallback;
+                    if (useFallback && !avatar.Chanting && !avatar.IsFocused)
                         avatar.Action();
                     int cursor = sCursor == null ? 0 : Convert.ToInt32(sCursor.GetValue(Game.Instance));
                     bool usable = sCursorActive != null && (bool)sCursorActive.GetValue(Game.Instance);
@@ -4274,14 +4799,18 @@ namespace MagickaFirstPerson
                 avatar.MouseMoveStop();
                 sHandsMovementAmount = movement.LengthSquared();
                 MouseState mouse = Game.Instance.MouseState;
-                sHandsCasting = sButtonRoute ? sButtons.Casting :
+                sHandsCasting = sButtonRoute ? (V3Profile ? sV3Buttons.Casting :
+                    V2Profile ? sV2Buttons.Casting : sButtons.Casting) :
                     (sSwapCastMoveButtons ? mouse.LeftButton : mouse.RightButton)
                     == ButtonState.Pressed;
-                sHandsAttacking = sButtonRoute ? sButtons.Attacking :
+                sHandsAttacking = sButtonRoute ? (V3Profile ? sV3Buttons.Attacking :
+                    V2Profile ? sV2Buttons.Attacking : sButtons.Attacking) :
                     keys.IsKeyDown(Keys.LeftShift) &&
                     (sSwapCastMoveButtons ? mouse.RightButton : mouse.LeftButton)
                     == ButtonState.Pressed;
                 sDrawActive = true;
+                try { ThawNotice = V3Profile ? null : WheelRecipe.Thaw(avatar); }
+                catch (Exception) { ThawNotice = null; }
                 if (sRecipeTurn || Recipe != null)
                 {
                     try
@@ -4478,6 +5007,15 @@ namespace MagickaFirstPerson
             private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
             private delegate Magicka.Network.NetworkState ReadMode();
             private static GungnirGlow current;
+            private static bool saberFailed;
+            private const int BladeHash = -1466287289; // GetHashCodeCustom("lightsaber_blade")
+            private readonly bool saber;
+            private readonly Vector3 bladeBase, bladeTip;
+
+            internal static bool IsSaber(GameItem item)
+            {
+                return item != null && String.Equals(item.Name, "weapon_light_saber", StringComparison.OrdinalIgnoreCase);
+            }
             private static bool failed;
             private readonly WeakReference weapon;
             private readonly ReadMode mode;
@@ -4502,7 +5040,7 @@ namespace MagickaFirstPerson
 
             // Convert the viewmodel socket and shaft into the world camera's
             // projection. Do not retain world coordinates across camera turns.
-            private static bool AtGrip(GameItem item, Camera camera, out Matrix aligned)
+            private bool AtGrip(GameItem item, Camera camera, out Matrix aligned)
             {
                 aligned = Matrix.Identity;
                 Matrix grip;
@@ -4519,6 +5057,26 @@ namespace MagickaFirstPerson
                 if (!(scale > .1f && scale < 6f && right.LengthSquared() > .001f)) return false;
                 right.Normalize();
                 Vector3 up = Vector3.Cross(right, look);
+                if (saber)
+                {
+                    // This grip is the complete hilt transform, including the
+                    // item axis, magnification and the current stroke. Keep
+                    // both projected endpoints and the native ignition curve.
+                    Vector3 a = Vector3.Transform(bladeBase, grip);
+                    Vector3 b = Vector3.Transform(bladeTip, grip);
+                    if (!(a.Z < -.40f && b.Z < -.40f && a.Z > -12f && b.Z > -12f)) return false;
+                    Vector3 d = b - a;
+                    const float depth = .46f;
+                    Vector3 start = camera.Position + ((right * a.X + up * a.Y) * scale - look * a.Z) * depth;
+                    Vector3 axis = ((right * d.X + up * d.Y) * scale - look * d.Z) * depth;
+                    if (!(axis.LengthSquared() > .001f)) return false;
+                    Vector3 unit = Vector3.Normalize(axis);
+                    aligned = Matrix.CreateWorld(start, unit, Math.Abs(Vector3.Dot(unit, up)) < .95f ? up : right);
+                    // Lightsaber_blade uses -Z=.625 with an axial offset of
+                    // +/-.625. The particle system transforms that entire span.
+                    aligned.Forward = axis / 1.25f;
+                    return true;
+                }
                 Vector3 p = grip.Translation + grip.Up * .18f;
                 if (!(p.Z < -.28f && p.Z > -4f)) return false;
                 Vector3 origin = camera.Position + ((right * p.X + up * p.Y) * (scale / -p.Z) + look) * .85f;
@@ -4535,6 +5093,17 @@ namespace MagickaFirstPerson
                 mode = read;
                 normal = emitter;
                 close = (ContinuousEmitter)typeof(object).GetMethod("MemberwiseClone", Hidden).Invoke(emitter, null);
+                saber = IsSaber(item);
+                if (saber)
+                {
+                    bladeBase = (Vector3)typeof(GameItem).GetField("mEffect0Pos", Hidden).GetValue(item);
+                    bladeTip = (Vector3)typeof(GameItem).GetField("mEffect1Pos", Hidden).GetValue(item);
+                    Scale("mParticlesPerSecond", .16f);
+                    Scale("mSizeStartMin", .24f); Scale("mSizeStartMax", .24f);
+                    Scale("mSizeEndMin", .24f); Scale("mSizeEndMax", .24f);
+                    Scale("mAlphaMin", .65f); Scale("mAlphaMax", .65f);
+                    return;
+                }
                 Scale("mParticlesPerSecond", .048f); // 120/s, six live at 50 ms
                 Scale("mPositionZOffset", .10f);
                 Scale("mSizeStartMin", .22f); Scale("mSizeStartMax", .22f);
@@ -4554,23 +5123,37 @@ namespace MagickaFirstPerson
             private static bool Equipped(GameItem item, Avatar player)
             {
                 return item != null && item.Attached && Object.ReferenceEquals(item.Owner, player) &&
-                    String.Equals(item.Name, "weapon_gungnr", StringComparison.OrdinalIgnoreCase) &&
+                    (IsSaber(item) || String.Equals(item.Name, "weapon_gungnr", StringComparison.OrdinalIgnoreCase)) &&
                     Object.ReferenceEquals(item, FirstPersonMod.Research.Hands.NativeGeometryProbe.EquippedItem(player, 0));
             }
 
             internal static void Bind(Avatar player)
             {
-                if (failed) return;
+                bool blade = false;
                 try
                 {
                     GameItem item = FirstPersonMod.Research.Hands.NativeGeometryProbe.EquippedItem(player, 0);
-                    // The original hides the model during flight, well before
-                    // the first nonzero key at 0.5 s. Bind once per throw.
-                    if (item == null || item.Visible || !Equipped(item, player)) return;
+                    blade = IsSaber(item);
+                    // The spear is hidden during flight. The saber is visible
+                    // and has an independent, persistent item effect.
+                    if (item == null || item.Visible != blade || (blade ? saberFailed : failed) ||
+                        !Equipped(item, player)) return;
                     Magicka.Graphics.EffectManager manager = Magicka.Graphics.EffectManager.Instance;
-                    if (current != null && Object.ReferenceEquals(current.weapon.Target, item) &&
+                    if (current != null && current.saber == blade && Object.ReferenceEquals(current.weapon.Target, item) &&
                         manager.IsActive(ref current.token)) return;
-                    Magicka.Graphics.VisualEffectReference id = (Magicka.Graphics.VisualEffectReference)
+                    Magicka.Graphics.VisualEffectReference id;
+                    if (blade)
+                    {
+                        // Item.Update pairs these arrays by index. Never touch
+                        // the strike effect, enchantment particles or other items.
+                        int[] names = (int[])typeof(GameItem).GetField("mEffects", Hidden).GetValue(item);
+                        Magicka.Graphics.VisualEffectReference[] refs = (Magicka.Graphics.VisualEffectReference[])
+                            typeof(GameItem).GetField("mVisualEffects", Hidden).GetValue(item);
+                        int slot = names == null ? -1 : Array.IndexOf(names, BladeHash);
+                        if (slot < 0 || refs == null || slot >= refs.Length) return;
+                        id = refs[slot];
+                    }
+                    else id = (Magicka.Graphics.VisualEffectReference)
                         typeof(GameItem).GetField("mPassiveAbilityEffect", Hidden).GetValue(item);
                     VisualEffect[] pool = (VisualEffect[])manager.GetType().GetField("mEffects", Hidden).GetValue(manager);
                     if (id.ID < 0 || id.ID >= pool.Length || id.Hash == 0 || !manager.IsActive(ref id)) return;
@@ -4579,14 +5162,15 @@ namespace MagickaFirstPerson
                     ReadMode read = (ReadMode)Delegate.CreateDelegate(typeof(ReadMode),
                         network.GetProperty("Instance").GetValue(null, null), network.GetProperty("State").GetGetMethod());
                     if (read() != Magicka.Network.NetworkState.Offline) return;
-                    int hash = (int)game.GetType("Magicka.Helper").GetMethod("GetHashCodeCustom")
+                    int hash = blade ? BladeHash :
+                        (int)game.GetType("Magicka.Helper").GetMethod("GetHashCodeCustom")
                         .Invoke(null, new object[] { "gungner" });
                     VisualEffect template;
                     if (!manager.TryGetEffect(hash, out template) || template.Emitters == null ||
                         template.Emitters.Count != 1 || !Object.ReferenceEquals(template.Emitters, pool[id.ID].Emitters)) return;
                     ContinuousEmitter spark = template.Emitters[0] as ContinuousEmitter;
-                    if (spark == null || (byte)typeof(ContinuousEmitter).GetField("mParticle", Hidden).GetValue(spark) != 0 ||
-                        !(bool)typeof(ContinuousEmitter).GetField("mHSV", Hidden).GetValue(spark)) return;
+                    if (spark == null || (byte)typeof(ContinuousEmitter).GetField("mParticle", Hidden).GetValue(spark) != (blade ? 42 : 0) ||
+                        (bool)typeof(ContinuousEmitter).GetField("mHSV", Hidden).GetValue(spark) == blade) return;
                     GungnirGlow instance = new GungnirGlow(item, read, spark);
                     instance.token = id;
                     ParticleEmitterCollection local = new ParticleEmitterCollection();
@@ -4597,14 +5181,18 @@ namespace MagickaFirstPerson
                     pool[id.ID] = (VisualEffect)copy;
                     current = instance;
                 }
-                catch (Exception error) { failed = true; LogError(error); }
+                catch (Exception error)
+                {
+                    if (blade) saberFailed = true; else failed = true;
+                    LogError(error);
+                }
             }
 
             public void Update(float dt, float prev, float now, float time, float last, ref Matrix pose, ref Matrix oldPose)
             {
                 GameItem item = weapon.Target as GameItem;
                 if (current == this && RenderActive && sRemapped && sSavedCamera != null &&
-                    sAvatar != null && !sAvatar.Dead && Equipped(item, sAvatar) &&
+                    sAvatar != null && !sAvatar.Dead && saber == IsSaber(item) && Equipped(item, sAvatar) &&
                     mode() == Magicka.Network.NetworkState.Offline &&
                     Vector3.DistanceSquared(pose.Translation, sSavedCamera.Position) < 9f)
                 {
@@ -4614,7 +5202,7 @@ namespace MagickaFirstPerson
                         Matrix previous = aligned;
                         close.Update(dt, prev, now, time, last, ref aligned, ref previous);
                     }
-                    else close.Update(dt, prev, now, time, last, ref pose, ref oldPose);
+                    else if (!saber) close.Update(dt, prev, now, time, last, ref pose, ref oldPose);
                     return;
                 }
                 normal.Update(dt, prev, now, time, last, ref pose, ref oldPose);
@@ -4749,7 +5337,8 @@ namespace MagickaFirstPerson
                     (fpsCamera.LockInput || fpsCamera.TargetEntity != null)))
                     FrameCutscene(state, fpsCamera, ref position, deltaTime, ref shot);
                 SpireView.Frame(state, ref position, ref shot, deltaTime);
-                RuinGate.Arrive(state,sAvatar);
+                RuinGate.Arrive(state,sAvatar,false);
+                LateArrival.Arrive(state,sAvatar,false);
                 float cp = (float)Math.Cos(sPitch);
                 Vector3 look = new Vector3((float)Math.Sin(sYaw) * cp,
                     (float)Math.Sin(sPitch), (float)Math.Cos(sYaw) * cp);

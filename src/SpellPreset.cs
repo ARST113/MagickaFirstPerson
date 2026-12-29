@@ -63,6 +63,13 @@ namespace MagickaFirstPerson
         // On a blocked cooldown wait without submitting an action to the game.
         internal int Next(int actual, float dt, bool allowed, bool manual, int readyMask)
         {
+            return Next(actual,dt,allowed,manual,readyMask,false);
+        }
+
+        // A quick charge still emits at most one element per native Update.
+        // CanCast and the exact post-input snapshot remain mandatory.
+        internal int Next(int actual, float dt, bool allowed, bool manual, int readyMask, bool nativePace)
+        {
             if (!Active) return -1;
             if (!allowed || manual || waiting || actual != Expected || !(dt >= 0f && dt <= .25f))
             {
@@ -73,7 +80,7 @@ namespace MagickaFirstPerson
             elapsed += dt;
             int action = actions[step];
             // Space distinct inputs by 1/15 s. Repeats must clear the 125 ms cooldown.
-            float gap = step == 0 ? 0f : actions[step-1] == action ? 2f/15f : 1f/15f;
+            float gap = nativePace || step == 0 ? 0f : actions[step-1] == action ? 2f/15f : 1f/15f;
             if (elapsed + .000001f < gap) return -1;
             if ((readyMask & (1 << action)) == 0)
             {

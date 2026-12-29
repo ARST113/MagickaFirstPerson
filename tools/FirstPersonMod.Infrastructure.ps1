@@ -1,29 +1,30 @@
-# Shared D:-only temporary storage and an exclusive build/stage/validation lock.
+# Per-checkout temporary storage and an exclusive build/stage/validation lock.
 # The lock file is intentionally persistent: releasing only closes the handle,
 # so a process can never delete a lock that another process has acquired.
 
-$script:ModTempDirectory = 'D:\SteamLibrary\steamapps\common\Magicka\FirstPersonMod\research\live_qa_mcp\tmp'
-$script:ModBuildStageLockPath = 'D:\SteamLibrary\steamapps\common\Magicka\FirstPersonMod\research\live_qa_mcp\build-stage.lock'
+$script:ModCheckout = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$script:ModTempDirectory = Join-Path $script:ModCheckout 'research\live_qa_mcp\tmp'
+$script:ModBuildStageLockPath = Join-Path $script:ModCheckout 'research\live_qa_mcp\build-stage.lock'
 
-function Assert-ModDOnlyPath {
+function Assert-ModCheckoutPath {
     [CmdletBinding()]
     param([Parameter(Mandatory=$true)][string]$Path)
 
     $fullPath = [IO.Path]::GetFullPath($Path)
-    if ([IO.Path]::GetPathRoot($fullPath) -ne 'D:\') {
-        throw "Refusing to use a path outside D: for FirstPersonMod infrastructure: $fullPath"
+    if (!$fullPath.StartsWith($script:ModCheckout.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Expected a temporary path under the current mod checkout. Got $fullPath"
     }
     return $fullPath
 }
 
-function Assert-ModDOnlyDirectory {
+function Assert-ModCheckoutDirectory {
     [CmdletBinding()]
     param([Parameter(Mandatory=$true)][string]$Path)
 
-    $fullPath = Assert-ModDOnlyPath -Path $Path
+    $fullPath = Assert-ModCheckoutPath -Path $Path
     if (Test-Path -LiteralPath $fullPath) {
         if (-not (Test-Path -LiteralPath $fullPath -PathType Container)) {
-            throw "Expected a directory on D:, found a file: $fullPath"
+            throw "Expected a directory, found a file: $fullPath"
         }
         return $fullPath
     }
@@ -32,13 +33,13 @@ function Assert-ModDOnlyDirectory {
     # not race between a separate existence check and directory creation.
     [IO.Directory]::CreateDirectory($fullPath) | Out-Null
     if (-not (Test-Path -LiteralPath $fullPath -PathType Container)) {
-        throw "Failed to create directory on D: $fullPath"
+        throw "Failed to create directory $fullPath"
     }
     return $fullPath
 }
 
 function Initialize-ModTempDirectory {
-    $tempDirectory = Assert-ModDOnlyDirectory -Path $script:ModTempDirectory
+    $tempDirectory = Assert-ModCheckoutDirectory -Path $script:ModTempDirectory
     $env:TEMP = $tempDirectory
     $env:TMP = $tempDirectory
     $env:TMPDIR = $tempDirectory
@@ -48,8 +49,8 @@ function Enter-ModBuildLock {
     [CmdletBinding()]
     param([string]$LockPath = $script:ModBuildStageLockPath)
 
-    $fullPath = Assert-ModDOnlyPath -Path $LockPath
-    [void](Assert-ModDOnlyDirectory -Path ([IO.Path]::GetDirectoryName($fullPath)))
+    $fullPath = Assert-ModCheckoutPath -Path $LockPath
+    [void](Assert-ModCheckoutDirectory -Path ([IO.Path]::GetDirectoryName($fullPath)))
     try {
         $stream = [IO.File]::Open(
             $fullPath,

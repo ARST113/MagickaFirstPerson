@@ -26,7 +26,7 @@ namespace MagickaFirstPerson
         {
             get
             {
-                return LayeredSpells && unchecked((uint)(Environment.TickCount-sNoticeAt))<1650u
+                return (LayeredSpells || V2Profile || V3Profile) && unchecked((uint)(Environment.TickCount-sNoticeAt))<1650u
                     ? sNotice : null;
             }
         }
@@ -69,6 +69,11 @@ namespace MagickaFirstPerson
                 a.Player.InputQueue.Count!=0 || a.CurrentSpell!=null || a.CastType!=CastType.None)
                 return "Дождитесь конца действия";
             if (!WheelRecipe.MayPrepare(a,needed)) return "Эти стихии пока недоступны";
+            return UnsafeElements(a,needed);
+        }
+
+        private static string UnsafeElements(Avatar a, Elements needed)
+        {
             if ((needed & Elements.Lightning)!=0 && a.HasStatus(StatusEffects.Wet) &&
                 !a.HasPassiveAbility(Item.PassiveAbilities.WetLightning)) return "Молния опасна, пока вы мокрые";
             if ((needed & Elements.Fire)!=0 && a.HasStatus(StatusEffects.Greased))

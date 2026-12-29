@@ -84,6 +84,8 @@ namespace MagickaFirstPerson
         private const string RuinsArmyDigest = "F20B9CBB54F6058F5E5E4793CDA53A2C1A7BF4E08E83ABC864CFAFC254AFE06B";
         private const string RuinsSmith = "Content/Levels/Ruins/ru_s4s.xnb";
         private const string RuinsSmithDigest = "B9ED56B919B31ABAD95B8FCE994B1567E90427939EC8E4BBAFF64ABF70BBD5F0";
+        private const string RuinsMagma = "Content/Levels/Ruins/ru_s5.xnb";
+        private const string RuinsMagmaDigest = "2A5B6561DDD33CA70F8937FD6E161E2090E8D55C4FED3A8EBF2E8843B0CE9AC0";
         private const string RuinsDragon = "Content/Levels/Ruins/ru_s6BF.xnb";
         private const string RuinsDragonDigest = "627919ACBC9F32B6BFB832F9C642FC5E54DB8B30461436C8BFF9086AE439F044";
         private static readonly int[] Wall = {14,2, 28,2, 98,4, 407,4, 623,6};
@@ -205,6 +207,7 @@ namespace MagickaFirstPerson
             new SceneLayout("ru_s3s",true,RuinsHexagon,RuinsHexagonDigest),
             new SceneLayout("ru_s4",true,RuinsArmy,RuinsArmyDigest),
             new SceneLayout("ru_s4s",true,RuinsSmith,RuinsSmithDigest),
+            new SceneLayout("ru_s5",true,RuinsMagma,RuinsMagmaDigest),
             new SceneLayout("ru_s6BF",true,RuinsDragon,RuinsDragonDigest)
         };
 
@@ -2280,6 +2283,11 @@ namespace MagickaFirstPerson
             if (model == RuinsSmith)
             {
                 surfaces = ForgeRoom(scene);
+                return;
+            }
+            if (model == RuinsMagma)
+            {
+                surfaces = MagmaCavern(scene);
                 return;
             }
             if (model == RuinsDragon)
