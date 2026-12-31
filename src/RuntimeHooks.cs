@@ -146,7 +146,8 @@ namespace MagickaFirstPerson
                         "Lightning", "Arcane", "Earth", "Fire", "Boost",
                         "Shift", "Block", "Inventory" };
                     Keys[] keys = { Keys.D1, Keys.D2, Keys.D3, Keys.D4, Keys.Q,
-                        Keys.E, Keys.R, Keys.F, Keys.G, Keys.LeftShift,
+                        Keys.E, Keys.R, normalized == "fps_v3" ? RuntimeHooks.V3FireKey : Keys.F,
+                        Keys.G, Keys.LeftShift,
                         Keys.LeftControl, Keys.Tab };
                     for (int i = 0; i < names.Length; ++i)
                         SetKey(controller, bindings, actions, setKey, names[i], keys[i]);
@@ -163,7 +164,7 @@ namespace MagickaFirstPerson
                 SetKey(controller, bindings, actions, setKey, "Shield", Keys.E);
                 SetKey(controller, bindings, actions, setKey, "Cold", Keys.R);
                 SetKey(controller, bindings, actions, setKey, "Arcane", Keys.C);
-                SetKey(controller, bindings, actions, setKey, "Earth", Keys.V);
+                SetKey(controller, bindings, actions, setKey, "Earth", Keys.B);
                 SetKey(controller, bindings, actions, setKey, "Fire", Keys.F);
                 SetKey(controller, bindings, actions, setKey, "Boost", Keys.G);
                 if (normalized == "fps_5button")
@@ -400,7 +401,8 @@ namespace MagickaFirstPerson
         // from behind the FPS camera. The replacement combat HUD owns it.
         public static bool HideLocalWorldHud(object owner)
         {
-            return sRenderActive && sRemapped && owner != null && Object.ReferenceEquals(owner, HudAvatar);
+            return sRenderActive && sRemapped && owner != null &&
+                Object.ReferenceEquals(owner, HudAvatar) && OwnsView(sAvatar);
         }
 
         // A self-owned speech bubble projects the wizard's head from inside
@@ -544,7 +546,7 @@ namespace MagickaFirstPerson
         }
 
         private static volatile bool sGripped, sChantingMagick;
-        internal static bool EscapePrompt { get { return sGripped; } }
+        internal static bool EscapePrompt { get { return sGrabView || sGripped; } }
         internal static bool MagickPrompt { get { return sChantingMagick; } }
 
         // The native atlas only has a space bar and gamepad icons. The FPS
@@ -655,11 +657,17 @@ namespace MagickaFirstPerson
                 source == null || !Object.ReferenceEquals(source, sAvatar) ||
                 target == null || target.ID != -1929426305 || target.InteractType != InteractType.Examine)
                 return point;
+            return DoorSurface(point,source);
+        }
+
+        private static Vector3 DoorSurface(Vector3 point, Avatar source)
+        {
+            if (Vector3.DistanceSquared(point, new Vector3(55.9402f, .7521f, 3.0022f)) > .000001f)
+                return point;
             PlayState state = source.PlayState;
             if (source.Dead || state == null || !state.Initialized || state.IsPaused || state.IsInCutscene ||
                 state.Level == null || state.Level.Busy || state.Level.CurrentScene == null ||
                 !String.Equals(state.Level.CurrentScene.Name, "sw_s4", StringComparison.OrdinalIgnoreCase) ||
-                Vector3.DistanceSquared(point, new Vector3(55.9402f, .7521f, 3.0022f)) > .000001f ||
                 !SpireView.Local()) return point;
 
             // Stock collision mesh 6, triangles 2368-2369. Exterior side only.
@@ -671,11 +679,25 @@ namespace MagickaFirstPerson
 
         // A trigger sphere can enclose the eye even after a 180 degree turn.
         // Filter candidates before the picker ranks them, not the HUD strings.
+        // Avatar.FindInteractable(false) accepts the avatar capsule or the
+        // locator radius in XZ. The long aiming ray alone must not highlight
+        // an unreachable object, or let it mask a closer usable target.
+        internal static bool TriggerInReach(Vector3 origin, Vector3 point, float body, float radius)
+        {
+            float x = point.X-origin.X, z = point.Z-origin.Z;
+            float d = x*x+z*z;
+            return d <= body*body || d <= radius*radius;
+        }
+
         private static bool sRearTrigger;
         public static float TriggerDistance(Vector3 point, Segment ray, object controller, float radius)
         {
+            bool local = sButtonRoute && sRemapped && Object.ReferenceEquals(controller, sController);
+            if (local && sAvatar != null && sCaptureMouse && RenderActive &&
+                !TriggerInReach(sAvatar.Position, DoorSurface(point,sAvatar), sAvatar.Capsule.Radius, radius))
+                return float.PositiveInfinity;
             float d = JigLibX.Geometry.Distance.PointSegmentDistanceSq(point, ray);
-            if (sButtonRoute && sRemapped && Object.ReferenceEquals(controller, sController) &&
+            if (local &&
                 !(V3Profile ? sV3Buttons.UsePressed : V2Profile ? sV2Buttons.UsePressed : sButtons.UsePressed) &&
                 d <= radius * radius &&
                 (point.X - ray.Origin.X) * ray.Delta.X +
@@ -840,7 +862,7 @@ namespace MagickaFirstPerson
             if (!sEnabled || !sRemapped || String.IsNullOrEmpty(text)) return animation;
             if (text.IndexOf(" G") >= 0) animation &= ~0x4000;
             if (!FpsLayout) return animation;
-            if (animation == 1 && text.IndexOf(" V") >= 0) return 0;
+            if (animation == 1 && text.IndexOf(" " + InteractionLabel) >= 0) return 0;
             if (animation == 0x10000 && (text.IndexOf("ЛКМ") >= 0 || text.IndexOf("ПКМ") >= 0 ||
                 text.IndexOf("LMB") >= 0 || text.IndexOf("RMB") >= 0)) return 0;
             if (Swapped) animation &= ~(0x0800 | 0x1000);
@@ -867,19 +889,16 @@ namespace MagickaFirstPerson
                 return "Stand close to the rope and cut it with your sword using " +
                     (Swapped ? "RMB" : "LMB") + ".";
             if (animation == 1 && text.IndexOf("стойку") >= 0)
-                return "Подойдите к оружейной стойке и нажмите V, чтобы взять посох и меч.";
+                return "Подойдите к оружейной стойке и нажмите " + InteractionLabel + ", чтобы взять посох и меч.";
             if (animation == 1 && text.IndexOf("rack", StringComparison.OrdinalIgnoreCase) >= 0)
-                return "Walk up to the weapon rack and press V to take your staff and sword.";
+                return "Walk up to the weapon rack and press " + InteractionLabel + " to take your staff and sword.";
             if (V2Profile && animation == (0x400 | 0x2000) && text.IndexOf("промокла") >= 0)
                 return "Промокли? Нажмите F, затем СКМ. На сухой мантии огонь опасен.";
             if (animation == (0x400 | 0x2000) && text.IndexOf("промокла") >= 0)
-                return "Мантия промокла. Нажмите F, затем C, чтобы высохнуть перед разрядом молнии. Если уже высохли, огонь подожжёт мантию.";
+                return "Мантия промокла. Нажмите " + (V3Profile ? V3HintKeys.FireLabel + ", затем СКМ" : "F, затем C") + ", чтобы высохнуть перед разрядом молнии. Если уже высохли, огонь подожжёт мантию.";
             if (animation == 0x2000)
             {
-                if (V2Profile) return text;
-                if (V3Profile)
-                    return text.Replace("средняя кнопка мыши", "C")
-                        .Replace("Middle Mouse Button", "C");
+                if (V2Profile || V3Profile) return text;
                 return text.Replace("средняя кнопка мыши", "C или средняя кнопка мыши")
                     .Replace("Middle Mouse Button", "C or Middle Mouse Button");
             }
@@ -1011,12 +1030,13 @@ namespace MagickaFirstPerson
                 if (keys == "E1Q")
                 {
                     required |= Elements.Cold | Elements.Fire;
-                    return "E14QF";
+                    return V3Profile ? "E14Q" + V3HintKeys.FireLabel : "E14QF";
                 }
                 // The newest matching slot wins. Place another fire/cold
                 // before water to preserve the earlier standalone element.
-                return keys.Replace("T", keys.IndexOf('F') >= 0 ? "F1" : "1F")
+                keys = keys.Replace("T", keys.IndexOf('F') >= 0 ? "F1" : "1F")
                            .Replace("I", keys.IndexOf('4') >= 0 ? "41" : "14");
+                return V3Profile && V3HintKeys.InteractOnF ? keys.Replace('F','B') : keys;
             }
 
             internal static bool MayPrepare(Avatar avatar, Elements required)
@@ -1150,7 +1170,7 @@ namespace MagickaFirstPerson
             {
                 return !lost && Game.Instance.Focused && sEnabled && V3Profile && Swapped == swapped &&
                     !sRestorePending && source != null && Object.ReferenceEquals(source,controller) &&
-                    !IsBindingCaptureActive(source) && !Game.Instance.KeyboardState.IsKeyDown(Keys.F8) &&
+                    !IsBindingCaptureActive(source) && !CameraRig.SwitchDown(Game.Instance.KeyboardState) &&
                     ps != null && ps.Initialized && !ps.IsInCutscene && ps.Level != null && !ps.Level.Busy &&
                     Object.ReferenceEquals(state,ps) && Object.ReferenceEquals(owner.PlayState,ps) &&
                     room != null && Object.ReferenceEquals(room,ps.Level.CurrentScene) &&
@@ -1192,7 +1212,7 @@ namespace MagickaFirstPerson
                         // A tentative handoff must be confirmed by this tick's AfterInput.
                         if (ps == null || (!ps.IsPaused && (!before ||
                             !Game.Instance.KeyboardState.IsKeyDown(Keys.Escape)))) return;
-                        if (sV3Op != 3 || sV3Pending != 0 || sV3Plan.Target != 0x41118 ||
+                        if (sChainFlight || sV3Op != 3 || sV3Pending != 0 || sV3Plan.Target != 0x41118 ||
                             sV3Plan.Step == 0 || sV3Plan.Awaiting || sV3Owner == null ||
                             !Object.ReferenceEquals(sAvatar,sV3Owner) || sControlHelp || sGripped) return;
                         lost = false;
@@ -1285,7 +1305,7 @@ namespace MagickaFirstPerson
             bool primary = sSwapCastMoveButtons ? right : left;
             bool secondary = sSwapCastMoveButtons ? left : right;
             bool self = mouse.MiddleButton == ButtonState.Pressed || keys.IsKeyDown(Keys.C);
-            bool use = keys.IsKeyDown(Keys.V);
+            bool use = keys.IsKeyDown(InteractionKey);
             bool shift = keys.IsKeyDown(Keys.LeftShift);
             bool area = DialProfile && (keys.IsKeyDown(Keys.Z) ||
                 mouse.XButton2 == ButtonState.Pressed);
@@ -1384,18 +1404,31 @@ namespace MagickaFirstPerson
         private static int sRenderProbeNonblackCount;
         private static System.Collections.ArrayList sRenderProbeRegions;
         private static bool sConfigLoaded;
-        private static bool sInputDiagnostics = true;
+        private static bool sInputDiagnostics;
+        private static readonly bool sTestBridge = Environment.GetEnvironmentVariable("MAGICKA_FPS_TEST_BRIDGE") == "1";
         private static int sLastInputDiagnosticTick;
 
         private static float sEnclosureEmissive = 0.3f;
-        private static bool sSkipLegalNotice = true;
+        private static bool sSkipLegalNotice;
         private static bool sSuppressAnimationPush;
         internal static float EnclosureEmissive { get { return sEnclosureEmissive; } }
-        public static bool HandsEnabled { get { return sEnabled && sShowHands && sDrawActive; } }
-        internal static bool HandsRenderAllowed { get { return sEnabled && sShowHands && sRenderActive; } }
+        public static bool HandsEnabled { get { return HudEnabled && sShowHands && !sShoulderVisible; } }
+        internal static bool HandsRenderAllowed { get { return sEnabled && sShowHands && sRenderActive && !sShoulderVisible; } }
 
         // SemanticBridge owns the CLR2-safe protocol and pipe implementation.
         // RuntimeHooks supplies only private FPS state and native input points.
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        private static volatile int sGameMouseWindow;
+        private static bool OwnsMouseWindow()
+        {
+            // Focused is a cached WinForms value. Recheck the live HWND on
+            // both threads at the point where a warp or a delta is used.
+            int window = sGameMouseWindow;
+            return window != 0 && Game.Instance.Focused && GetForegroundWindow().ToInt32()==window;
+        }
 
         // Game.Draw owns XNA's mouse polling. The logic thread must never poll
         // or warp the same cursor concurrently with that snapshot. Draw's
@@ -1405,25 +1438,39 @@ namespace MagickaFirstPerson
             RenderFrameStarted();
             try
             {
+                // Magicka is x86. Read the XNA Form handle on its owning thread.
+                sGameMouseWindow = Game.Instance.Window.Handle.ToInt32();
                 sRenderMouse = Mouse.GetState();
                 Microsoft.Xna.Framework.Rectangle client = Game.Instance.Window.ClientBounds;
-                bool active = sCaptureMouse && Game.Instance.Focused &&
-                    client.Width >= 200 && client.Height >= 200;
+                // Game.Focused is cached by the last Update. The other Magicka
+                // window may already be in front before the next Draw runs.
+                bool active = sCaptureMouse && client.Width >= 200 && client.Height >= 200 &&
+                    OwnsMouseWindow();
                 sMouseCenterX = client.Width / 2;
                 sMouseCenterY = client.Height / 2;
-                bool acquire = sRelativeMouse.Sample(sRenderMouse.X, sRenderMouse.Y,
-                    sMouseCenterX, sMouseCenterY, active);
+                bool acquire = sRelativeMouse.SampleFrame(sRenderMouse.X, sRenderMouse.Y,
+                    sMouseCenterX, sMouseCenterY, client.X, client.Y, active, Environment.TickCount);
                 if (!active) return;
+                if (!sCaptureMouse || !OwnsMouseWindow())
+                {
+                    sRelativeMouse.Sample(0,0,0,0,false);
+                    return;
+                }
                 Mouse.SetPosition(sMouseCenterX, sMouseCenterY);
-                // One readback only when acquiring/resizing measures the actual
-                // XNA coordinate after DPI conversion or cursor clipping.
+                // Confirm the new monitor's effective centre during acquisition.
                 if (acquire)
                 {
                     MouseState centered = Mouse.GetState();
-                    sRelativeMouse.SetRecenterResult(centered.X, centered.Y);
+                    if (sCaptureMouse && OwnsMouseWindow())
+                        sRelativeMouse.SetRecenterResult(centered.X, centered.Y);
+                    else sRelativeMouse.Sample(0,0,0,0,false);
                 }
             }
-            catch (Exception error) { LogError(error); }
+            catch (Exception error)
+            {
+                sRelativeMouse.Sample(0,0,0,0,false);
+                LogError(error);
+            }
         }
 
         public static MouseState RenderMouseState() { return sRenderMouse; }
@@ -1521,7 +1568,10 @@ namespace MagickaFirstPerson
         {
             if (body == null) return;
             object owner = sAuthorityBody;
-            if (sSuppressAnimationPush && owner != null && Object.ReferenceEquals(owner, body)) return;
+            // In a party both copies play the same native attack action,
+            // including the short step attached to the third-person clip.
+            if (sSuppressAnimationPush && owner != null && Object.ReferenceEquals(owner, body) &&
+                SpireView.Local()) return;
             if (sAdditionalForce == null)
                 sAdditionalForce = body.GetType().GetProperty("AdditionalForce",
                     BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
@@ -1675,7 +1725,7 @@ namespace MagickaFirstPerson
         public static void NativeMouseWarp(int x, int y, object controller)
         {
             if (sEnabled && sRemapped && Object.ReferenceEquals(controller, sController)) return;
-            Mouse.SetPosition(x, y);
+            if (OwnsMouseWindow()) Mouse.SetPosition(x, y);
         }
         public static void BeforeSceneRender(Scene scene, DataChannel channel)
         {
@@ -1694,7 +1744,7 @@ namespace MagickaFirstPerson
             }
             catch (Exception error) { LogError(error); }
         }
-        public static bool HudEnabled { get { return sEnabled && sDrawActive; } }
+        public static bool HudEnabled { get { return sEnabled && (sDrawActive || sBackgroundView); } }
         // True while the FPS camera pose is applied, including cutscenes and
         // object interaction; render bridges key off this, not locomotion.
         public static bool RenderActive { get { return sEnabled && sRenderActive; } }
@@ -1702,6 +1752,10 @@ namespace MagickaFirstPerson
         public static float ViewPitch { get { return sPitch; } }
         public static float HandsMovementAmount { get { return sHandsMovementAmount; } }
         public static bool HandsCasting { get { return sHandsCasting; } }
+        internal static bool HandsSelfCasting
+        {
+            get { return sHandsCasting && V3Profile && sV3Buttons.Query(false, 9, 0); }
+        }
         public static bool HandsAttacking { get { return sHandsAttacking; } }
 
         private static void RenderFrameStarted()
@@ -2208,8 +2262,9 @@ namespace MagickaFirstPerson
         // continue down the original path.
         public static bool HideThirdPersonBody(object character)
         {
-            return sEnabled && sRemapped && sAvatar != null &&
-                Object.ReferenceEquals(character, sAvatar) && !sMineFallView;
+            return sEnabled && sRemapped && !sMineFallView && !sShoulderVisible &&
+                (Game.Instance.Focused || sBackgroundView) &&
+                Object.ReferenceEquals(character, sAvatar) && OwnsView(sAvatar) && !sAvatar.Dead;
         }
 
         // Pickable.Update runs on the logic thread. Do not base the choice
@@ -2220,8 +2275,9 @@ namespace MagickaFirstPerson
             Magicka.GameLogic.Entities.Items.Item item =
                 candidate as Magicka.GameLogic.Entities.Items.Item;
             Avatar actor = sAvatar;
-            if (item == null || actor == null || !sEnabled || !sRemapped ||
-                !sRenderActive || actor.Dead || !item.Attached || item.AnimationDetached)
+            if (item == null || actor == null || !sEnabled || !sRemapped || sShoulderVisible ||
+                !sRenderActive || actor.Dead || !item.Attached || item.AnimationDetached ||
+                !OwnsView(actor) || !Object.ReferenceEquals(item.Owner,actor))
                 return false;
             return Object.ReferenceEquals(item, FirstPersonMod.Research.Hands.NativeGeometryProbe.EquippedItem(actor,0)) ||
                 Object.ReferenceEquals(item, FirstPersonMod.Research.Hands.NativeGeometryProbe.EquippedItem(actor,1));
@@ -2442,7 +2498,7 @@ namespace MagickaFirstPerson
 
         private static bool LocalThunder(ISpellCaster caster, Magicka.Network.NetworkState mode)
         {
-            if (mode != Magicka.Network.NetworkState.Offline || !RenderActive ||
+            if (sShoulderVisible || mode != Magicka.Network.NetworkState.Offline || !RenderActive ||
                 !sDrawActive || !sRemapped || sSavedCamera == null || sAvatar == null ||
                 !Object.ReferenceEquals(caster, sAvatar) || sAvatar.Dead) return false;
             PlayState state = GameStateManager.Instance.CurrentState as PlayState;
@@ -2754,8 +2810,8 @@ namespace MagickaFirstPerson
         {
             origin = direction = Vector3.Zero;
             Avatar actor = sAvatar;
-            if (actor == null || !Object.ReferenceEquals(caster,actor) ||
-                !sRemapped || !RenderActive || !sDrawActive || actor.Dead) return false;
+            if (sShoulderVisible || actor == null || !Object.ReferenceEquals(caster,actor) ||
+                !sRemapped || !RenderActive || !HudEnabled || actor.Dead) return false;
             Vector2 ray = Vector2.Zero;
             bool anchored = sShowHands &&
                 FirstPersonMod.Research.Hands.NativeHandsCandidate.TryTip(actor,out ray);
@@ -2952,13 +3008,13 @@ namespace MagickaFirstPerson
         private static float sSemanticLookPitch;
 
         internal static bool SemanticEnabled { get { return sEnabled; } }
-        internal static bool SemanticHandsEnabled { get { return sEnabled && sShowHands; } }
+        internal static bool SemanticHandsEnabled { get { return sEnabled && sShowHands && !sShoulderVisible; } }
         internal static bool SemanticRemapped { get { return sRemapped; } }
         internal static float ViewFov { get { return sFov; } }
 
         internal static void SetSemanticEnabled(bool enabled)
         {
-            sEnabled = enabled;
+            SelectView(enabled ? ViewMode.FirstPerson : ViewMode.Classic);
             if (!enabled)
             {
                 sDrawActive = false;
@@ -3122,6 +3178,10 @@ namespace MagickaFirstPerson
                         (value == "1" || value.ToLowerInvariant() == "true");
                     else if (key == "input_diagnostics") sInputDiagnostics =
                         (value == "1" || value.ToLowerInvariant() == "true");
+                    else if (key == "fps_v3_spell_chain") sChainEnabled =
+                        (value == "1" || value.ToLowerInvariant() == "true");
+                    else if (key == "fps_v3_interact_f") V3HintKeys.InteractOnF =
+                        (value == "1" || value.ToLowerInvariant() == "true");
                     else if (key == "swap_cast_move_buttons") sSwapCastMoveButtons =
                         (value == "1" || value.ToLowerInvariant() == "true");
                     else if (key == "v2_side_buttons") sV2SideButtons =
@@ -3157,6 +3217,8 @@ namespace MagickaFirstPerson
                             sJump.VerticalImpulse = number;
                     }
                 }
+                if (Environment.GetEnvironmentVariable("MAGICKA_SPELL_CHAIN") == "1")
+                    sChainEnabled = true;
             }
             catch (Exception error) { LogError(error); }
         }
@@ -3179,9 +3241,12 @@ namespace MagickaFirstPerson
                 BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
             if (playerProperty == null) return false;
             Player player = playerProperty.GetValue(controller, null) as Player;
-            if (player == null || !player.Playing) return false;
+            if (player == null || !player.Playing || player.IsNetworkGamer ||
+                ViewController == null || !Object.ReferenceEquals(ViewController.GetValue(player,null),controller))
+                return false;
             avatar = player.Avatar;
-            return avatar != null && !avatar.Dead;
+            return avatar != null && !avatar.Dead && Object.ReferenceEquals(avatar.Player,player) &&
+                Object.ReferenceEquals(avatar.PlayState,playState);
         }
 
         // Existing game UI can stay open over an active PlayState. Do not
@@ -3273,6 +3338,12 @@ namespace MagickaFirstPerson
             // Clear the prior command before any native setter sees the stop.
             sAuthorityMovement = Vector3.Zero;
             if (avatar == null) return;
+            if (avatar.Player == null || avatar.Player.IsNetworkGamer ||
+                !Object.ReferenceEquals(avatar.Player.Avatar,avatar))
+            {
+                sAuthorityBody = null;
+                return;
+            }
             // AvatarMove can outlive EndCutscene while input is still limited.
             // Its previous tick's command must reach physics before the next
             // Avatar.Update. Respect the same event guard as UpdateMouseDirection.
@@ -3353,6 +3424,8 @@ namespace MagickaFirstPerson
             }
             sRemapped = false;
             sMineFallView = false;
+            sBackgroundView = false;
+            ResetViewArm();
             sAuthorityBody = null;
             if (!sRestorePending) sController = null;
             sAvatar = null;
@@ -4382,7 +4455,12 @@ namespace MagickaFirstPerson
 
             internal static bool Local()
             {
-                if (failed || Game.Instance.PlayerCount != 1) return false;
+                return Game.Instance.PlayerCount == 1 && Mode() == Magicka.Network.NetworkState.Offline;
+            }
+
+            internal static Magicka.Network.NetworkState Mode()
+            {
+                if (failed) return (Magicka.Network.NetworkState)(-1);
                 if (mode == null)
                 {
                     try
@@ -4391,9 +4469,9 @@ namespace MagickaFirstPerson
                         mode = (ReadMode)Delegate.CreateDelegate(typeof(ReadMode),
                             net.GetProperty("Instance").GetValue(null, null), net.GetProperty("State").GetGetMethod());
                     }
-                    catch (Exception e) { failed = true; LogError(e); return false; }
+                    catch (Exception e) { failed = true; LogError(e); return (Magicka.Network.NetworkState)(-1); }
                 }
-                return mode() == Magicka.Network.NetworkState.Offline;
+                return mode();
             }
 
             private static bool Near(Vector3 p, bool afterVlad)
@@ -4537,9 +4615,12 @@ namespace MagickaFirstPerson
             const float deltaSecondsForSemantic = 1f / 60f;
             try
             {
-                SemanticBridge.Start();
-                SemanticBridge.Pump();
                 LoadConfig();
+                if (sTestBridge)
+                {
+                    SemanticBridge.Start();
+                    SemanticBridge.Pump();
+                }
                 sInputAllowedAtStart = false;
                 sReadyName = 0;
                 sRecipeTurn = false;
@@ -4554,9 +4635,12 @@ namespace MagickaFirstPerson
                 // temporary rejection as loss of the player: RestoreBindings and
                 // StopMovement would cancel scripted movement and FPS camera.
                 if (ShouldPreserveCutsceneView(current != null && current.IsInCutscene,
-                    sEnabled, sRemapped, sAvatar != null && !sAvatar.Dead,
+                    sEnabled, sRemapped, OwnsView(sAvatar) && !sAvatar.Dead &&
+                    Object.ReferenceEquals(current,sAvatar.PlayState),
                     controller == sController || controller == null))
                 {
+                    sBackgroundView = false;
+                    ResetViewArm();
                     float heading;
                     if (!current.IsPaused && current.Level != null && current.Level.CurrentScene != null &&
                         String.Equals(current.Level.CurrentScene.Name,"wc_s2",StringComparison.OrdinalIgnoreCase) &&
@@ -4596,12 +4680,12 @@ namespace MagickaFirstPerson
 
                 KeyboardState keys = Game.Instance.KeyboardState;
                 bool allowed = !IsGameplayInputBlocked(avatar) && !IsBindingCaptureActive(controller);
-                bool toggle = keys.IsKeyDown(Keys.F8);
-                if (allowed && toggle && !sTogglePressed)
+                if (CameraRig.Change(keys,allowed && OwnsMouseWindow(),ref sTogglePressed))
                 {
-                    sEnabled = !sEnabled;
+                    sCaptureMouse = false;
+                    sRelativeMouse.Sample(0,0,0,0,false);
+                    SelectView(CameraRig.Next(SelectedView));
                 }
-                sTogglePressed = toggle;
                 bool handsToggle = keys.IsKeyDown(Keys.F9);
                 if (allowed && handsToggle && !sHandsTogglePressed)
                     sShowHands = !sShowHands;
@@ -4634,9 +4718,25 @@ namespace MagickaFirstPerson
                     SemanticBridge.TickInput(deltaSecondsForSemantic);
                     return;
                 }
+                if (sAvatar != null && !Object.ReferenceEquals(sAvatar,avatar))
+                {
+                    // A respawn or a hand-off may replace the actor on the same
+                    // controller without an intervening empty input tick.
+                    sAuthorityBody = null;
+                    sHaveYaw = false;
+                    ResetViewArm();
+                    ResetButtons();
+                    sRelativeMouse.Sample(0,0,0,0,false);
+                }
                 sAvatar = avatar;
+                // A background co-op window is a passive observer. Keep the
+                // view and HUD alive, but let the blocked-input branch clear
+                // movement, button edges, cursor capture and semantic commands.
+                sBackgroundView = !Game.Instance.Focused && Cooperative(current);
                 if (!allowed)
                 {
+                    if (sBackgroundView) InitializeViewHeading(avatar);
+                    PrepareArm(avatar);
                     ResetButtons();
                     sHelpKey = keys.IsKeyDown(Keys.F1);
                     sAuthorityBody = null;
@@ -4651,20 +4751,7 @@ namespace MagickaFirstPerson
                     SemanticBridge.TickInput(deltaSecondsForSemantic);
                     return;
                 }
-                if (!sHaveYaw)
-                {
-                    Vector3 look = avatar.Direction;
-                    if (look.X * look.X + look.Z * look.Z < 0.0001f)
-                        look = Vector3.Forward;
-                    sYaw = (float)Math.Atan2(look.X, look.Z);
-                    if (sPausedAvatar != null && Object.ReferenceEquals(sPausedAvatar.Target, avatar))
-                    {
-                        sYaw = sPausedYaw;
-                        sPitch = sPausedPitch;
-                    }
-                    sPausedAvatar = null;
-                    sHaveYaw = true;
-                }
+                InitializeViewHeading(avatar);
 
                 SpireView.Resume(current, avatar);
                 RuinGate.Arrive(current,avatar,true);
@@ -4672,10 +4759,11 @@ namespace MagickaFirstPerson
                 sInputAllowedAtStart = true;
                 sGripped = avatar.IsGripped || (FpsLayout && avatar.IsEntangled);
                 sChantingMagick = avatar.ChantingMagick;
-                sCaptureMouse = true;
+                sCaptureMouse = OwnsMouseWindow();
                 int dx, dy;
-                sRelativeMouse.Consume(out dx, out dy);
+                sRelativeMouse.ConsumeFrame(sCaptureMouse && OwnsMouseWindow(),Environment.TickCount,out dx,out dy);
                 PollActions(keys, avatar, ref dx, ref dy);
+                if (!OwnsMouseWindow()) dx = dy = 0;
                 sYaw -= dx * sSensitivity;
                 sYaw = MathHelper.WrapAngle(sYaw);
                 sPitch = MathHelper.Clamp(sPitch - dy * sSensitivity, -1.32f, 1.32f);
@@ -4686,6 +4774,7 @@ namespace MagickaFirstPerson
                 // mDesiredInputDirection so movement and aiming agree immediately.
                 SemanticBridge.TickInput(deltaSecondsForSemantic);
                 ApplySemanticLookToView();
+                PrepareArm(avatar);
                 // Native spell states read this separately from locomotion.
                 // The original UpdateMouseDirection mixed both responsibilities.
                 if (sDesiredInputDirection == null)
@@ -4763,7 +4852,7 @@ namespace MagickaFirstPerson
                     if (DialProfile) ConfirmFavorite(avatar,deltaSeconds);
                     else if (V2Profile) AfterV2Input(avatar,deltaSeconds);
                     else if (V3Profile) AfterV3Input(avatar,deltaSeconds);
-                    // Native Move consumed V when the reticle was on an active
+                    // Native Move consumed Use when the reticle was on an active
                     // target. A miss can still use the nearby rack or lever.
                     bool useFallback = V3Profile ? sV3Buttons.UseFallback :
                         V2Profile ? sV2Buttons.UseFallback : sButtons.UseFallback;
@@ -4839,12 +4928,12 @@ namespace MagickaFirstPerson
                             SetAuthority(avatar, movement);
                             movementProperty.SetValue(body, movement, null);
                         }
-                        // Movement setter replaces DesiredDirection with movement:
-                        // restore camera yaw AFTER movement to permit strafing.
+                        // Movement setter writes DesiredDirection first. Restore
+                        // the aim or the co-op walk heading after that setter.
                         PropertyInfo direction = body.GetType().GetProperty("DesiredDirection",
                             BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
                         if (direction != null && direction.CanWrite)
-                            direction.SetValue(body, forward, null);
+                            direction.SetValue(body, BodyFacing(avatar,movement,forward), null);
                     }
                 }
                 // Zero movement has already been submitted above. Calling
@@ -4979,7 +5068,7 @@ namespace MagickaFirstPerson
             public void Update(float dt, float prev, float now, float time, float last, ref Matrix pose, ref Matrix oldPose)
             {
                 ContinuousEmitter emitter = normal;
-                if (current == this && RenderActive && sRemapped && sSavedCamera != null &&
+                if (current == this && !sShoulderVisible && RenderActive && sRemapped && sSavedCamera != null &&
                     sAvatar != null && !sAvatar.Dead && Object.ReferenceEquals(owner.Target, sAvatar) &&
                     mode() == Magicka.Network.NetworkState.Offline)
                 {
@@ -5191,7 +5280,7 @@ namespace MagickaFirstPerson
             public void Update(float dt, float prev, float now, float time, float last, ref Matrix pose, ref Matrix oldPose)
             {
                 GameItem item = weapon.Target as GameItem;
-                if (current == this && RenderActive && sRemapped && sSavedCamera != null &&
+                if (current == this && !sShoulderVisible && RenderActive && sRemapped && sSavedCamera != null &&
                     sAvatar != null && !sAvatar.Dead && saber == IsSaber(item) && Equipped(item, sAvatar) &&
                     mode() == Magicka.Network.NetworkState.Offline &&
                     Vector3.DistanceSquared(pose.Translation, sSavedCamera.Position) < 9f)
@@ -5275,9 +5364,10 @@ namespace MagickaFirstPerson
                 if (sSavedCamera != null && !Object.ReferenceEquals(camera, sSavedCamera))
                     sSavedCamera = null;
                 PlayState state = GameStateManager.Instance.CurrentState as PlayState;
-                if (!sEnabled || !sRemapped || sAvatar == null || state == null ||
+                if (!sEnabled || !sRemapped || !OwnsView(sAvatar) || state == null ||
+                    !Object.ReferenceEquals(sAvatar.PlayState,state) ||
                     state.Camera != camera || state.IsPaused ||
-                    !Game.Instance.Focused || sAvatar.Dead)
+                    (!Game.Instance.Focused && !sBackgroundView) || sAvatar.Dead)
                 {
                     if (Object.ReferenceEquals(camera, sSavedCamera))
                     {
@@ -5291,6 +5381,7 @@ namespace MagickaFirstPerson
                         sSavedCamera = null;
                     }
                     sMineFallView = false;
+                    sBackgroundView = false;
                     sDrawActive = false;
                     sRenderActive = false;
                     return;
@@ -5342,6 +5433,11 @@ namespace MagickaFirstPerson
                 float cp = (float)Math.Cos(sPitch);
                 Vector3 look = new Vector3((float)Math.Sin(sYaw) * cp,
                     (float)Math.Sin(sPitch), (float)Math.Cos(sYaw) * cp);
+                if (sShoulderVisible && shot == Vector3.Zero && !state.IsInCutscene)
+                {
+                    position += sArmOffset;
+                    look = sGrabView ? CameraRig.GrabLook(sArmOffset) : CameraRig.Converge(look,sArmOffset);
+                }
                 camera.Position = position;
                 camera.Direction = shot == Vector3.Zero ? look : shot;
                 camera.Up = Vector3.Up;

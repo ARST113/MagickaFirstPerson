@@ -10,6 +10,20 @@ using Microsoft.Xna.Framework.Input;
 
 namespace MagickaFirstPerson
 {
+    // Magicka empties SpellQueue as soon as the cast begins. Remember the
+    // intent until release so a held heal cannot turn into a ground strike.
+    internal enum WheelPress { Up, Area, Self, QuickHeal }
+    internal static class CastWheel
+    {
+        internal static WheelPress Read(WheelPress held, bool down, bool area, int queue)
+        {
+            if (!down) return WheelPress.Up;
+            if (held != WheelPress.Up) return held;
+            if (area) return WheelPress.Area;
+            return queue == 0 ? WheelPress.QuickHeal : WheelPress.Self;
+        }
+    }
+
     // fps_v3: direct native element keys, a contextual recipe hint with
     // hold-Shift completion, one-key armor/heal/sword charge and N as the
     // primary attack / repeat-last key. No cards, deck, wheel selection or
@@ -26,24 +40,34 @@ namespace MagickaFirstPerson
 
         private static readonly List<V3HintItem> sV3Hints = new List<V3HintItem>();
         private static readonly V2Buttons sV3Buttons = new V2Buttons();
+        private static WheelPress sV3WheelPress;
+        private static bool HealingHeld()
+        {
+            return Game.Instance.KeyboardState.IsKeyDown(Keys.X) || sV3WheelPress == WheelPress.QuickHeal;
+        }
         private static SpellPreset sV3Plan = new SpellPreset();
         private static readonly SpellPreset sV3HintProbe = new SpellPreset();
         private const int V3MaxPlan = 24;
         private static readonly int[] sV3HintActions = new int[V3MaxPlan];
         private static readonly int[] sV3HintSnaps = new int[V3MaxPlan + 1];
         private static readonly string[] sV3KeyNames = { "1", "2", "3", "4", "Q", "E", "R", "F" };
+        private static string V3KeyName(int action)
+        {
+            return action == 7 ? V3HintKeys.FireLabel : sV3KeyNames[action];
+        }
         private static readonly string[] sV3ElementNames = {
             "Вода", "Жизнь", "Щит", "Холод", "Молния", "Волшебство", "Земля", "Огонь"
         };
 
         private static int sV3HintSteps;
+        private static string sV3HintSequence;
         private static int sV3HintTarget;
         private static int sV3HintPlanTarget = -1;
         private static int sV3HintChoice = -1;
         // 0 idle, 1 clue, 2 heal, 3 armor, 4 sword charge, 5 thaw, 6 N attack/repeat,
-        // 7 J strong beam (build only; the player holds RMB).
-        private static int sV3Op;
-        // 1 self cast, 2 primary, 3 forward. Virtual action for the next native tick.
+        // 7 J strong beam (build only; the player holds RMB), 8 area.
+        private static int sV3Op, sChainConfirmations;
+        // 1 self cast, 2 primary, 3 forward, 4 area. Next native tick only.
         private static int sV3Pending;
         private static bool sV3HealCast;
         private static float sV3Dt = 1f / 60f;
@@ -113,6 +137,8 @@ namespace MagickaFirstPerson
 
         private static void CancelV3Plan()
         {
+            if (sChainFlight) sChainPress.Stop();
+            sChainFlight = false;
             sV3Plan.Cancel();
             sV3Op = 0;
             sV3Pending = 0;
@@ -126,6 +152,8 @@ namespace MagickaFirstPerson
 
         private static void ResetV3()
         {
+            ResetChain();
+            sV3WheelPress = WheelPress.Up;
             CancelV3Feed();
             CancelV3Plan();
             sV3NSource = null;
@@ -180,6 +208,9 @@ namespace MagickaFirstPerson
             bool complete = sV3HintProbe.Complete;
             sV3HintProbe.Cancel();
             if (!complete || steps == 0) return false;
+            string[] keys = new string[steps];
+            for (int i = 0; i < steps; ++i) keys[i] = V3KeyName(sV3HintActions[i]);
+            sV3HintSequence = String.Join(" ", keys);
             sV3HintSteps = steps;
             sV3HintTarget = packed;
             sV3HintPlanTarget = packed;
@@ -195,8 +226,7 @@ namespace MagickaFirstPerson
 
         private static void UpdateV3HintList(Avatar a)
         {
-            if (a == null || a.Player == null || a.Player.IsNetworkGamer ||
-                a.PlayState == null || !SpireView.Local())
+            if (!LocalRecipes(a))
             {
                 sV3Hints.Clear();
                 sV3HintCacheValid = false;
@@ -356,8 +386,8 @@ namespace MagickaFirstPerson
 
         private static string ShieldTip(Avatar a)
         {
-            return a.IsSolidSelfShielded ? "Снять броню и щит   3, C   затем ещё раз   3, C" :
-                "Сначала снимите щит   3, затем C";
+            return a.IsSolidSelfShielded ? "Снять броню и щит   3, СКМ   затем ещё раз   3, СКМ" :
+                "Сначала снимите щит   3, затем СКМ";
         }
 
         private static bool V3CanThaw(Avatar a)
@@ -379,11 +409,11 @@ namespace MagickaFirstPerson
                 V3Hint = !V3CanThaw(a) ? "Заморозка   ·   Дождитесь оттаивания" :
                     a.SpellQueue.Count == 0 || sV3Op == 5 ?
                     "Оттаять   Удерживайте X   ·   Возможен урон" :
-                    "Оттаять   C   ·   Возможен урон";
+                    "Оттаять   СКМ   ·   Возможен урон";
                 return;
             }
             if ((a.IsSelfShielded || a.IsSolidSelfShielded) &&
-                Game.Instance.KeyboardState.IsKeyDown(Keys.X))
+                HealingHeld())
             {
                 V3Hint = ShieldTip(a);
                 return;
@@ -392,6 +422,11 @@ namespace MagickaFirstPerson
             {
                 V3Hint = V3ArmorHit(a) ? "Броня прервана   ·   После удара нажмите Z" :
                     "Z   ·   Продолжить набор брони";
+                return;
+            }
+            if (sChainFlight)
+            {
+                V3Hint = null;
                 return;
             }
             if (sV3Op == 4)
@@ -436,26 +471,28 @@ namespace MagickaFirstPerson
             if (step < 0)
                 text = hint.Name + "   ·   Сначала освободите очередь";
             else if (step == 0)
-            {
-                // Use the same keys that Shift will emit, including freeze/thaw.
-                string[] keys = new string[sV3HintSteps];
-                for (int i = 0; i < keys.Length; ++i) keys[i] = sV3KeyNames[sV3HintActions[i]];
-                text = hint.Name + "   " + String.Join(" ", keys) + "   ·   Удерживайте Shift";
-            }
+                text = hint.Name + "   ·   Удерживайте левый Shift";
             else if (step == V3MaxPlan)
             {
                 string apply = hint.Type > 0 ? "G — применить магику" :
                     hint.Type == -1 ? (Swapped ? "Удерживайте ЛКМ" : "Удерживайте ПКМ") :
                     hint.Type == -2 ? (Swapped ? "ПКМ — зарядить оружие" : "ЛКМ — зарядить оружие") :
-                    hint.Type == -4 ? "Удерживайте C" : "C — на себя";
+                    hint.Type == -4 ? "Держите СКМ" : "СКМ — на себя";
                 text = hint.Name + "   ·   " + apply;
             }
             else
             {
                 int action = sV3HintActions[step];
-                text = hint.Name + "   ·   " + sV3KeyNames[action] + " (" + sV3ElementNames[action] +
+                text = hint.Name + "   ·   " + V3KeyName(action) + " (" + sV3ElementNames[action] +
                     ")   ·   Осталось " + (sV3HintSteps - step) + "   ·   Shift — добрать";
             }
+            // Hold the entire formula on screen after Shift is released.
+            // For an independently completed manual spell, never borrow
+            // the keystrokes of a different recipe selected with H.
+            string sequence = hint.Packed == sV3HintPlanTarget ? sV3HintSequence :
+                V3HintKeys.ForPacked(hint.Packed);
+            if (!String.IsNullOrEmpty(sequence) && step >= 0)
+                text += "\n" + sequence + "    ·    " + V3HintKeys.Ingredients(hint.Packed);
             sV3CaptionStep = step;
             sV3CaptionType = hint.Type;
             sV3CaptionTarget = hint.Packed;
@@ -531,10 +568,10 @@ namespace MagickaFirstPerson
                 Notice("Набор недоступен");
                 return false;
             }
-            if (!SpireView.Local() || a.PlayState == null || a.PlayState.Level == null ||
+            if (!LocalRecipes(a) || a.PlayState.Level == null ||
                 a.PlayState.Level.Busy || a.PlayState.Level.CurrentScene == null)
             {
-                Notice("Заклинания доступны в одиночной игре");
+                Notice("Быстрый набор пока недоступен");
                 return false;
             }
             if (!sV3Plan.Start(target, actual))
@@ -596,7 +633,7 @@ namespace MagickaFirstPerson
         // matching hand, no queued Z and no virtual button during recoil.
         private static void PollV3Armor(Avatar a, bool other, ref bool zEdge)
         {
-            if (sV3Op != 3) return;
+            if (sV3Op != 3 || sChainFlight) return;
             if (sV3ArmorPlayer == null || !Object.ReferenceEquals(sV3ArmorPlayer, a.Player) ||
                 !Object.ReferenceEquals(sV3Owner, a) || !Object.ReferenceEquals(a.Player.Avatar, a))
             {
@@ -611,7 +648,7 @@ namespace MagickaFirstPerson
             Elements needed = (Elements)sV3Plan.ElementsRequired;
             if (other || sV3Plan.Step == 0 || sV3Plan.Awaiting ||
                 SpellQueueView.Snapshot(a.SpellQueue) != sV3Plan.Expected ||
-                a.Dead || !a.Player.Playing || a.Player.IsNetworkGamer || !SpireView.Local() ||
+                !LocalRecipes(a) ||
                 a.PlayState == null || a.PlayState.Level == null || a.PlayState.Level.Busy ||
                 !Object.ReferenceEquals(sV3Scene, a.PlayState.Level.CurrentScene) ||
                 a.IsInAEvent || a.IsFocused || a.IsGripped || a.IsEntangled || a.IsStunned ||
@@ -642,12 +679,12 @@ namespace MagickaFirstPerson
             Magicka.CoreFramework.CoreGame.ElementManager elements =
                 Magicka.Misc.Singleton<Magicka.CoreFramework.CoreGame.ElementManager>.Instance;
             int ready = elements.CanCast((Elements)SpellPreset.Element(next)) ? 1 << next : 0;
-            int emit = sV3Plan.Next(actual, sV3Dt, true, false, ready, sV3Op == 4);
+            int emit = sV3Plan.Next(actual, sV3Dt, true, false, ready, sV3Op == 4 || sChainFlight);
             if (emit >= 0) sDial.Pressed = 1 << emit;
             if (!sV3Plan.Active && !sV3Plan.Complete)
             {
                 if (sV3Op == 2 || sV3Op == 3 || sV3Op == 4 || sV3Op == 5 ||
-                    sV3Op == 6 || sV3Op == 7)
+                    sV3Op == 6 || sV3Op == 7 || sV3Op == SpellChain.Area)
                     Notice("Набор прерван");
                 sV3NQueued = false;
                 sV3NForward = false;
@@ -693,12 +730,13 @@ namespace MagickaFirstPerson
             bool right = (Swapped ? mouse.LeftButton : mouse.RightButton) == ButtonState.Pressed;
             bool middle = mouse.MiddleButton == ButtonState.Pressed;
             bool selfKey = keys.IsKeyDown(Keys.C);
-            bool use = keys.IsKeyDown(Keys.V);
+            bool use = keys.IsKeyDown(InteractionKey);
 
             if (sV3NeedNeutral)
             {
                 if (left || right || middle || selfKey || use || xNow || zNow || tNow || nNow ||
-                    hNow || jNow || shiftNow)
+                    hNow || jNow || shiftNow || keys.IsKeyDown(Keys.F2) ||
+                    (ChainEnabled && (keys.IsKeyDown(Keys.Q) || keys.IsKeyDown(Keys.E) || keys.IsKeyDown(Keys.R))))
                 {
                     sV3FeedPos = 0;
                     sV3Buttons.Reset();
@@ -714,15 +752,26 @@ namespace MagickaFirstPerson
                 sV3NeedNeutral = false;
             }
 
-            // fps_v3 always uses the native direct element layout: 1-4 are
-            // Water/Life/Shield/Cold and Q/E/R/F are Lightning/Arcane/Earth/Fire.
-            // Shift is reserved for optional recipe completion, never for a layer
-            // or for changing a directed cast into an area cast.
             int physical = (keys.IsKeyDown(Keys.D1) ? 1 : 0) | (keys.IsKeyDown(Keys.D2) ? 2 : 0) |
                 (keys.IsKeyDown(Keys.D3) ? 4 : 0) | (keys.IsKeyDown(Keys.D4) ? 8 : 0) |
                 (keys.IsKeyDown(Keys.Q) ? 16 : 0) | (keys.IsKeyDown(Keys.E) ? 32 : 0) |
-                (keys.IsKeyDown(Keys.R) ? 64 : 0) | (keys.IsKeyDown(Keys.F) ? 128 : 0);
+                (keys.IsKeyDown(Keys.R) ? 64 : 0) | (keys.IsKeyDown(V3FireKey) ? 128 : 0);
             sDialTick = sDial.Poll(physical, false, false, false, false, false, 0, 0);
+            PollChain(avatar, keys, use || selfKey || keys.IsKeyDown(Keys.G) || xNow || zNow || tNow ||
+                hNow || nNow || jNow || shiftNow || (sV3WheelInit && mouse.ScrollWheelValue != sV3PrevWheel),
+                ref left, ref right, ref middle);
+
+            sV3WheelPress = CastWheel.Read(sV3WheelPress, middle,
+                keys.IsKeyDown(Keys.LeftAlt) || keys.IsKeyDown(Keys.RightAlt),
+                middle && sV3WheelPress == WheelPress.Up ? SpellQueueView.Snapshot(avatar.SpellQueue) : 0);
+            middle = sV3WheelPress == WheelPress.Area;
+            selfKey |= sV3WheelPress == WheelPress.Self;
+            if (sV3WheelPress == WheelPress.QuickHeal && !avatar.HasStatus(StatusEffects.Frozen))
+            {
+                xNow = true;
+                xEdge = !sV3PrevX;
+            }
+
             // Thaw() checks the active route before allowing X in this same tick.
             sButtonRoute = true;
             int manual = sDial.Pressed;
@@ -909,7 +958,7 @@ namespace MagickaFirstPerson
                         if (xEdge)
                         {
                             if (!V3CanThaw(avatar)) Notice("Оттаивание огнём недоступно");
-                            else if (avatar.SpellQueue.Count != 0) Notice("Оттаять   C   ·   Возможен урон");
+                            else if (avatar.SpellQueue.Count != 0) Notice("Оттаять   СКМ   ·   Возможен урон");
                             else V3Start(avatar, 0x4, 5, "Оттаивание...");
                         }
                     }
@@ -958,7 +1007,7 @@ namespace MagickaFirstPerson
                 sV3NQueued = sV3NForward = false;
                 CancelV3Plan();
             }
-            if (!sV3ArmorPaused && sV3Op >= 2 && sV3Op <= 7 && sV3Plan.Active &&
+            if (!sV3ArmorPaused && sV3Op >= 2 && sV3Op <= SpellChain.Area && sV3Plan.Active &&
                 !anyManual && !nForwardNow && !sV3FeedActive)
                 AdvanceV3(avatar);
 
@@ -970,10 +1019,11 @@ namespace MagickaFirstPerson
                     AdvanceV3Feed(avatar, actual);
             }
 
-            bool vSelf = sV3Pending == 1 || sV3HealCast ||
+            bool vSelf = sV3Pending == 1 || sV3HealCast || sChainPress.Held == SpellChain.Self ||
                 (sV3Op == 2 && xNow && sV3Plan.Complete);
             bool vPrimary = sV3Pending == 2;
-            bool vForward = sV3Pending == 3 || nForwardNow;
+            bool vForward = sV3Pending == 3 || nForwardNow || sChainPress.Held == SpellChain.Forward;
+            middle |= sV3Pending == 4;
             sV3Buttons.Update(left || vPrimary, right || vForward, selfKey || vSelf,
                 middle, use, false, false);
             sButtonRoute = true;
@@ -1035,9 +1085,12 @@ namespace MagickaFirstPerson
                 }
                 else if (sV3Plan.Complete)
                 {
+                    if (sChainFlight && sInputDiagnostics && sChainConfirmations++ < 96)
+                        LogSpellProfileDiagnostic("chain confirmed=" + actual.ToString("X") +
+                            " route=" + sV3Op + " keys=" + sV3Plan.Total);
                     if (sV3Op == 2)
                     {
-                        if (Game.Instance.KeyboardState.IsKeyDown(Keys.X)) sV3HealCast = true;
+                        if (HealingHeld()) sV3HealCast = true;
                         else CancelV3Plan();
                     }
                     else if (sV3Op == 3) sV3Pending = 1;
@@ -1055,6 +1108,7 @@ namespace MagickaFirstPerson
                     }
                     else if (sV3Op == 5) sV3Pending = 1;
                     else if (sV3Op == 6) { sV3Last = actual; sV3Pending = 3; }
+                    else if (sV3Op == SpellChain.Area) sV3Pending = 4;
                     else if (sV3Op == 7)
                     {
                         // Build only: the queue stays ready for the player's
@@ -1070,8 +1124,14 @@ namespace MagickaFirstPerson
             {
                 sV3Pending = 0;
                 int finishedOp = sV3Op;
-                if (finishedOp == 3 || finishedOp == 4 || finishedOp == 5 || finishedOp == 6)
+                if (finishedOp == 3 || finishedOp == 4 || finishedOp == 5 || finishedOp == 6 ||
+                    finishedOp == SpellChain.Area)
                 {
+                    if (sChainFlight)
+                    {
+                        sChainPress.Finish(finishedOp);
+                        sChainFlight = false;
+                    }
                     // For op 6 keep a queued N press alive until the cast
                     // recovery ends. PollV3Actions starts the next attack when
                     // FavoriteBlock allows it; this is the "spam N" buffer.
@@ -1084,7 +1144,7 @@ namespace MagickaFirstPerson
             if (preHeal)
             {
                 sV3HealCast = false;
-                if (!(sV3Op == 2 && Game.Instance.KeyboardState.IsKeyDown(Keys.X) && sV3Plan.Complete))
+                if (!(sV3Op == 2 && HealingHeld() && sV3Plan.Complete))
                 {
                     if (sV3Op == 2) CancelV3Plan();
                 }

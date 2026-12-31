@@ -6,6 +6,7 @@ using Magicka.GameLogic.Entities;
 using Magicka.GameLogic.Entities.CharacterStates;
 using Magicka.GameLogic.Entities.Items;
 using Magicka.GameLogic.Spells;
+using Magicka.GameLogic.Spells.SpellEffects;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 
@@ -81,9 +82,10 @@ namespace MagickaFirstPerson
             WeakReference current = caster;
             if (current == null || !Object.ReferenceEquals(current.Target, avatar)) return false;
             CastType cast = avatar.CastType;
+            SpellEffect effect = avatar.CurrentSpell;
             return (cast == CastType.Force || cast == CastType.Area) &&
                 avatar.CastButton(cast) && (avatar.CurrentState is ChargeState ||
-                avatar.CurrentState is CastState);
+                (avatar.CurrentState is CastState && (effect == null || effect.Active)));
         }
 
         internal static void Dispose()
@@ -181,7 +183,7 @@ namespace MagickaFirstPerson
                 g.DrawEllipse(dull,126,70,48,48);
                 g.FillPolygon(ivory,new G.Point[] { new G.Point(144,70), new G.Point(156,70),
                     new G.Point(150,76) });
-                for (int i=0; i<=5; ++i)
+                for (int i=1; i<=5; ++i)
                     g.DrawString(i.ToString()+"/5",font,ivory,i*58+29,156,center);
                 for (int i=1; i<=5; ++i) MakeWeaponPlate(g,i);
                 image.Save(data,G.Imaging.ImageFormat.Png);
@@ -190,12 +192,12 @@ namespace MagickaFirstPerson
             }
         }
 
-        private static void DrawWeapon(GraphicsDevice device, SpriteBatch sprites, Texture2D atlas, int packed)
+        private static void DrawWeapon(GraphicsDevice device, SpriteBatch sprites, Texture2D atlas, int packed, bool footer, bool pickup)
         {
             int n = SpellSlots.Count(packed);
             if (n == 0) return;
             int x,y;
-            float scale = SpellSlots.WeaponLayout(device.Viewport.Width,device.Viewport.Height,out x,out y);
+            float scale = SpellSlots.WeaponLayout(device.Viewport.Width,device.Viewport.Height,footer,pickup,out x,out y);
             if (scale <= 0f) return;
             int width = SpellSlots.WeaponWidth(n);
             sprites.Draw(plate,new Rectangle(x,y,(int)Math.Round(width*scale),(int)Math.Round(60*scale)),
@@ -220,24 +222,29 @@ namespace MagickaFirstPerson
                 Magicka.GameLogic.Player player = avatar.Player;
                 if (player == null || player.IsNetworkGamer || !Object.ReferenceEquals(player.Avatar,avatar) ||
                     player.IconRenderer == null) return;
-                int packed = Snapshot(avatar.SpellQueue);
-                bool held = packed == 0 && committed != 0 && Holding(avatar);
-                if (held) packed = committed;
-                if (packed < 0) packed = 0;
-                int x,y;
-                float scale = SpellSlots.Layout(device.Viewport.Width,device.Viewport.Height,out x,out y);
-                if (scale <= 0f) return;
+                int live = Snapshot(avatar.SpellQueue);
+                int saved = committed;
+                bool held = live == 0 && saved > 0 && Holding(avatar);
+                int packed = SpellSlots.VisibleQueue(live,saved,held);
+                int weapon = WeaponSnapshot(avatar);
+                if (packed == 0) previous = 0;
+                if (packed == 0 && weapon == 0) return;
+                bool footer = wheel || RuntimeHooks.FavoriteMenu != 0;
+                bool pickup = player.ObtainedTextBox != null && player.ObtainedTextBox.Visible;
                 if (plate == null || plate.IsDisposed || plate.GraphicsDevice != device)
                 {
                     Dispose();
                     plate = Make(device);
                 }
+                if (weapon != 0) DrawWeapon(device,sprites,atlas,weapon,footer,pickup);
+                if (packed == 0) return;
+                int x,y;
+                float scale = SpellSlots.Layout(device.Viewport.Width,device.Viewport.Height,footer,pickup,out x,out y);
+                if (scale <= 0f) return;
                 int count = SpellSlots.Count(packed);
-                Color tint = Color.White;
-                if (count == 0 && !wheel) tint.A = 108;
                 sprites.Draw(plate,new Rectangle(x,y,(int)Math.Round(SpellSlots.Width*scale),
                     (int)Math.Round(SpellSlots.Height*scale)),
-                    new Rectangle(0,0,SpellSlots.Width*2,SpellSlots.Height*2),tint);
+                    new Rectangle(0,0,SpellSlots.Width*2,SpellSlots.Height*2),Color.White);
                 int cy = y+(int)Math.Round(30*scale);
                 int now = Environment.TickCount;
                 for (int i=0; i<5; ++i)
@@ -252,7 +259,7 @@ namespace MagickaFirstPerson
                         sprites.Draw(atlas,new Rectangle(cx-side/2,cy-side/2,side,side),
                             new Rectangle(50*(tile%5),156+49*(tile/5),50,49),Color.White);
                     }
-                    if (i < count || (i == count && !held && (wheel || count != 0)))
+                    if (i < count || (i == count && !held))
                     {
                         int ring = i == count ? 2 : held ? 1 : 0;
                         int d = (int)Math.Round(60*scale);
@@ -261,11 +268,9 @@ namespace MagickaFirstPerson
                     }
                 }
                 int cw = (int)Math.Round(58*scale), ch = (int)Math.Round(40*scale);
-                if (count == 0 && !wheel) tint.A = 170;
                 sprites.Draw(plate,new Rectangle(x+(int)Math.Round(279*scale),cy-ch/2,cw,ch),
-                    new Rectangle(count*116,272,116,80),tint);
+                    new Rectangle(count*116,272,116,80),Color.White);
                 previous = packed;
-                DrawWeapon(device,sprites,atlas,WeaponSnapshot(avatar));
             }
             catch (Exception ex)
             {

@@ -27,41 +27,45 @@ namespace MagickaFirstPerson
             return n;
         }
 
+        // The game clears the actual list at CombineSpell. Only a live cast
+        // owned by this avatar can substitute its last committed selection.
+        internal static int VisibleQueue(int live, int committed, bool holding)
+        {
+            if (live > 0) return live;
+            return live == 0 && holding && committed > 0 ? committed : 0;
+        }
+
         // The sword marks a second, independent list. Keep the hilt and the
         // first gem fixed while the enchanted item gains or loses elements.
         internal static int WeaponWidth(int count) { return 68+48*count; }
-        internal static float WeaponLayout(int w, int h, out int x, out int y)
+        internal static float WeaponLayout(int w, int h, bool footer, bool pickup, out int x, out int y)
         {
             int left, top;
-            float scale = Layout(w,h,out left,out top);
+            float scale = Layout(w,h,footer,pickup,out left,out top);
             int gap = Math.Max(5,(int)Math.Round(18*scale));
             x = left+(int)Math.Round(Width*scale)+gap;
             int limit = w-x-gap;
-            if (limit < WeaponWidth(5)*scale*.50f)
-            {
-                // Compact viewports have no space alongside the native HUD.
-                // Use the area below the slots, clear of the lower left HUD.
-                x = left;
-                y = top+(int)Math.Round(Height*scale)+3;
-                return Math.Max(0f,Math.Min(scale*.92f,(w-x-4f)/WeaponWidth(5)));
-            }
-            float s = Math.Min(scale*.92f,limit/(float)WeaponWidth(5));
+            float s = Math.Max(0f,Math.Min(scale*.92f,limit/(float)WeaponWidth(5)));
             y = top+(int)Math.Round((scale-s)*Height*.5f);
             return s;
         }
 
-        // Keep the five sockets stationary, even with no spells selected. The
-        // dial ends at 73.54%, unobstructed dialog starts at 82% of height.
-        internal static float Layout(int w, int h, out int x, out int y)
+        // Normally flush with the bottom safe margin. Compact a little while
+        // the recipe wheel footer is visible. A native pickup banner occupies
+        // the bottom row for two seconds, so temporarily use the gap above it.
+        internal static float Layout(int w, int h, bool footer, bool pickup, out int x, out int y)
         {
             float s = Math.Min(w / 1120f, h / 750f);
-            // Lower-left KeyboardHUD is in pixels, regardless of UI scale.
-            if (w >= 320 && h*.819f >= h-158)
-                s = Math.Min(s,(w-280f)/Width);
+            int margin = Math.Max(6,(int)Math.Round(h*.016f));
+            int bottom = pickup ? (int)Math.Ceiling(h*.817f) : h-margin;
+            if (footer && !pickup) s = Math.Min(s,h/1100f);
+            // The fixed-pixel native keyboard ends at x=265. Scale equally
+            // about screen centre instead of moving a narrow row to the right.
+            if (w>=600) s = Math.Min(s,(w-544f)/Width);
+            else bottom = Math.Min(bottom,h-160);
             int width = (int)Math.Round(Width*s);
             x = (w-width)/2;
-            if (x < 272 && h*.819f >= h-158 && w >= 320) x = 272;
-            y = (int)Math.Round(h*.778f - Height*s*.5f);
+            y = bottom-(int)Math.Round(Height*s);
             return s;
         }
     }

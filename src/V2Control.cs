@@ -136,9 +136,9 @@ namespace MagickaFirstPerson
         // Check before every element and again before a virtual button.
         private static string QuickBlock(Avatar a, Elements needed, int op)
         {
-            if (!SpireView.Local() || a.PlayState == null || a.PlayState.Level == null ||
+            if (!LocalRecipes(a) || a.PlayState.Level == null ||
                 a.PlayState.Level.Busy || a.PlayState.Level.CurrentScene == null)
-                return "Наборы доступны в одиночной игре";
+                return "Быстрый набор пока недоступен";
             if (a.IsStunned || a.IsGripped || a.IsEntangled ||
                 (op != 5 && a.HasStatus(StatusEffects.Frozen))) return "Дождитесь конца действия";
             string reason = FavoriteBlock(a,needed);
@@ -147,7 +147,7 @@ namespace MagickaFirstPerson
             if (op == 2 && V3Profile && a.IsSelfShielded) return ShieldTip(a);
             if (op == 4 && !V3WeaponReady(a,out reason)) return reason;
             CastType cast = op == 4 ? CastType.Weapon : op == 6 ? CastType.Force :
-                op == 2 || op == 3 || op == 5 ? CastType.Self : CastType.None;
+                op == 2 || op == 3 || op == 5 ? CastType.Self : op == SpellChain.Area ? CastType.Area : CastType.None;
             return cast == CastType.None || WheelRecipe.MayCast(cast) ? null : "Применение пока недоступно";
         }
 
@@ -178,10 +178,10 @@ namespace MagickaFirstPerson
                 Notice(op == 1 ? "Повтор пока пуст" : "Набор недоступен");
                 return false;
             }
-            if (!SpireView.Local() || a.PlayState == null || a.PlayState.Level == null ||
+            if (!LocalRecipes(a) || a.PlayState.Level == null ||
                 a.PlayState.Level.Busy || a.PlayState.Level.CurrentScene == null)
             {
-                Notice("Заклинания доступны в одиночной игре");
+                Notice("Быстрый набор пока недоступен");
                 return false;
             }
             if (!sV2Plan.Start(target, actual))
@@ -254,7 +254,7 @@ namespace MagickaFirstPerson
             bool left = (Swapped ? mouse.RightButton : mouse.LeftButton) == ButtonState.Pressed;
             bool right = (Swapped ? mouse.LeftButton : mouse.RightButton) == ButtonState.Pressed;
             bool middle = mouse.MiddleButton == ButtonState.Pressed;
-            bool use = keys.IsKeyDown(Keys.V);
+            bool use = keys.IsKeyDown(InteractionKey);
             bool fallbackArea = !sV2SideButtons && shift && right;
             bool areaInput = sV2SideButtons ? x1Now : fallbackArea;
             bool forward = sV2SideButtons ? right : (right && !shift);

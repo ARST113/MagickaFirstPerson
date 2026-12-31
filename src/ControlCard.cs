@@ -62,12 +62,21 @@ namespace MagickaFirstPerson
                 g.DrawRectangle(border, 1, 1, width-2, height-2);
                 if (caption != null)
                 {
-                    Gdi.SizeF size = g.MeasureString(caption, key);
-                    g.DrawString(caption, key, gold, (width-size.Width)/2f, (height-size.Height)/2f);
+                    int split = caption.IndexOf('\n');
+                    string headline = split < 0 ? caption : caption.Substring(0,split);
+                    Gdi.SizeF size = g.MeasureString(headline, key);
+                    g.DrawString(headline, key, gold, (width-size.Width)/2f,
+                        split < 0 ? (height-size.Height)/2f : 4f);
+                    if (split >= 0)
+                    {
+                        string formula = caption.Substring(split + 1);
+                        size = g.MeasureString(formula, key);
+                        g.DrawString(formula, key, ivory, (width-size.Width)/2f, 29f);
+                    }
                 }
                 else
                 {
-                    g.DrawString("Управление от первого лица", title, ivory, 23, 16);
+                    g.DrawString("Управление и камера", title, ivory, 23, 16);
                     g.DrawString("F1   Закрыть", label, gold, width-140, 21);
                     g.DrawLine(border, 26, 62, width-26, 62);
                     string[] spells = { "1   Вода", "2   Жизнь", "3   Щит", "4   Холод",
@@ -77,7 +86,7 @@ namespace MagickaFirstPerson
                     g.DrawLine(border, 26, 151, width-26, 151);
                     string hit = RuntimeHooks.Swapped ? "ПКМ" : "ЛКМ";
                     string cast = RuntimeHooks.Swapped ? "ЛКМ" : "ПКМ";
-                    string[] keys = { "WASD", "Пробел", "V", "Ctrl", "Tab", "F8 / F9",
+                    string[] keys = { "WASD", "Пробел", RuntimeHooks.InteractionLabel, "Ctrl", "Tab", "V / F9",
                         hit, cast, RuntimeHooks.DialProfile ? "Z / X2" : "Shift + "+cast, "C / СКМ", "G", "Колесо" };
                     string[] labels = { "Движение", "Прыжок", "Взаимодействие", "Блок",
                         "Инвентарь", "Камера / руки", "Удар или чары оружия", "Чары вперёд",
@@ -102,7 +111,7 @@ namespace MagickaFirstPerson
                     g.DrawString("Захват", key, gold, 23, 445);
                     g.DrawString("Часто нажимайте G, чтобы вырваться.", label, ivory, 115, 445);
                     g.DrawString("Цель", key, gold, 23, 479);
-                    g.DrawString("Подойдите и нажмите V, когда она появится над прицелом.", label, ivory, 115, 479);
+                    g.DrawString("Подойдите и нажмите " + RuntimeHooks.InteractionLabel + " по подсказке над прицелом.", label, ivory, 115, 479);
                     if (RuntimeHooks.V2Profile)
                     {
                         g.DrawLine(border, 26, 516, width-26, 516);
@@ -154,23 +163,23 @@ namespace MagickaFirstPerson
                 g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
                 g.Clear(Gdi.Color.FromArgb(231, 21, 19, 20));
                 g.DrawRectangle(border, 1, 1, width - 2, height - 2);
-                g.DrawString("Управление fps_v3", title, ivory, 24, 15);
+                g.DrawString("Управление    ·    F2  Стихии / цепочки", title, ivory, 24, 15);
                 g.DrawString("F1   Закрыть", label, gold, width - 140, 21);
                 g.DrawLine(border, 26, 60, width - 26, 60);
 
-                g.DrawString("СТИХИИ — ПРЯМЫЕ КЛАВИШИ", section, gold, 26, 72);
+                g.DrawString("СТИХИИ     ·     В ЦЕПОЧКАХ ДЕРЖИТЕ ALT ДЛЯ Q, E, R", section, gold, 26, 72);
                 g.DrawString("1 Вода    2 Жизнь    3 Щит    4 Холод", key, ivory, 38, 102);
-                g.DrawString("Q Молния    E Волшебство    R Земля    F Огонь", key, ivory, 38, 130);
-                g.DrawString("Удерживайте Shift, чтобы добрать стихии по подсказке.", label, muted, 38, 158);
+                g.DrawString("Q Молния    E Волшебство    R Земля    " + V3HintKeys.FireLabel + " Огонь", key, ivory, 38, 130);
+                g.DrawString("1 + " + V3HintKeys.FireLabel + " — пар       1 + 4 — лёд       Две клавиши занимают одну ячейку.", label, muted, 38, 158);
                 g.DrawLine(border, 26, 187, width - 26, 187);
 
                 g.DrawString("МЫШЬ И ДВИЖЕНИЕ", section, gold, 26, 199);
-                g.DrawString("WASD — идти   Пробел — прыжок   Ctrl — блок   V — взаимодействие", label, ivory, 38, 229);
+                g.DrawString("WASD — идти   Пробел — прыжок   Ctrl — блок   " + RuntimeHooks.InteractionLabel + " — взаимодействие", label, ivory, 38, 229);
                 string hit = RuntimeHooks.Swapped ? "ПКМ" : "ЛКМ";
                 string cast = RuntimeHooks.Swapped ? "ЛКМ" : "ПКМ";
                 g.DrawString(hit+" — меч / чары оружия        "+cast+" — вперёд, в прицел", key, ivory, 38, 257);
-                g.DrawString("СКМ — по площади               C — на себя / умение посоха", key, ivory, 38, 285);
-                g.DrawString("G — магия / усиление / вырваться из захвата", label, ivory, 38, 313);
+                g.DrawString("СКМ — на себя      Alt + СКМ — по площади", key, ivory, 38, 285);
+                g.DrawString("Пустая очередь + СКМ — лечение     G — магика / вырваться", label, ivory, 38, 313);
                 g.DrawLine(border, 26, 342, width - 26, 342);
 
                 g.DrawString("ОДНОЙ КЛАВИШЕЙ", section, gold, 26, 354);
@@ -180,11 +189,11 @@ namespace MagickaFirstPerson
                 g.DrawString("N — атака / повтор     J — сильный луч, затем держите "+cast, key, ivory, 38, 468);
                 g.DrawLine(border, 26, 497, width - 26, 497);
 
-                g.DrawString("ПОДСКАЗКИ И НАБОР", section, gold, 26, 509);
-                g.DrawString("H или колесо — выбрать подсказку (колесо необязательно)", label, ivory, 38, 539);
-                g.DrawString("Shift — добрать стихии      G — применить изученную магику", label, ivory, 38, 567);
-                g.DrawString("Сильный луч, заряд, броня, лечение и изученные магики.", label, muted, 38, 595);
-                g.DrawString("Без карт, B, X1 и X2.  Tab — инвентарь, Esc — пауза.", label, muted, 38, 621);
+                g.DrawString("ЦЕПОЧКИ     ·     Q АТАКА     E ЗАЩИТА     R ПОМОЩЬ", section, gold, 26, 509);
+                g.DrawString("2 или 3 клавиши, затем " + hit + " применить, " + cast + " отменить. Q R Q — QRQRASE.", label, ivory, 38, 539);
+                g.DrawString("H или колесо — выбрать рецепт. Держите левый Shift для набора.", label, ivory, 38, 567);
+                g.DrawString("V — камера по кругу    От первого лица → из-за плеча → сверху", key, gold, 38, 595);
+                g.DrawString("F9 — руки в первом лице     Tab — инвентарь     Esc — пауза", label, muted, 38, 621);
                 image.Save(data, System.Drawing.Imaging.ImageFormat.Png);
                 data.Position = 0;
                 return Texture2D.FromFile(device, data);
@@ -225,7 +234,7 @@ namespace MagickaFirstPerson
             {
                 g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
                 int width = (int)Math.Ceiling(g.MeasureString(recipeText,font).Width) + 26;
-                recipeCard = Make(device,width,34,recipeText);
+                recipeCard = Make(device,width,recipeText.IndexOf('\n') < 0 ? 34 : 58,recipeText);
             }
             return recipeCard;
         }
@@ -245,6 +254,7 @@ namespace MagickaFirstPerson
                     if (tip != null) tip.Dispose();
                     if (escape != null) escape.Dispose();
                     if (magick != null) magick.Dispose();
+                    ChainView.Dispose();
                     SpellDialView.Dispose();
                     FavoriteView.Dispose();
                     SpellQueueView.Dispose();
@@ -252,18 +262,20 @@ namespace MagickaFirstPerson
                     sprites = new SpriteBatch(device);
                     card = RuntimeHooks.V3Profile ? MakeV3(device) :
                         Make(device, 662, RuntimeHooks.DialProfile ? 722 : RuntimeHooks.V2Profile ? 658 : 524, null);
-                    escape = Make(device, 380, 36, "Часто нажимайте G, чтобы вырваться");
+                    escape = Make(device, 358, 36, "Вырваться — часто нажимайте G");
                     magick = Make(device, 44, 30, "G");
-                    prompt = Make(device, 44, 30, "V");
+                    prompt = LanguageManager.Instance.CurrentLanguage == Language.rus
+                        ? Make(device, 174, 32, RuntimeHooks.InteractionLabel + " — Действие")
+                        : Make(device, 44, 30, RuntimeHooks.InteractionLabel);
                     tip = RuntimeHooks.DialProfile ? Make(device, 642, 34, "T Y H J   Наборы    N   Выбор    B   Повтор    X   Стихии    F1   Помощь")
-                        : RuntimeHooks.V3Profile ? Make(device, 900, 34, "H — подсказка · Shift — собрать · Z — броня · X — лечить · N — атака · J — луч · F1 — помощь")
+                        : RuntimeHooks.V3Profile ? Make(device, 900, 34, "F2  Цепочки / стихии    ·    " + RuntimeHooks.InteractionLabel + "  Действие    ·    СКМ  На себя    ·    F1  Управление")
                         : Make(device, 194, 34, "F1    Управление");
                     firstFrame = Environment.TickCount;
                 }
                 int w = device.Viewport.Width, h = device.Viewport.Height;
                 bool help = RuntimeHooks.FpsLayout && RuntimeHooks.ControlHelp;
-                Texture2D t = help ? card : RuntimeHooks.MagickPrompt ? magick :
-                    RuntimeHooks.EscapePrompt ? escape : InteractionPrompt(device, RuntimeHooks.AimCursor);
+                Texture2D t = help ? card : RuntimeHooks.EscapePrompt ? escape :
+                    RuntimeHooks.MagickPrompt ? magick : InteractionPrompt(device, RuntimeHooks.AimCursor);
                 if (t == null && RuntimeHooks.FpsLayout && unchecked((uint)(Environment.TickCount - firstFrame)) < 8000u)
                     t = tip;
                 Magicka.GameLogic.Entities.Avatar avatar = help ? null : RuntimeHooks.HudAvatar;
@@ -276,11 +288,13 @@ namespace MagickaFirstPerson
                 }
                 int wheel = help ? 0 : RuntimeHooks.SpellWheelView;
                 int favorites = help ? 0 : RuntimeHooks.FavoriteMenu;
-                if (wheel != 0 || favorites != 0) t = null;
+                int chain = help || RuntimeHooks.EscapePrompt ? 0 : RuntimeHooks.ChainNode;
+                if (chain == -1 && t != null && t != tip) chain = 0;
+                if (wheel != 0 || favorites != 0 || chain > 0) t = null;
                 if (t == null && avatar == null && wheel == 0) return;
                 Texture2D row = null;
                 Color tint = Color.White;
-                if (avatar != null && wheel == 0 && favorites == 0 && !RuntimeHooks.EscapePrompt)
+                if (avatar != null && chain == 0 && wheel == 0 && favorites == 0 && !RuntimeHooks.EscapePrompt)
                 {
                     try { row = RecipeCard(device, out tint); }
                     catch (Exception) { recipeCard = null; }
@@ -294,11 +308,26 @@ namespace MagickaFirstPerson
                         CombatHud.Draw(device, sprites, avatar);
                         SpellQueueView.Draw(device, sprites, QueueAtlasField == null ? null :
                             QueueAtlasField.GetValue(null) as Texture2D, avatar, wheel != 0);
+                        if (chain != 0)
+                            ChainView.Draw(device,sprites,QueueAtlasField == null ? null :
+                                QueueAtlasField.GetValue(null) as Texture2D,chain);
                         if (row != null)
                         {
+                            // Keep the recipe and its slots together. In a narrow
+                            // viewport avoid the native element pad at lower left.
+                            bool formula = row.Height == 58;
                             float fit = Math.Min(scale, w*.56f/row.Width);
+                            if (formula && w >= 800)
+                                fit = Math.Min(fit,(w-544f)/row.Width);
                             int rw = (int)(row.Width * fit), rh = (int)(row.Height * fit);
                             int left = (w-rw)/2, top = (int)(h*.68f);
+                            if (formula && w >= 800 && avatar.Player != null)
+                            {
+                                bool pickup = avatar.Player.ObtainedTextBox != null && avatar.Player.ObtainedTextBox.Visible;
+                                int slotsX, slotsY;
+                                SpellSlots.Layout(w,h,false,pickup,out slotsX,out slotsY);
+                                top = slotsY-rh-Math.Max(4,(int)(6*fit));
+                            }
                             // The native keyboard panel occupies x <= 265 and the last 152 rows.
                             if (left < 272 && top+rh > h-158) left = Math.Min(272,w-rw);
                             sprites.Draw(row,new Rectangle(left,top,rw,rh),tint);
@@ -313,7 +342,7 @@ namespace MagickaFirstPerson
                     if (t != null)
                     {
                         int tw = (int)(t.Width * scale), th = (int)(t.Height * scale);
-                        int y = help ? (h-th)/2 : t == tip ? 20 :
+                        int y = help ? (h-th)/2 : t == escape ? h/7 : t == tip ? 20 :
                             t == approach ? h/2 + Math.Max(42, h/10) : h/2 - th - (int)(20*scale);
                         sprites.Draw(t, new Rectangle((w-tw)/2, y, tw, th), Color.White);
                     }

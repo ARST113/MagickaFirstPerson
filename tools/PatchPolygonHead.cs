@@ -257,6 +257,7 @@ internal static class PatchPolygonHead
                 PatchIndoorFill(engine, type);
                 PatchNightLight(scene, type);
                 PatchSkyBackground(scene, mod, engine);
+                PatchDecalProjection(engine);
                 engine.Write(output);
             }
             using (var verified = AssemblyDefinition.ReadAssembly(output))
@@ -300,5 +301,64 @@ internal static class PatchPolygonHead
                 ((MethodReference)i.Operand).DeclaringType.FullName == "MagickaFirstPerson.RuntimeHooks" &&
                 ((MethodReference)i.Operand).Name == target);
         if (count != 1) throw new InvalidOperationException("Missing or repeated hook: " + target);
+    }
+
+    // Only the textured decal technique uses this pair. Shadow and light
+    // projectors have separate bytecode and constants.
+    private static FieldDefinition DecalField(AssemblyDefinition engine)
+    {
+        TypeDefinition type = engine.MainModule.GetType(
+            "PolygonHead.Effects.HardwareInstancedProjectionEffectCode");
+        var member = type.Methods.Single(m => m.Name == ".cctor").Body.Instructions
+            .Single(i => i.OpCode == OpCodes.Ldtoken).Operand as FieldReference;
+        if (member == null) throw new InvalidOperationException("Missing decal program");
+        FieldDefinition field = member.Resolve();
+        if (field == null || field.Module != engine.MainModule || field.InitialValue.Length != 14480)
+            throw new InvalidOperationException("Unknown decal program");
+        return field;
+    }
+
+    private static void DecalWord(byte[] code, int address, uint before, uint after)
+    {
+        if (BitConverter.ToUInt32(code, address) != before)
+            throw new InvalidOperationException("Unexpected decal shader word at " + address);
+        Buffer.BlockCopy(BitConverter.GetBytes(after), 0, code, address, 4);
+    }
+
+    private static void PatchDecalProjection(AssemblyDefinition engine)
+    {
+        FieldDefinition field = DecalField(engine);
+        byte[] code = (byte[])field.InitialValue.Clone();
+        if (!BitConverter.IsLittleEndian || BitConverter.ToUInt32(code, 11348) != 0xfffe0300u ||
+            BitConverter.ToUInt32(code, 9916) != 0xffff0300u)
+            throw new InvalidOperationException("Expected a matched SM3 decal shader pair");
+
+        // For a decal box crossing the near plane, the old per-vertex
+        // (P-eye)/clip.w was interpolated with perspective a second time.
+        // Pass the undivided eye-to-vertex vector in TEXCOORD1. TEXCOORD0
+        // already carries clip.w. No inverse projection or assumed range
+        // is needed because the depth pass writes -view.z in world units.
+        DecalWord(code, 14280, 0x80e40003, 0x80e40001); // world position
+        DecalWord(code, 14284, 0x80aa0000, 0x80aa0002); // r2.z == 1
+        DecalWord(code, 14320, 0xa0aa00f9, 0xa05500f9); // no 1/500
+
+        // Compute depth / clip.w once per pixel. The existing screen UV
+        // code leaves 1/clip.w in r0.w. Fetch depth into r1 first.
+        DecalWord(code, 10904, 0x800f0000, 0x800f0001);
+        // Combine the X and Y in-bounds tests with one vector product,
+        // making room for the new multiply without moving effect records.
+        DecalWord(code, 11052, 0x80080000, 0x800c0000); // r0.zw
+        DecalWord(code, 11056, 0x80000003, 0x80440003); // r3.xyxy
+        DecalWord(code, 11060, 0x80000002, 0x80440002); // r2.xyxy
+        DecalWord(code, 11124, 0x80550002, 0x80aa0000); // r0.z
+        if (BitConverter.ToUInt32(code, 10916) != 0x04000004u ||
+            BitConverter.ToUInt32(code, 11080) != 0x03000005u)
+            throw new InvalidOperationException("Unexpected decal interpolation block");
+        Buffer.BlockCopy(code, 10916, code, 10932, 11080 - 10916);
+        // mul r0.x, r1.x, r0.w
+        uint[] mul = { 0x03000005, 0x80010000, 0x80000001, 0x80ff0000 };
+        Buffer.BlockCopy(mul, 0, code, 10916, 16);
+        field.InitialValue = code;
+        Console.WriteLine("Decals: perspective-correct depth projection");
     }
 }

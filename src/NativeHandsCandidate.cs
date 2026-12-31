@@ -134,10 +134,16 @@ namespace FirstPersonMod.Research.Hands
             "mEndTime",BindingFlags.Instance | BindingFlags.NonPublic);
         private static object timedClip;
         private static SwordStroke? recoilStart;
+        private static SwordStroke? lastHammer;
         private static float recoilBlend;
         private static SwordCut cut;
         private static float lastClipTime;
+        private static float sweepClock = -1f;
+        private static float releaseSway = 1f;
+        private static int lastAttackTick;
         private static bool alternateSwing, swordHand;
+        private static bool pistolHand;
+        private static HandgunSocket pistolSocket;
         private static int loggedAttacks;
         private static float contactTime;
         private static SwordStroke stroke;
@@ -320,8 +326,10 @@ namespace FirstPersonMod.Research.Hands
                     Fail("Left original arm vertices: " + reason);
                     return;
                 }
+                bool pistol = weapon != null && weapon.WeaponClass == Magicka.WeaponClass.Handgun &&
+                    HandgunSocket.TryFit(weapon.Name, WeaponVisualScale, out pistolSocket);
                 if (!NativeArmSubsetTrial.TryCreate(avatar, device, rightNames,
-                    MinArmVertexWeight, out sRight, out reason))
+                    MinArmVertexWeight, pistol, out sRight, out reason))
                 {
                     Fail("Right original arm vertices: " + reason);
                     ReleasePrepared();
@@ -381,8 +389,11 @@ namespace FirstPersonMod.Research.Hands
 
         private static void ResetAnimationSample()
         {
+            groundClip = null;
+            groundGlow = 0f;
+            pullingOut = false;
             timedClip = null;
-            recoilStart = null;
+            recoilStart = lastHammer = null;
             alternateSwing = false;
             sPreviousAnimationPosition = Vector3.Zero;
             sPreviousAnimationTick = 0;
@@ -456,7 +467,12 @@ namespace FirstPersonMod.Research.Hands
         private static bool SpellCutClip(Avatar avatar, Item weapon)
         {
             if (!(avatar.CurrentState is CastState) ||
-                avatar.CastType != Magicka.GameLogic.Spells.CastType.Weapon) return false;
+                avatar.CastType != Magicka.GameLogic.Spells.CastType.Weapon || !BladeClass(weapon)) return false;
+            return IsReleaseAnimation(avatar);
+        }
+
+        private static bool BladeClass(Item weapon)
+        {
             switch (weapon.WeaponClass)
             {
                 case Magicka.WeaponClass.Slash_Fast:
@@ -465,9 +481,13 @@ namespace FirstPersonMod.Research.Hands
                 case Magicka.WeaponClass.Thrust_Fast:
                 case Magicka.WeaponClass.Thrust_Medium:
                 case Magicka.WeaponClass.Thrust_Slow:
-                    break;
+                    return true;
                 default: return false;
             }
+        }
+
+        private static bool IsReleaseAnimation(Avatar avatar)
+        {
             // cast_sword itself only enchants the blade. For these four
             // release clips SpellCharged is consumed well before contact.
             switch (avatar.CurrentAnimation)
@@ -493,19 +513,136 @@ namespace FirstPersonMod.Research.Hands
                     if (action is CastSpell)
                     {
                         float at = (float)marker.GetValue(action);
-                        if (at >= .15f && at <= .72f) return at;
+                        if (at >= (avatar.CastType == Magicka.GameLogic.Spells.CastType.Area ? 0f : .15f) &&
+                            at <= .72f) return at;
                     }
             return delayed ? .45f : .27f;
+        }
+
+        private static object groundClip;
+        private static float groundMarker, groundGlow, groundProgress;
+        private static Vector3 groundTint;
+        private static bool pullingOut;
+        private static int pullTick;
+        private static SwordStroke groundPose;
+
+        private static bool AreaClip(Avatar avatar)
+        {
+            if (!(avatar.CurrentState is CastState) ||
+                avatar.CastType != Magicka.GameLogic.Spells.CastType.Area) return false;
+            switch (avatar.CurrentAnimation)
+            {
+                case Magicka.Animations.cast_area_blast:
+                case Magicka.Animations.cast_area_ground:
+                case Magicka.Animations.cast_area_lightning:
+                case Magicka.Animations.cast_area_push:
+                case Magicka.Animations.cast_area_fireworks: return true;
+                default: return false;
+            }
+        }
+
+        private static bool Grounding(Avatar avatar, Item weapon, XNAnimation.Controllers.AnimationController controller,
+            out SwordStroke result)
+        {
+            result = new SwordStroke();
+            if (!SwordStroke.CanPlant(weapon.Name)) return false;
+            bool area = AreaClip(avatar);
+            if (!area && groundClip == null) return false;
+            SwordStroke guard = BladeMotion(weapon,0f,.4f);
+            if (area)
+            {
+                bool entering = controller.CrossFadeEnabled && controller.CrossFadeAnimationClip != null;
+                object clip = entering ? controller.CrossFadeAnimationClip : controller.AnimationClip;
+                float duration = entering ? controller.CrossFadeAnimationClip.Duration : controller.AnimationClip.Duration;
+                if (!Object.ReferenceEquals(groundClip,clip) || pullingOut)
+                {
+                    groundClip = clip;
+                    pullingOut = false;
+                    groundProgress = 0f;
+                    groundMarker = ReleaseMarker(avatar);
+                    groundTint = avatar.Spell.GetColor();
+                    if (!(groundTint.LengthSquared()>.0001f))
+                        groundTint = new Vector3(.56f,.83f,1f);
+                }
+                // Include the native transition into the cast in the lift.
+                // A zero marker fires instantly. Never delay the real spell.
+                float lead = .075f;
+                float elapsed = controller.CrossFadeEnabled ? controller.CrossFadeTime : lead+controller.Time;
+                float hit = Math.Max(.105f,lead+groundMarker*duration);
+                groundProgress = Math.Max(groundProgress,MathHelper.Clamp(elapsed/hit,0f,1f));
+                groundPose = SwordStroke.Plant(guard,groundProgress,weapon.Name=="weapon_broken_sword");
+                groundGlow = MathHelper.Clamp((groundProgress-.37f)/.58f,0f,1f);
+                result = groundPose;
+                releaseSway = 1f-groundProgress;
+                return true;
+            }
+            if (avatar.CurrentAnimation == Magicka.Animations.idle ||
+                avatar.CurrentAnimation == Magicka.Animations.move_walk ||
+                avatar.CurrentAnimation == Magicka.Animations.move_run)
+            {
+                if (!pullingOut) { pullingOut=true; pullTick=Environment.TickCount; }
+                float t = unchecked((uint)(Environment.TickCount-pullTick))/195f;
+                if (t<1f)
+                {
+                    result = SwordStroke.Unplant(groundPose,guard,t);
+                    groundGlow = Math.Max(0f,1f-3f*t)*groundProgress;
+                    releaseSway = t;
+                    return true;
+                }
+            }
+            return false;
         }
 
         // Follow the current attack clip. Clicks during dialogue and interaction
         // never enter AttackState and must not trigger a viewmodel swing.
         private static SwordStroke Swing(Avatar avatar, Type stateType, Item weapon)
         {
+            sweepClock = -1f;
+            releaseSway = 1f;
+            groundGlow = 0f;
             bool spear = IsGungnir(weapon);
             XNAnimation.Controllers.AnimationController controller = avatar.AnimationController;
             bool attack = sWeapon != null && !avatar.WieldingGun && !avatar.Dead && controller != null &&
                 stateType != null && stateType == sNativeAttackStateType && controller.AnimationClip != null;
+            // The outgoing clip remains active during a stock crossfade. Use
+            // the last rendered low pose for both recovery and chained blows.
+            if (weapon != null && !avatar.Dead && controller != null &&
+                String.Equals(weapon.Name,"weapon_warhammer",StringComparison.OrdinalIgnoreCase))
+            {
+                bool second = avatar.CurrentAnimation == Magicka.Animations.attack_melee1;
+                bool hammer = attack && (second || avatar.CurrentAnimation == Magicka.Animations.attack_melee0);
+                if (controller.CrossFadeEnabled && (lastHammer.HasValue || hammer))
+                {
+                    SwordStroke guard = SwordStroke.Sample(0f,.4f);
+                    float blend = MathHelper.Clamp(controller.CrossFadeTime /
+                        Math.Max(.001f,controller.CrossFadeDuration),0f,1f);
+                    releaseSway = MathHelper.Lerp(lastHammer.HasValue ? .08f : 1f,hammer ? .08f : 1f,blend);
+                    return SwordStroke.Recover(lastHammer.GetValueOrDefault(guard),
+                        hammer ? SwordStroke.Hammer(0f,second) : guard,blend);
+                }
+                if (hammer && controller.AnimationClip.Duration > .001f)
+                {
+                    timedClip = spellCutClip = groundClip = null;
+                    pullingOut = false;
+                    recoilStart = null;
+                    releaseSway = .08f;
+                    SwordStroke blow = SwordStroke.Hammer(controller.Time/controller.AnimationClip.Duration,second);
+                    lastHammer = blow;
+                    return blow;
+                }
+            }
+            lastHammer = null;
+            SwordStroke planting;
+            if (!attack && !avatar.Dead && sWeapon != null && weapon != null && !avatar.WieldingGun &&
+                controller != null && controller.AnimationClip != null &&
+                Grounding(avatar,weapon,controller,out planting))
+            {
+                timedClip = spellCutClip = null;
+                recoilStart = null;
+                return planting;
+            }
+            groundClip = null;
+            pullingOut = false;
             if (!attack && !spear && sWeapon != null && weapon != null && !avatar.WieldingGun &&
                 !avatar.Dead && controller != null && controller.AnimationClip != null &&
                 controller.AnimationClip.Duration > .001f)
@@ -528,11 +665,17 @@ namespace FirstPersonMod.Research.Hands
                     timedClip = null;
                     recoilStart = null;
                     SwordStroke guard = BladeMotion(weapon,0f,.4f);
-                    SwordStroke slash = SwordStroke.Discharge(guard,
-                        controller.Time/controller.AnimationClip.Duration,spellContact);
+                    float phase = controller.Time/controller.AnimationClip.Duration;
+                    SwordStroke slash = SwordStroke.Discharge(guard,phase,spellContact);
+                    releaseSway = SwordStroke.Sway(phase,spellContact);
                     // ShieldSpell can leave CastState before the clip ends.
-                    if (settle) slash = SwordStroke.Recover(slash,guard,
-                        controller.CrossFadeTime/Math.Max(.001f,controller.CrossFadeDuration));
+                    if (settle)
+                    {
+                        float blend = MathHelper.Clamp(controller.CrossFadeTime /
+                            Math.Max(.001f,controller.CrossFadeDuration),0f,1f);
+                        slash = SwordStroke.Recover(slash,guard,blend);
+                        releaseSway = MathHelper.Lerp(releaseSway,1f,blend);
+                    }
                     return slash;
                 }
             }
@@ -564,7 +707,20 @@ namespace FirstPersonMod.Research.Hands
             if (!Object.ReferenceEquals(timedClip,controller.AnimationClip) || t < lastClipTime - .15f)
             {
                 timedClip = controller.AnimationClip;
-                cut = SwordStroke.Select(RuntimeHooks.SwordDirection,alternateSwing);
+                // Open a fresh exchange from the sword shoulder. A second
+                // immediate slash may come back from the other side.
+                cut = SwordStroke.Select(RuntimeHooks.SwordDirection,alternateSwing &&
+                    unchecked((uint)(Environment.TickCount-lastAttackTick)) < 380u);
+                bool nativeSide = weapon != null && SwordStroke.CanPlant(weapon.Name) &&
+                    (avatar.CurrentAnimation == Magicka.Animations.attack_melee0 ||
+                     avatar.CurrentAnimation == Magicka.Animations.attack_melee1) &&
+                    (weapon.WeaponClass == Magicka.WeaponClass.Slash_Fast ||
+                     weapon.WeaponClass == Magicka.WeaponClass.Slash_Medium ||
+                     weapon.WeaponClass == Magicka.WeaponClass.Slash_Slow);
+                bool second = avatar.CurrentAnimation == Magicka.Animations.attack_melee1;
+                // With no directional override, use the same side as the world avatar.
+                if (nativeSide && RuntimeHooks.SwordDirection == 0)
+                    cut = second ? SwordCut.Return : SwordCut.Forehand;
                 alternateSwing = cut == SwordCut.Forehand;
                 contactTime = .40f;
                 // Look up damage timing only on entry to a new attack.
@@ -579,6 +735,15 @@ namespace FirstPersonMod.Research.Hands
                         float to = (float)damageEnd.GetValue(action);
                         if (from >= 0f && from <= 1f)
                             contactTime = from + MathHelper.Clamp((to-from)*.33f,0f,.065f);
+                        // Match the native edge crossing the centre plane. Never
+                        // shift actual DealDamage or force an unsupported clip.
+                        if (nativeSide && (cut == SwordCut.Forehand || cut == SwordCut.Return))
+                        {
+                            float crossing = weapon.WeaponClass == Magicka.WeaponClass.Slash_Fast
+                                ? (second ? .256f : .259f) : weapon.WeaponClass == Magicka.WeaponClass.Slash_Slow
+                                ? (second ? .550f : .589f) : (second ? .452f : .417f);
+                            if (crossing >= from && crossing <= to) contactTime = crossing;
+                        }
                         if (EnablePoseDiagnostics || loggedAttacks < 8)
                         {
                             ++loggedAttacks;
@@ -590,10 +755,11 @@ namespace FirstPersonMod.Research.Hands
                     }
             }
             lastClipTime = t;
+            lastAttackTick = Environment.TickCount;
             if (spear) return SwordStroke.Gungnir(t,contactTime);
-            if (weapon != null && String.Equals(weapon.Name, "weapon_warhammer",
-                StringComparison.OrdinalIgnoreCase))
-                return SwordStroke.Hammer(t,contactTime);
+            if (weapon != null && BladeClass(weapon) && cut != SwordCut.Thrust &&
+                !String.Equals(weapon.Name,"weapon_excalibur",StringComparison.OrdinalIgnoreCase))
+                sweepClock = t;
             return BladeMotion(weapon,t >= 0f && t <= 1f ? t : 0f,contactTime);
         }
 
@@ -666,7 +832,10 @@ namespace FirstPersonMod.Research.Hands
             sAnimationInput.ViewPitch = RuntimeHooks.ViewPitch;
             sAnimationInput.Grounded = sAnimationGrounded;
             sAnimationInput.Jumping = jumping;
-            sAnimationInput.Casting = RuntimeHooks.HandsCasting;
+            sAnimationInput.SelfCasting = RuntimeHooks.HandsSelfCasting ||
+                (avatar.CurrentState is CastState &&
+                 avatar.CastType == Magicka.GameLogic.Spells.CastType.Self);
+            sAnimationInput.Casting = RuntimeHooks.HandsCasting && !sAnimationInput.SelfCasting;
             stroke = Swing(avatar,stateType,weapon);
             sAnimationInput.Attacking = RuntimeHooks.HandsAttacking &&
                 (sWeapon == null || avatar.WieldingGun);
@@ -767,24 +936,30 @@ namespace FirstPersonMod.Research.Hands
             }
             float strike = sAnimationPose.AttackAmount;
             float cast = sAnimationPose.CastAmount;
+            float self = sAnimationPose.SelfAmount;
             Vector3 leftAnchor = new Vector3(-.84f + .27f*cast - .12f*stroke.Reach,
                 -.57f + .10f*cast - .08f*stroke.Reach, -1.24f - .16f*cast);
-            swordHand = sWeapon != null && weapon != null && !avatar.WieldingGun;
+            leftAnchor += new Vector3(.35f,-.020f,.06f)*self;
+            pistolHand = sWeapon != null && weapon != null && sRight.PistolGrip;
+            swordHand = sWeapon != null && weapon != null && !pistolHand && !avatar.WieldingGun;
             Vector3 rightAnchor = new Vector3(.84f,-.57f,-1.24f) +
                 new Vector3(-.16f*strike,.08f*strike,-.18f*strike);
             Matrix leftView;
             Matrix rightView;
             Matrix staffVisual = Matrix.Identity;
             Matrix weaponVisual = Matrix.Identity;
+            Matrix itemInGrip = Matrix.Identity;
+            NativeFirstPersonAnimationTransform swordMotion = sAnimationPose.RightHand;
             if (sStaff != null && staff != null)
             {
                 Vector3 staffAxis = new Vector3(.12f+.20f*cast,.96f-.45f*cast,-.24f-.64f*cast);
+                staffAxis = Vector3.Lerp(staffAxis,new Vector3(.46f,.81f,-.23f),self);
                 staffVisual = HeldItem(staff,leftAnchor + sAnimationPose.LeftHand.Translation,
                     staffAxis,
                     sAnimationPose.Staff,StaffVisualScale);
                 // Follow the same shaft and sway while casting. Keep the
                 // original item's transform and the projected spell ray.
-                Matrix grip = Matrix.CreateRotationY(-1.06f-.65f*cast) *
+                Matrix grip = Matrix.CreateRotationY(-1.06f-.65f*cast+.14f*self) *
                     AimAxis(Vector3.Up,staffAxis) *
                     NativeFirstPersonAnimation.CameraRotation(sAnimationPose.Staff.Rotation);
                 grip.Translation = staffVisual.Translation;
@@ -797,9 +972,13 @@ namespace FirstPersonMod.Research.Hands
             {
                 // One socket for hilt and fingers, including bob and sway.
                 // A separate item sway would let the pommel cut the wrist.
+                // The wrist, weapon and edge agree even while strafing.
+                float sway = releaseSway * SwordStroke.Sway(sweepClock,contactTime);
+                swordMotion.Rotation *= sway;
+                swordMotion.Translation *= sway;
                 Matrix grip = stroke.Transform(
-                    NativeFirstPersonAnimation.CameraRotation(sAnimationPose.RightHand.Rotation),
-                    sAnimationPose.RightHand.Translation);
+                    NativeFirstPersonAnimation.CameraRotation(swordMotion.Rotation),
+                    swordMotion.Translation);
                 if (IsGungnir(weapon)) RuntimeHooks.GungnirGlow.Remember(weapon, grip, projection.M22);
                 rightView = sRight.GripSpace * grip;
                 Matrix model = weapon.Transform;
@@ -812,12 +991,21 @@ namespace FirstPersonMod.Research.Hands
                 // and attack timing, and fit its tip above the guard.
                 float magnification = String.Equals(weapon.Name, "weapon_blade_of_surt",
                     StringComparison.OrdinalIgnoreCase) ? 1.035f : 1.14f;
-                weaponVisual = Matrix.CreateScale(WeaponVisualScale*magnification) *
+                itemInGrip = Matrix.CreateScale(WeaponVisualScale*magnification) *
                     // Gungnir has its point on -Y and attach0 near the palm.
                     (IsGungnir(weapon) ? Matrix.CreateRotationX(MathHelper.Pi) :
-                        AimAxis(axis,Vector3.Up)) * grip;
+                        AimAxis(axis,Vector3.Up));
+                weaponVisual = itemInGrip * grip;
                 if (RuntimeHooks.GungnirGlow.IsSaber(weapon))
                     RuntimeHooks.GungnirGlow.Remember(weapon, weaponVisual, projection.M22);
+            }
+            else if (pistolHand)
+            {
+                // The right hand already carries recoil. Keep the muzzle,
+                // trigger and fingers rigidly attached through both passes.
+                Matrix grip = pistolSocket.Grip(sAnimationPose.RightHand,projection);
+                rightView = sRight.GripSpace * grip;
+                weaponVisual = pistolSocket.ItemToGrip * grip;
             }
             else
             {
@@ -915,7 +1103,13 @@ namespace FirstPersonMod.Research.Hands
                     sAnimationPose.Visibility);
                 if (swordHand && weapon != null && !avatar.Dead && avatar.NormalizedHitPoints > 0f &&
                     (!IsGungnir(weapon) || weapon.Visible))
-                    sWeapon.DrawCharge(weapon, weaponVisual, projection, sAnimationPose.Visibility);
+                {
+                    sWeapon.DrawCharge(weapon, weaponVisual, projection, sAnimationPose.Visibility,
+                        groundGlow,groundTint);
+                    if (sweepClock > 0f)
+                        sWeapon.DrawSweep(weapon,itemInGrip,projection,swordMotion,
+                            sAnimationPose.Visibility,sweepClock,contactTime,cut);
+                }
             }
             finally
             {
@@ -978,7 +1172,8 @@ namespace FirstPersonMod.Research.Hands
                 sWeapon.Draw(weaponVisual, projection, visibility);
             sLeft.Draw(leftView, projection, visibility, true, sAnimationPose.CastAmount,
                 sStaff != null && staff != null);
-            sRight.Draw(rightView, projection, visibility, true,stroke.Reach,swordHand);
+            sRight.Draw(rightView, projection, visibility, true,
+                pistolHand ? 1f : stroke.Reach, swordHand || pistolHand);
         }
 
 

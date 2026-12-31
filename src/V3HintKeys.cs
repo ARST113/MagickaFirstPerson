@@ -9,8 +9,32 @@ namespace MagickaFirstPerson
         // Indexed by snapshot nibble (1 + index in Magicka.Elements):
         // 1 Earth, 2 Water, 3 Cold, 4 Fire, 5 Lightning, 6 Arcane, 7 Life,
         // 8 Shield. The keys themselves follow the native 1234QERF order.
+        // The setting is read once before the temporary bindings and HUD are built.
+        internal static bool InteractOnF = true;
+        internal static string FireLabel { get { return InteractOnF ? "B" : "F"; } }
         private static readonly string[] Names =
             { "", "R", "1", "4", "F", "Q", "E", "2", "3" };
+        private static readonly string[] Resolved =
+            { "", "Земля", "Вода", "Холод", "Огонь", "Молния", "Волшебство", "Жизнь", "Щит", "Лёд", "Пар" };
+
+        // Describe the *result* in native slot order, independently of the
+        // keystrokes that formed it. Only adjacent repeats can be grouped.
+        internal static string Ingredients(int packed)
+        {
+            if (packed <= 0 || packed > 0xfffff) return null;
+            string result = "";
+            while (packed != 0)
+            {
+                int slot = packed & 15;
+                if (slot == 0 || slot >= Resolved.Length) return null;
+                int count = 0;
+                do { packed >>= 4; ++count; } while ((packed & 15) == slot);
+                if (result.Length > 0) result += "  +  ";
+                result += Resolved[slot];
+                if (count > 1) result += " ×" + count;
+            }
+            return result;
+        }
 
         // Pack the native element bit masks of one combo into the HUD snapshot
         // nibbles used by SpellPreset. Nibble = 1 + index of the element bit;
@@ -46,9 +70,10 @@ namespace MagickaFirstPerson
                 p >>= 4;
                 if (tile == 0) return null;
                 string part;
-                if (tile <= 8) part = Names[tile];
+                if (tile == 4) part = FireLabel;
+                else if (tile <= 8) part = Names[tile];
                 else if (tile == 9) part = "1 4";
-                else if (tile == 10) part = "1 F";
+                else if (tile == 10) part = "1 " + FireLabel;
                 else return null;
                 keys += (keys.Length > 0 ? " " : "") + part;
             }

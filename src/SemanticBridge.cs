@@ -1295,6 +1295,8 @@ namespace MagickaFirstPerson
             value["pitch"] = RuntimeHooks.ViewPitch;
             value["fov"] = RuntimeHooks.ViewFov;
             value["render_active"] = RuntimeHooks.RenderActive;
+            value["view_mode"] = RuntimeHooks.CameraName;
+            value["shoulder_visible"] = RuntimeHooks.ShoulderVisible;
             if (camera != null)
             {
                 value["position"] = Vector(camera.Position);

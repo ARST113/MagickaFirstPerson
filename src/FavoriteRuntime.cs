@@ -88,9 +88,9 @@ namespace MagickaFirstPerson
             try
             {
                 if (manual) { EndFavorite(null); return; }
-                if (!SpireView.Local() || a.PlayState==null || a.PlayState.Level==null ||
+                if (!LocalRecipes(a) || a.PlayState.Level==null ||
                     a.PlayState.Level.Busy || a.PlayState.Level.CurrentScene==null)
-                { EndFavorite("Наборы доступны в одиночной игре"); return; }
+                { EndFavorite("Быстрый набор пока недоступен"); return; }
                 object scene=a.PlayState.Level.CurrentScene;
                 int actual=SpellQueueView.Snapshot(a.SpellQueue);
                 if (!sPlan.Active)

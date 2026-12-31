@@ -18,6 +18,8 @@ namespace MagickaFirstPerson
     {
         private const string Source = "Content/Levels/WizardCastle/wc_s3.xnb";
         private const string Digest = "16C51CDAFC242F130899C353A8835CC13585528B5868C5DEA1DDD7122AF97FC8";
+        private const string MountainHollow = "Content/Levels/MountainDale/md_s3.xnb";
+        private const string MountainHollowDigest = "C4BE238E5425E8910EFA0D1466D738ED0050D816C4991847A774F6790C295BD4";
         private const string Classroom = "Content/Levels/WizardCastle/wc_s1.xnb";
         private const string ClassroomDigest = "68E8024872ECEC93353E63788BA239CD3F54E565DE5A3151EC34F0EDE76E3D50";
         private const string Hall = "Content/Levels/WizardCastle/wc_s2.xnb";
@@ -177,6 +179,7 @@ namespace MagickaFirstPerson
             new SceneLayout("wc_s3",true,Source,Digest),
             new SceneLayout("wc_s4",false,Garden,GardenDigest),
             new SceneLayout("wc2_s1",false,Garden,GardenDigest),
+            new SceneLayout("md_s3",false,MountainHollow,MountainHollowDigest),
             new SceneLayout("md_s5s",true,Hideout,HideoutDigest),
             new SceneLayout("havindr_s1",false,Gate,GateDigest),
             new SceneLayout("havindr_s2",true,Inn,InnDigest),
@@ -1845,7 +1848,18 @@ namespace MagickaFirstPerson
                 {
                     float x=data[i], y=data[i+1], z=data[i+2];
                     float floor;
-                    if (tree == 18)
+                    if (tree == 22)
+                    {
+                        // md_s3, hollow log at the forest exit. Only the cut
+                        // rim and two inner spans have baked black vertex tint.
+                        // Leave the bark outside and the secret path untouched.
+                        int v = i/15;
+                        if (v < 44 || (v >= 146 && v < 190) || v >= 254) continue;
+                        float depth = Math.Max(0f,.396f*(x-104.5f)-.918f*(z+29.3f));
+                        float daylight = .565f+.028f*MathHelper.Clamp(y,0f,5f)-.044f*depth;
+                        floor = Math.Max(.105f,daylight)+.26f*data[i+8];
+                    }
+                    else if (tree == 18)
                     {
                         // mi_s2, behind the timber gate. Keep a deep gradient.
                         if (x<46 || x>64 || y<.7f || y>12 || z> -141 || z< -168) continue;
@@ -2225,6 +2239,23 @@ namespace MagickaFirstPerson
 
         private CastleDungeon(GameScene scene, string model)
         {
+            if (model == MountainHollow)
+            {
+                surfaces = new Surface[0];
+                TunnelPart wood = new TunnelPart();
+                try
+                {
+                    if (wood.PrepareTint(scene,22,1140))
+                    {
+                        alcoveOwner = scene;
+                        mineTint = new TunnelPart[]{wood};
+                    }
+                }
+                catch (InvalidOperationException) { }
+                catch (NotSupportedException) { }
+                finally { if (mineTint == null) wood.Release(); }
+                return;
+            }
             if (model == NiflheimMarket)
             {
                 surfaces = new Surface[0];

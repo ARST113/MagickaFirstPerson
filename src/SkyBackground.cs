@@ -28,6 +28,54 @@ namespace MagickaFirstPerson
         private Effect effect;
         private VertexDeclaration declaration;
         private readonly TextureCube cube; // borrowed from scene.Content
+        private readonly VertexPositionTexture[] daleMist;
+
+        // The rear of Mountain Dale is a flat triangle at y=.0127. Its
+        // navigable entrance ends at z=24.57..25.58. Follow the *two* cut
+        // edges beyond the fence with a low bank of mist. The ground fade
+        // and rising mist share vertices, including in the shoulder view.
+        // Each entry is (x, start of the fade, fully obscured z).
+        private static VertexPositionTexture[] DaleMist(GameScene scene)
+        {
+            if (scene.Indoors || !String.Equals(scene.Name, "md_s1", StringComparison.OrdinalIgnoreCase))
+                return null;
+            const string asset = "Content/Levels/MountainDale/md_s1.xnb";
+            const string hash = "DD89CB4B3B172AAD393A4F5510B7CFEFCFF61E957F6728A0A38490F99824B39D";
+            string root = AppDomain.CurrentDomain.BaseDirectory;
+            FieldInfo model = typeof(GameScene).GetField("mModelName", BindingFlags.Instance | BindingFlags.NonPublic);
+            if (model == null || !SceneEnclosureSource.Matches(root, scene.Content.RootDirectory,
+                model.GetValue(scene) as string, asset) || !StockFile(Path.Combine(root, asset), hash))
+                return null;
+            Vector3[] edge = {
+                new Vector3(-29,11,16), new Vector3(-18,17,24.5f), new Vector3(-10,20,29.3f),
+                new Vector3(-4,23.6f,32.6f), new Vector3(3,26.4f,36.6f), new Vector3(8,27,37.6f),
+                new Vector3(9.46f,27,37.7f), new Vector3(12,26.7f,36), new Vector3(15,25.8f,31.72f),
+                new Vector3(18,23,27), new Vector3(22,17.4f,20.8f), new Vector3(26,12,14.4f)
+            };
+            VertexPositionTexture[] bank = new VertexPositionTexture[(edge.Length-1)*12];
+            int n = 0;
+            for (int i=1; i<edge.Length; ++i)
+            {
+                Vector3 a = edge[i-1], b = edge[i];
+                for (int section=0; section<2; ++section)
+                {
+                    bank[n++] = MistPoint(a,section);
+                    bank[n++] = MistPoint(b,section);
+                    bank[n++] = MistPoint(a,section+1);
+                    bank[n++] = MistPoint(a,section+1);
+                    bank[n++] = MistPoint(b,section);
+                    bank[n++] = MistPoint(b,section+1);
+                }
+            }
+            return bank;
+        }
+
+        private static VertexPositionTexture MistPoint(Vector3 edge, int section)
+        {
+            return new VertexPositionTexture(
+                new Vector3(edge.X, section == 2 ? 6f : .042f, section == 0 ? edge.Y : edge.Z),
+                new Vector2(section == 0 ? 0f : 1f, 0f));
+        }
 
         // The two static coasts and the animated panels use their own
         // water materials. Never extend inland ponds or fords.
@@ -580,11 +628,47 @@ float4 PS(VOut input) : COLOR0 {
     return float4(sky,1);
 #endif
 }
+#ifdef DALE_MIST
+float4x4 MistViewProjection;
+float MistTime;
+struct MistOut { float4 Position : POSITION0; float4 World : TEXCOORD0; };
+MistOut MistVS(float3 point : POSITION0, float2 uv : TEXCOORD0) {
+    MistOut o;
+    o.Position = mul(float4(point,1),MistViewProjection);
+    o.World = float4(point,uv.x);
+    return o;
+}
+float4 MistPS(MistOut input) : COLOR0 {
+    float3 p = input.World.xyz;
+    // Sample the original cloud field in world space. A slow breeze moves
+    // only the wisps, never the bank or its footprint as the player turns.
+    float2 q = float2(.044*p.x-.37,.235*p.y+.28*input.World.w-.53);
+    float wind = .12*sin(.18*MistTime);
+    float cloud = texCUBE(SkySampler,float3(q.x+wind,1,q.y)).r;
+    float curls = texCUBE(SkySampler,float3(q.y*2.7,1,-q.x*2.7+wind)).r;
+    float density = saturate(.53*cloud+.26*curls+.11+.08*sin(p.x*.62+p.y*1.18+wind));
+    float lift = 3.25 + 1.92*density + .38*sin(p.x*.62+wind);
+    float base = smoothstep(.02,.78,input.World.w + (.34*density-.17)*sin(3.14159*input.World.w));
+    float alpha = base*(1-smoothstep(1.48,lift,p.y));
+    alpha *= smoothstep(-29,-18,p.x)*(1-smoothstep(21,26,p.x));
+    float3 mist = lerp(float3(.211,.289,.323),float3(.331,.389,.419),density);
+    return float4(mist,alpha);
+}
+#endif
 technique Sky { pass P {
     VertexShader=compile vs_3_0 VS(); PixelShader=compile ps_3_0 PS();
     ZEnable=true; ZWriteEnable=false; ZFunc=LessEqual;
     AlphaBlendEnable=false; StencilEnable=false; CullMode=None;
-} }
+}
+#ifdef DALE_MIST
+pass Mist {
+    VertexShader=compile vs_3_0 MistVS(); PixelShader=compile ps_3_0 MistPS();
+    ZEnable=true; ZWriteEnable=false; ZFunc=LessEqual;
+    AlphaBlendEnable=true; BlendOp=Add; SrcBlend=SrcAlpha; DestBlend=InvSrcAlpha;
+    ColorWriteEnable=7; AlphaTestEnable=false; StencilEnable=false; CullMode=None;
+}
+#endif
+}
 ";
 
         private SkyBackground(GameScene scene, GraphicsDevice graphics, TextureCube nightCube, Texture2D rock, bool underworld)
@@ -616,6 +700,8 @@ technique Sky { pass P {
                 if (cliffCoast) source = "#define HIGHLANDS_CLIFF 1\n" + source;
                 if (ocean != null && BossCoast(scene)) source = "#define HIGHLANDS_BOSS 1\n" + source;
                 if (secondPanel != null) source = "#define HIGHLANDS_AIRSHIP 1\n" + source;
+                daleMist = DaleMist(scene);
+                if (daleMist != null) source = "#define DALE_MIST 1\n" + source;
                 CompiledEffect compiled = Effect.CompileEffectFromSource(source, null, null,
                     CompilerOptions.None, TargetPlatform.Windows);
                 if (!compiled.Success) throw new InvalidOperationException(compiled.ErrorsAndWarnings);
@@ -681,6 +767,11 @@ technique Sky { pass P {
             effect.Parameters["InverseViewProjection"].SetValue(Matrix.Invert(view * projection));
             effect.Parameters["CameraPosition"].SetValue(Matrix.Invert(view).Translation);
             effect.Parameters["HalfPixel"].SetValue(new Vector2(-1f/graphics.Viewport.Width, 1f/graphics.Viewport.Height));
+            if (daleMist != null)
+            {
+                effect.Parameters["MistViewProjection"].SetValue(view * projection);
+                effect.Parameters["MistTime"].SetValue(playTime);
+            }
             if (ocean != null)
             {
                 float waveTime = (float)WaterTime.GetValue(ocean);
@@ -711,7 +802,13 @@ technique Sky { pass P {
                 foreach (EffectPass pass in effect.CurrentTechnique.Passes)
                 {
                     pass.Begin();
-                    try { graphics.DrawUserPrimitives<VertexPositionTexture>(PrimitiveType.TriangleStrip, quad, 0, 2); }
+                    try
+                    {
+                        if (daleMist != null && pass.Name == "Mist")
+                            graphics.DrawUserPrimitives<VertexPositionTexture>(PrimitiveType.TriangleList,
+                                daleMist, 0, daleMist.Length/3);
+                        else graphics.DrawUserPrimitives<VertexPositionTexture>(PrimitiveType.TriangleStrip, quad, 0, 2);
+                    }
                     finally { pass.End(); }
                 }
             }

@@ -34,6 +34,7 @@ namespace FirstPersonMod.Research.Hands
         public bool Grounded;
         public bool Jumping;
         public bool Casting;
+        public bool SelfCasting;
         public bool Attacking;
         public bool Dead;
     }
@@ -58,6 +59,7 @@ namespace FirstPersonMod.Research.Hands
         public float Visibility;
         public float MovementAmount;
         public float CastAmount;
+        public float SelfAmount;
         public float AttackAmount;
         public float LandingAmount;
         public float AirborneAmount;
@@ -94,6 +96,8 @@ namespace FirstPersonMod.Research.Hands
         private bool attackPending;
         private float castAge;
         private float heldCast;
+        private float selfAge, selfStart;
+        private bool previousSelf;
         private float attackAge;
         private float landingAge;
         private float deathAge;
@@ -134,6 +138,9 @@ namespace FirstPersonMod.Research.Hands
             attackPending = false;
             castAge = CastDuration;
             heldCast = 0f;
+            previousSelf = false;
+            selfAge = 1f;
+            selfStart = 0f;
             attackAge = AttackDuration;
             landingAge = LandingDuration;
             deathAge = DeathDuration;
@@ -174,6 +181,13 @@ namespace FirstPersonMod.Research.Hands
 
             bool died = input.Dead && !previousDead;
             bool revived = !input.Dead && previousDead;
+            if (died || revived)
+            {
+                selfAge = 1f;
+                selfStart = heldCast = 0f;
+                previousSelf = false;
+                pose.SelfAmount = 0f;
+            }
             if (died)
             {
                 deathAge = 0f;
@@ -247,7 +261,7 @@ namespace FirstPersonMod.Research.Hands
                 }
             }
 
-            float castAmount = 0f;
+            float castAmount = 0f, selfAmount = 0f;
             float attackAmount = 0f;
             float visibility = 1f;
             float deathAmount = 0f;
@@ -266,13 +280,29 @@ namespace FirstPersonMod.Research.Hands
                 deathAge = DeathDuration;
                 if (reviving)
                     visibility = SmoothStep(0f, 1f, Clamp(reviveAge / ReviveDuration, 0f, 1f));
-                castAmount = AdvancePulse(input.Casting, ref previousCasting,
+                // Pull the staff inward even on a one-tick armor cast. Hold the
+                // pose while healing, then settle without a second thrust.
+                if (input.SelfCasting && !previousSelf)
+                {
+                    selfAge = 0f;
+                    selfStart = pose.SelfAmount;
+                    castAge = CastDuration;
+                    castPending = false;
+                    heldCast = 0f;
+                }
+                previousSelf = input.SelfCasting;
+                selfAge = Math.Min(input.SelfCasting ? .31f : 1f, selfAge + dt);
+                selfAmount = (selfStart + (1f - selfStart) * SmoothStep(0f,.215f,selfAge))
+                    * (1f - SmoothStep(.31f,.65f,selfAge));
+                bool forward = input.Casting && !input.SelfCasting;
+                castAmount = AdvancePulse(forward, ref previousCasting,
                     ref castAge, ref castPending, dt, CastDuration, 0.24f);
                 // Maintain the casting pose for continuous spells. A tap can
                 // still play the short impulse before the arm returns.
-                heldCast = Damp(heldCast, input.Casting ? .76f : 0f, 19f, dt);
+                heldCast = Damp(heldCast, forward ? .76f : 0f, 19f, dt);
                 if (heldCast < .0001f) heldCast = 0f;
                 castAmount = Math.Max(heldCast, .82f * castAmount);
+                selfAmount *= 1f - SmoothStep(0f, .74f, castAmount);
                 attackAmount = AdvancePulse(input.Attacking, ref previousAttacking,
                     ref attackAge, ref attackPending, dt, AttackDuration, 0.18f);
             }
@@ -336,6 +366,7 @@ namespace FirstPersonMod.Research.Hands
                 rightTranslation.Z -= 0.072f * cast;
                 leftTranslation.Y += 0.022f * cast;
                 rightTranslation.Y += 0.014f * cast;
+                rightTranslation += new Vector3(.052f,-.135f,-.012f) * selfAmount;
                 leftRotation.X -= 0.095f * cast;
                 rightRotation.X -= 0.120f * cast;
                 leftRotation.Z -= 0.025f * cast;
@@ -405,13 +436,14 @@ namespace FirstPersonMod.Research.Hands
 
             pose.MovementAmount = movementAmount;
             pose.CastAmount = castAmount;
+            pose.SelfAmount = selfAmount;
             pose.AttackAmount = attackAmount;
             pose.LandingAmount = landingAmount;
             pose.AirborneAmount = airborneAmount;
             pose.Visibility = Clamp(visibility, 0f, 1f);
-            pose.State = DetermineState(input, castAmount, attackAmount, landingAmount);
+            pose.State = DetermineState(input, Math.Max(castAmount, selfAmount), attackAmount, landingAmount);
 
-            previousCasting = input.Casting;
+            previousCasting = input.Casting && !input.SelfCasting;
             previousAttacking = input.Attacking;
             previousGrounded = input.Grounded;
             previousJumping = input.Jumping;

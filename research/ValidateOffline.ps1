@@ -1,12 +1,12 @@
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$StageDir)
+param([Parameter(Mandatory=$true)][string]$StageDir, [string]$GameDir)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot '..\tools\FirstPersonMod.Infrastructure.ps1')
 Initialize-ModTempDirectory
 $validationLock = Enter-ModBuildLock
 try {
     $mod=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-    $game=[IO.Path]::GetFullPath((Join-Path $mod '..'))
+    $game=if ($GameDir) { (Resolve-Path -LiteralPath $GameDir).Path } else { [IO.Path]::GetFullPath((Join-Path $mod '..')) }
     $stage=[IO.Path]::GetFullPath($StageDir)
     $qa=Join-Path $stage 'qa'
     New-Item -ItemType Directory -Force -Path $qa | Out-Null
@@ -36,8 +36,12 @@ try {
     Compile-Run 'SpellSlots.Tests' @((Join-Path $mod 'src\SpellSlots.cs'),(Join-Path $PSScriptRoot 'r15_slots\SpellSlots.Tests.cs'))
     Compile-Run 'FavoriteTests' @((Join-Path $mod 'src\SpellPreset.cs'),(Join-Path $mod 'src\FavoriteKeys.cs'),(Join-Path $PSScriptRoot 'r15_steel\FavoriteTests.cs'))
     Compile-Run 'V3Hint.Tests' @((Join-Path $mod 'src\SpellPreset.cs'),(Join-Path $mod 'src\V3HintKeys.cs'),(Join-Path $PSScriptRoot 'r20_controls\V3Hint.Tests.cs'))
+    Compile-Run 'SpellChain.Tests' @((Join-Path $mod 'src\SpellPreset.cs'),(Join-Path $mod 'src\SpellSlots.cs'),(Join-Path $mod 'src\V3HintKeys.cs'),(Join-Path $mod 'src\SpellChain.cs'),(Join-Path $PSScriptRoot 'r29_chain\SpellChain.Tests.cs'))
     Compile-Run 'SwordStroke.Tests' @((Join-Path $mod 'src\SwordStroke.cs'),(Join-Path $PSScriptRoot 'r12_sword\SwordStroke.Tests.cs')) @($xna)
-    Compile-Run 'Grip.Tests' @((Join-Path $mod 'src\ClosedGrip.cs'),(Join-Path $PSScriptRoot 'r25_grip\Grip.Tests.cs')) @($xna)
+    $gloves=@((Join-Path $mod 'src\ClosedGrip.cs'),(Join-Path $mod 'src\NativeFirstPersonAnimation.cs'))
+    Compile-Run 'Grip.Tests' ($gloves+@((Join-Path $PSScriptRoot 'r25_grip\Grip.Tests.cs'))) @($xna)
+    Compile-Run 'OpenHands.Tests' ($gloves+@((Join-Path $mod 'src\RobeSleeve.cs'),(Join-Path $PSScriptRoot 'r29_chain\OpenHands.Tests.cs'))) @($xna,'System.Drawing.dll')
+    Compile-Run 'Viewmodel.Tests' ($gloves+@((Join-Path $mod 'src\RobeSleeve.cs'),(Join-Path $mod 'src\SwordStroke.cs'),(Join-Path $mod 'src\SwordSweep.cs'),(Join-Path $PSScriptRoot 'r26_blade\Viewmodel.Tests.cs'))) @($xna)
     & $csc4 /nologo /platform:x86 ("/out:"+(Join-Path $qa 'SpaceJumpLanding.Tests.exe')) (Join-Path $mod 'src\SpaceJumpBridge.cs') (Join-Path $mod 'src\FirstPersonJumpState.cs') (Join-Path $PSScriptRoot 'input_fix\SpaceJumpLanding.Tests.cs')
     Check-Exit 'SpaceJumpLanding regression compile'
     & (Join-Path $qa 'SpaceJumpLanding.Tests.exe')
@@ -58,6 +62,8 @@ try {
     Compile-Run 'CastleReturn.Tests' ($runtimeSources+@((Join-Path $PSScriptRoot 'r12_sword\CastleReturn.Tests.cs'))) $references
     Compile-Run 'ReleaseCommand.Tests' ($runtimeSources+@((Join-Path $PSScriptRoot 'input_fix\ReleaseCommand.Tests.cs'))) $references
     Compile-Run 'CutsceneOwnership.Tests' ($runtimeSources+@((Join-Path $PSScriptRoot 'input_fix\CutsceneOwnership.Tests.cs'))) $references
+    Compile-Run 'CoopView.Tests' ($runtimeSources+@((Join-Path $PSScriptRoot 'r26_coop\CoopView.Tests.cs'))) $references
+    Compile-Run 'CameraModes.Tests' ($runtimeSources+@((Join-Path $PSScriptRoot 'r27_camera\CameraModes.Tests.cs'))) $references
     foreach($tool in @(@('VerifyInputIL','input_fix\VerifyInputIL.cs'),@('VerifyGeometryHook','runtime_mesh\VerifyGeometryHook.cs'),@('VerifyMouseOwnership','input_fix\VerifyMouseOwnership.cs'))) {
         & $csc4 /nologo /platform:x86 ("/out:"+(Join-Path $qa ($tool[0]+'.exe'))) ("/reference:"+(Join-Path $mod 'tools\Mono.Cecil.dll')) /reference:System.Core.dll (Join-Path $PSScriptRoot $tool[1])
         Check-Exit ($tool[0]+' compile')

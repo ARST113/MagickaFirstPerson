@@ -298,6 +298,35 @@ namespace FirstPersonMod.Research.Hands
         private VertexDeclaration glowLayout;
         private VertexPositionTexture[] strip;
         private bool glowFailed;
+        private SwordSweep sweep;
+        private Vector3 sweepTip;
+        private bool sweepFailed;
+
+        internal void DrawSweep(Item item, Matrix itemInGrip, Matrix projection,
+            NativeFirstPersonAnimationTransform hand, float visibility, float clock, float contact, SwordCut cut)
+        {
+            if (disposed || sweepFailed || !item.Attached || item.AnimationDetached ||
+                !Object.ReferenceEquals(item.Model,originalModel) || !(visibility > 0f) ||
+                BladeData.B == null) return;
+            try
+            {
+                if (sweep == null)
+                {
+                    sweepTip = (Vector3)BladeData.B.GetValue(item);
+                    sweepTip.Y = Math.Min(sweepTip.Y,SwordSweep.EdgeLimit(item.Name));
+                    sweep = new SwordSweep();
+                }
+                Vector3 tip = Vector3.TransformNormal(sweepTip,itemInGrip);
+                if (sweep.Fill(clock,contact,cut,tip,NativeFirstPersonAnimation.CameraRotation(hand.Rotation),
+                    hand.Translation))
+                    sweep.Draw(device,projection,visibility);
+            }
+            catch (Exception error)
+            {
+                sweepFailed = true;
+                NativeGeometryProbe.Log("Blade sweep skipped: " + error.Message);
+            }
+        }
 
         internal static bool ChargeStrip(Vector3 start, Vector3 end, Matrix visual,
             string itemName, VertexPositionTexture[] v)
@@ -326,9 +355,10 @@ namespace FirstPersonMod.Research.Hands
             return true;
         }
 
-        internal void DrawCharge(Item item, Matrix visual, Matrix projection, float visibility)
+        internal void DrawCharge(Item item, Matrix visual, Matrix projection, float visibility,
+            float ground, Vector3 tint)
         {
-            if (glowFailed || disposed || !item.SpellCharged || !item.Attached || item.AnimationDetached ||
+            if (glowFailed || disposed || (!item.SpellCharged && ground<=0f) || !item.Attached || item.AnimationDetached ||
                 !Object.ReferenceEquals(item.Model, originalModel) || !(visibility > 0f) ||
                 BladeData.Map == null || BladeData.A == null || BladeData.B == null ||
                 BladeData.Time == null || BladeData.Color == null) return;
@@ -336,13 +366,19 @@ namespace FirstPersonMod.Research.Hands
             {
                 Texture2D texture = BladeData.Map.GetValue(null) as Texture2D;
                 if (texture == null || texture.IsDisposed || texture.GraphicsDevice != device) return;
-                float time = (float)BladeData.Time.GetValue(item);
-                Vector3 color = (Vector3)BladeData.Color.GetValue(item);
+                float time = ground > 0f ? ground : (float)BladeData.Time.GetValue(item);
+                Vector3 color = ground > 0f ? tint : (Vector3)BladeData.Color.GetValue(item);
                 float peak = Math.Max(color.X, Math.Max(color.Y,color.Z));
                 if (!(time > 0f && time < 1e7f && peak > 0f && peak < 16f)) return;
                 if (strip == null) strip = new VertexPositionTexture[8];
-                if (!ChargeStrip((Vector3)BladeData.A.GetValue(item), (Vector3)BladeData.B.GetValue(item),
-                    visual, item.Name, strip)) return;
+                Vector3 basePoint = (Vector3)BladeData.A.GetValue(item);
+                Vector3 end = (Vector3)BladeData.B.GetValue(item);
+                if (ground>0f)
+                {
+                    end.Y = Math.Min(end.Y,SwordSweep.EdgeLimit(item.Name));
+                    end = Vector3.Lerp(basePoint,end,ground);
+                }
+                if (!ChargeStrip(basePoint,end,visual,item.Name,strip)) return;
                 if (glow == null)
                 {
                     glowLayout = new VertexDeclaration(device, VertexPositionTexture.VertexElements);
@@ -355,7 +391,8 @@ namespace FirstPersonMod.Research.Hands
                 glow.DiffuseColor = color / Math.Max(1f, peak);
                 // Unlit first-person steel is already close to white. Keep
                 // the emissive strip below full bloom on the bevel.
-                glow.Alpha = .21f * visibility * Math.Min(time,1f) * (.8f + .2f * (float)Math.Sin(time*2f));
+                glow.Alpha = ground>0f ? .53f*visibility*ground :
+                    .21f * visibility * Math.Min(time,1f) * (.8f + .2f * (float)Math.Sin(time*2f));
                 // Last draw in the private colour pass. The enclosing finally
                 // restores blend, depth bias, texture, declaration and streams.
                 device.VertexDeclaration = glowLayout;
@@ -407,6 +444,7 @@ namespace FirstPersonMod.Research.Hands
             }
             parts.Clear();
             if (glow != null) glow.Dispose();
+            if (sweep != null) sweep.Dispose();
             if (glowLayout != null) glowLayout.Dispose();
             if (firstError != null) throw firstError;
         }

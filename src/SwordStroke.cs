@@ -143,72 +143,122 @@ namespace FirstPersonMod.Research.Hands
             return Curve(hit,hit,ready,ready,MathHelper.Clamp(time,0f,1f));
         }
 
-        // The sword's spell marker, rather than a damage window, is the
-        // contact here. Lift beside the head, sweep through the sight and
-        // recover low on the right so the spell stays visible.
+        // The sword's spell marker is the contact for a discharge.
         internal static SwordStroke Discharge(SwordStroke guard, float time, float contact)
         {
             if (!(time > 0f && time < 1f)) return guard;
-            float lift = contact*.54f;
-            SwordStroke high = new SwordStroke(.67f,.073f,-.964f, .083f,.984f,.053f, .88f,.34f);
-            if (time < lift) return Curve(guard,guard,high,high,time/lift);
+            return EdgeArc(guard,time,contact,Wind(contact,SwordCut.Chop),SwordCut.Chop);
+        }
 
-            // The hilt and wrist lead the tip. At release, a point 0.76
-            // units along the edge lies exactly on the centre ray.
-            SwordStroke hit = new SwordStroke(.202f,-.275f,-1.285f, -.266f,.362f,-.894f, 2.13f,.96f);
-            SwordStroke lead = new SwordStroke(.445f,-.036f,-1.14f, -.06f,.89f,-.46f, 1.49f,.81f);
-            float swing = contact-lift;
-            if (time < contact) return Curve(high,high,lead,hit,(time-lift)/swing);
+        internal static float Release(float contact)
+        {
+            return contact + Math.Min(.205f,(1f-contact)*.48f);
+        }
 
-            // Continue the grip and the angular velocity through the marker.
-            float brake = Math.Min(.137f,swing*.84f);
-            SwordStroke low = new SwordStroke(.013f,-.564f,-1.17f, -.52f,-.53f,-.67f, 2.95f,.84f);
-            if (time < contact+brake)
+        // Stop the complete transform at the hit. A separate low pose used
+        // to rotate the tip below the hilt and then point it into the camera.
+        private static SwordStroke FromContact(SwordStroke hit, SwordStroke guard, float t, float contact)
+        {
+            float release = Release(contact);
+            if (t <= release) return hit;
+            float u = (t-release)/Math.Min(.34f,1f-release);
+            if (u >= 1f) return guard;
+            return Curve(hit,hit,guard,guard,u);
+        }
+
+        internal static float Sway(float time,float contact)
+        {
+            if (!(time > 0f && time < 1f)) return 1f;
+            if (time < contact) return 1f-Ease(time/(contact*.35f));
+            float release = Release(contact);
+            return Ease((time-release)/Math.Min(.34f,1f-release));
+        }
+
+        // Restrict the grounding gesture to swords. Many other objects share
+        // Slash/Thrust, including bottles, frying pans, claws and spears.
+        internal static bool CanPlant(string name)
+        {
+            switch (name)
             {
-                float k = brake/swing;
+                case "weapon_blunt_blade": case "weapon_broken_sword":
+                case "weapon_sharp_blade": case "weapon_barbarian_sword":
+                case "weapon_blade_of_chill": case "weapon_blade_of_surt":
+                case "weapon_ch_cursed_sword": case "weapon_dothrake_blade":
+                case "weapon_dungeons_barbsword": case "weapon_elf_slasher":
+                case "weapon_epic_sword_of_destruction": case "weapon_exotic_blade":
+                case "weapon_exotic_blade_2": case "weapon_founders_sabre":
+                case "weapon_frostjoy": case "weapon_gladius": case "weapon_gloryblade":
+                case "weapon_gram": case "weapon_grayskull": case "weapon_heirloom_ornate_war_sabre":
+                case "weapon_holy_divider": case "weapon_horsebane": case "weapon_light_saber":
+                case "weapon_masamune": case "weapon_mastersword": case "weapon_morgul_blade":
+                case "weapon_mortus": case "weapon_mulmat_al_efir": case "weapon_obsidian_tear":
+                case "weapon_quietus": case "weapon_sharpe": case "weapon_sinister":
+                case "weapon_stormbringer": case "weapon_stung": case "weapon_thunderblade":
+                case "weapon_tyrfing": case "weapon_votal_sword": case "weapon_wight_blade":
+                case "weapon_zsaber": case "weapon_alucarts_rapier": return true;
+                default: return false;
+            }
+        }
+
+        internal static SwordStroke Plant(SwordStroke guard, float progress, bool shortBlade)
+        {
+            // Pivot through a forward-facing pose so the grip never passes
+            // through the antipode. Then drive the whole hilt straight down.
+            if (progress <= 0f) return guard;
+            SwordStroke high = new SwordStroke(.47f,.343f,-1.256f, -.34f,-.849f,-.405f, 2.77f,.60f);
+            if (progress < .62f)
+            {
+                SwordStroke over = new SwordStroke(.762f,.183f,-1.012f, -.36f,.04f,-.93f, 1.99f,.42f);
+                return Curve(guard,over,high,high,Ease(progress/.62f));
+            }
+            SwordStroke planted = high;
+            planted.Grip = shortBlade ? new Vector3(.308f,-.334f,-1.145f) :
+                new Vector3(.406f,-.075f,-1.397f);
+            planted.Reach = .90f;
+            return Curve(high,high,planted,planted,MathHelper.Clamp((progress-.62f)/.38f,0f,1f));
+        }
+
+        internal static SwordStroke Unplant(SwordStroke planted, SwordStroke guard, float time)
+        {
+            SwordStroke withdraw = new SwordStroke(.66f,.112f,-1.23f, -.41f,-.18f,-.89f, 2.13f,.453f);
+            return Curve(planted,withdraw,guard,guard,Ease(time));
+        }
+
+        // Project the two native Crush_Medium clips into the space visible
+        // in front of the eye. Both wind up over the right shoulder, the
+        // second deeper. Phases use the clip clock, including the low hold.
+        internal static SwordStroke Hammer(float time, bool second)
+        {
+            float t = MathHelper.Clamp(time,0f,1f);
+            SwordStroke start = new SwordStroke(.825f,-.265f,-1.13f, .22f,.957f,.15f, .81f,.25f);
+            SwordStroke wind = second
+                ? new SwordStroke(.91f,-.167f,-.996f, .114f,.926f,.36f, .64f,.35f)
+                : new SwordStroke(.83f,-.093f,-1.05f, .267f,.94f,.205f, .76f,.34f);
+            if (t < .30f) return Recover(start,wind,t/.30f);
+            SwordStroke overhead = new SwordStroke(.74f,-.084f,-1.18f, .085f,.995f,-.044f, .55f,.46f);
+            if (t < .41f) return Recover(wind,overhead,(t-.30f)/.11f);
+
+            // Screen contact at chest height is near .535, inside the
+            // original .28-.60 damage window. The flat face leads the drop.
+            float contact = second ? .5335f : .535f;
+            SwordStroke hit = new SwordStroke(.265f,-.266f,-1.37f, -.20f,.56f,-.81f, .33f,.94f);
+            SwordStroke lead = new SwordStroke(.455f,-.095f,-1.365f, -.14f,.963f,-.205f, .395f,.86f);
+            if (t < contact)
+                return Curve(overhead,overhead,lead,hit,(t-.41f)/(contact-.41f));
+            SwordStroke low = new SwordStroke(.21f,second ? -.525f : -.47f,-1.345f,
+                -.155f,second ? -.29f : -.245f,-.96f, .30f,1f);
+            if (t < .615f)
+            {
+                float k = (.615f-contact)/(contact-.41f);
                 SwordStroke through = hit;
                 through.Grip += (hit.Grip-lead.Grip)*k;
                 through.Blade += (hit.Blade-lead.Blade)*k;
                 through.Roll += (hit.Roll-lead.Roll)*k;
                 through.Reach += (hit.Reach-lead.Reach)*k;
-                return Curve(hit,through,low,low,(time-contact)/brake);
+                return Curve(hit,through,low,low,(t-contact)/(.615f-contact));
             }
-            float settle = Math.Min(.285f,1f-contact-brake);
-            SwordStroke tuck = new SwordStroke(.75f,-.473f,-.985f, .43f,.12f,-.89f, 1.35f,.2f);
-            return Curve(low,low,tuck,guard,Ease((time-contact-brake)/settle));
-        }
-
-        // weapon_warhammer only. The flat face on the local -Z side
-        // leads this compact overhand blow.
-        internal static SwordStroke Hammer(float time, float contact)
-        {
-            if (!(time > 0f && time < 1f)) return Ready;
-            contact = MathHelper.Clamp(contact,.15f,.72f);
-            float lift = contact*.36f, release = contact*.57f;
-            float brake = contact + Math.Min(.18f,(1f-contact)*.39f);
-            SwordStroke high = new SwordStroke(.815f,-.35f,-1.157f, .044f,.973f,-.245f, .92f,.27f);
-            if (time < lift) return Curve(Ready,Ready,high,high,time/lift);
-            if (time < release) return high;
-            // Measured from the four striking corners in warhammer_0,
-            // after attach0 alignment and 1.02 * 1.14 scale. The centre
-            // (-.00081,.96841,-.32820) crosses the reticle at DealDamage.
-            SwordStroke hit = new SwordStroke(.35790f,-.62014f,-1.317f, -.17f,.82f,-.547f, .69f,.94f);
-            if (time < contact)
-            {
-                SwordStroke lead = new SwordStroke(.49f,-.515f,-1.196f, -.087f,.89f,-.445f, .71f,.72f);
-                return Curve(high,high,lead,hit,(time-release)/(contact-release));
-            }
-            SwordStroke low = new SwordStroke(.224f,-.797f,-1.32f, -.33f,.63f,-.69f, .75f,.86f);
-            if (time < brake)
-            {
-                SwordStroke follow = new SwordStroke(.272f,-.69f,-1.396f, -.225f,.77f,-.614f, .68f,1f);
-                return Curve(hit,follow,low,low,(time-contact)/(brake-contact));
-            }
-            // Let the head lag behind the returning elbow, then lift on
-            // the right. Keep the handle on the same side of the wrist.
-            SwordStroke trail = new SwordStroke(.43f,-.835f,-1.20f, -.28f,.61f,-.734f, .79f,.58f);
-            SwordStroke rise = new SwordStroke(.82f,-.693f,-1.045f, .19f,.73f,-.657f, .98f,.15f);
-            return Curve(low,trail,rise,Ready,Ease((time-brake)/(1f-brake)));
+            SwordStroke settle = new SwordStroke(.254f,-.454f,-1.365f, -.13f,-.165f,-.978f, .32f,.92f);
+            return Recover(low,settle,(t-.615f)/.385f);
         }
 
         // Excalibur keeps its stone. Set the whole rigid grip farther away,
@@ -322,65 +372,66 @@ namespace FirstPersonMod.Research.Hands
             return Sample(time, contact, cut, Ready);
         }
 
+        internal static float Wind(float contact, SwordCut cut)
+        {
+            if (cut == SwordCut.Thrust) return contact - Math.Min(.19f,contact*.62f);
+            return contact - Math.Min(.26f, contact*(cut==SwordCut.Return ? .49f : .63f));
+        }
+
+        // The stock sword's bevels and crossguard run along local Z. Keep
+        // local X (the broad-face normal) constant over the entire cut.
+        // The hand follows a semicircle in that same plane. Therefore
+        // neither the wrist velocity nor the edge velocity hits flat-first.
+        private static SwordStroke EdgeArc(SwordStroke guard, float time, float contact,
+            float wind, SwordCut cut)
+        {
+            bool back = cut == SwordCut.Return;
+            bool chop = cut == SwordCut.Chop;
+            Vector3 point = new Vector3(.16678f,-.24041f,-1.285f);
+            Vector3 through = Vector3.Normalize(new Vector3(-.21945f,.31633f,-.92292f));
+            Vector3 lift = back ? new Vector3(-.905f,.425f,0f) :
+                chop ? new Vector3(.53f,.848f,0f) : new Vector3(.916f,.401f,0f);
+            lift = Vector3.Normalize(lift-through*Vector3.Dot(lift,through));
+            float phase = MathHelper.Clamp((time-wind)/(contact-wind),0f,1f);
+            float theta = MathHelper.Pi*phase;
+            float remaining = .5f+.5f*(float)Math.Cos(theta);
+            float arc = time<=wind || time>=contact ? 0f : (float)Math.Sin(theta);
+            float pitch = (1f-phase)*(back ? 1.10f : chop ? 1.09f : 1.36f);
+            float c = (float)Math.Cos(pitch), s = (float)Math.Sin(pitch);
+
+            SwordStroke pose;
+            Vector3 chord = lift*(back ? .755f : chop ? .407f : .735f) + through*(back ? .105f : .125f);
+            Vector3 radius = .5f*Vector3.Cross(Vector3.Cross(through,lift),chord);
+            pose.Grip = point + chord*remaining + radius*arc;
+            pose.Blade = through*c + lift*s;
+            Vector3 edge = (lift*c-through*s)*(back ? -1f : 1f);
+            // Express the transported edge in the grip's reference frame.
+            Vector3 local = Vector3.TransformNormal(edge,Turn(pose.Blade,Vector3.Up));
+            pose.Roll = (float)Math.Atan2(local.X,local.Z);
+            pose.Reach = .96f-.61f*remaining;
+            if (time < wind) return Curve(guard,guard,pose,pose,time/wind);
+            if (time < contact) return pose;
+            return FromContact(pose,guard,time,contact);
+        }
+
         private static SwordStroke Sample(float time, float contact, SwordCut cut, SwordStroke guard)
         {
             if (time <= 0f || time >= 1f) return guard;
             contact = MathHelper.Clamp(contact,.15f,.72f);
-            float wind = contact - Math.Min(.19f,contact*.62f);
-            if (cut == SwordCut.Return) wind = Math.Max(wind, contact*.59f);
-            float finish = contact + Math.Min(.22f,(1f-contact)*.43f);
-            SwordStroke load, lead, hit, exit, stop, recover;
-            switch (cut)
-            {
-                case SwordCut.Return:
-                    // Low backhand. The tip first drops below the target.
-                    load = new SwordStroke(.01f,-.58f,-.93f, -.94f,-.23f,-.28f, -1.00f,.32f);
-                    lead = new SwordStroke(.13f,-.49f,-1.03f, -.92f,.12f,-.34f, -1.05f,.72f);
-                    hit = new SwordStroke(.35f,-.33f,-1.14f, -.46f,.434f,-.776f, -0.68f,.93f);
-                    exit = new SwordStroke(.59f,-.16f,-1.23f, .16f,.66f,-.74f, 0.47f,1f);
-                    stop = new SwordStroke(.94f,-.17f,-1.01f, .91f,.38f,-.24f, 0.88f,.74f);
-                    recover = new SwordStroke(.78f,-.62f,-.82f, .33f,.92f,-.23f, 0.49f,.15f);
-                    break;
-                case SwordCut.Chop:
-                    load = new SwordStroke(.59f,.16f,-.82f, .12f,.97f,.21f, 0.49f,.29f);
-                    lead = new SwordStroke(.39f,-.05f,-1.04f, -.11f,.86f,-.5f, 1.18f,.77f);
-                    hit = new SwordStroke(.202f,-.275f,-1.17f, -.266f,.362f,-.894f, 2.13f,.96f);
-                    exit = new SwordStroke(.09f,-.53f,-1.26f, -.4f,-.34f,-.85f, 2.91f,1f);
-                    stop = new SwordStroke(.14f,-.68f,-1.13f, -.44f,-.57f,-.7f, 3.20f,.87f);
-                    recover = new SwordStroke(.72f,-.56f,-.89f, .41f,.09f,-.92f, 1.33f,.13f);
-                    break;
-                case SwordCut.Thrust:
-                    load = new SwordStroke(.65f,-.56f,-.78f, -.3f,.11f,-.96f, 2.65f,.24f);
-                    lead = new SwordStroke(.31f,-.29f,-1.02f, -.35f,.2f,-.92f, 2.57f,.7f);
-                    hit = new SwordStroke(.176f,-.161f,-1.44f, -.19f,.174f,-.965f, 2.43f,.95f);
-                    exit = new SwordStroke(.135f,-.127f,-1.59f, -.15f,.14f,-.98f, 2.38f,1f);
-                    stop = new SwordStroke(.196f,-.231f,-1.43f, -.24f,.1f,-.97f, 2.45f,.85f);
-                    recover = new SwordStroke(.8f,-.59f,-.75f, -.12f,.29f,-.96f, 1.66f,.15f);
-                    break;
-                default:
-                    // The hand starts above and to the right. The edge
-                    // sweeps across the sight, then falls away to the left.
-                    load = new SwordStroke(.95f,-.12f,-.84f, .72f,.67f,-.08f, 0.05f,.28f);
-                    lead = new SwordStroke(.65f,-.079f,-1.04f, .04f,.77f,-.64f, -0.12f,.71f);
-                    hit = new SwordStroke(.394f,-.227f,-1.17f, -.519f,.299f,-.8f, -1.69f,.92f);
-                    exit = new SwordStroke(.077f,-.39f,-1.29f, -.97f,-.12f,-.27f, -1.42f,1f);
-                    stop = new SwordStroke(-.24f,-.55f,-1.04f, -.92f,-.36f,-.19f, -1.04f,.89f);
-                    recover = new SwordStroke(.59f,-.77f,-.82f, .39f,-.18f,-.91f, 1.20f,.19f);
-                    break;
-            }
-            if (time < wind)
-            {
-                if (cut == SwordCut.Return)
-                {
-                    // Draw across the belt, below the line of sight.
-                    SwordStroke belt = new SwordStroke(.53f,-.79f,-.92f, .08f,.1f,-.96f, -0.15f,.17f);
-                    return Curve(guard,belt,belt,load,Ease(time/wind));
-                }
-                return Curve(guard,guard,load,load,time/wind);
-            }
+            float wind = Wind(contact,cut);
+            if (cut != SwordCut.Thrust)
+                return EdgeArc(guard,time,contact,wind,cut);
+            SwordStroke load = new SwordStroke(.65f,-.45f,-.94f, -.17f,.12f,-.98f, 2.34f,.24f);
+            SwordStroke lead = new SwordStroke(.31f,-.29f,-1.02f, -.22f,.19f,-.97f, 2.57f,.7f);
+            SwordStroke hit = new SwordStroke(.176f,-.161f,-1.44f, -.19f,.174f,-.965f, 2.43f,.95f);
+            if (time < wind) return Curve(guard,guard,load,load,time/wind);
             if (time < contact) return Curve(load,load,lead,hit,(time-wind)/(contact-wind));
+            // Thrust travels along its own axis and has no diagonal edge.
+            float finish = contact + Math.Min(.22f,(1f-contact)*.43f);
+            SwordStroke exit = new SwordStroke(.135f,-.127f,-1.59f, -.24f,.21f,-.97f, 2.38f,1f);
+            SwordStroke stop = new SwordStroke(.196f,-.31f,-1.43f, -.36f,-.105f,-.94f, 2.45f,.85f);
+            SwordStroke recover = new SwordStroke(.8f,-.47f,-1.01f, .28f,-.47f,-.87f, 2.02f,.15f);
             if (time < finish) return Curve(hit,exit,stop,stop,(time-contact)/(finish-contact));
-            // Settle without retracing the cutting edge across the sight.
             float t = (time-finish)/(1f-finish);
             return Curve(stop,stop,recover,guard,Ease(t));
         }

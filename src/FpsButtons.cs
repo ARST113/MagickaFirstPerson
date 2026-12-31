@@ -14,7 +14,7 @@ namespace MagickaFirstPerson
         internal bool Casting { get { return (current & (Secondary | Special)) != 0; } }
         internal bool UsePressed { get { return (current & ~previous & Use) != 0; } }
 
-        // A V press reaches this branch only after the native picker has
+        // A Use press reaches this branch only after the native picker has
         // evaluated proximity for this exact tick. Never latch native Move.
         internal bool UseFallback;
         internal bool RouteUse(bool movePressed, bool canUse)

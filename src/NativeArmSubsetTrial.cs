@@ -87,6 +87,9 @@ float4 Main(float2 uv : TEXCOORD0, float3 normal : TEXCOORD1) : COLOR0 {
         internal Matrix GripSpace = Matrix.Identity;
         private Vector3 bindWrist;
         private ClosedGrip closedGrip;
+        private ClosedGrip freeHand;
+        private RobeSleeve robe;
+        internal bool PistolGrip { get { return closedGrip != null && closedGrip.Pistol; } }
         private Matrix socketToBind, foldedBind;
         private int handIndex = -1, socketIndex = -1;
 
@@ -112,6 +115,13 @@ float4 Main(float2 uv : TEXCOORD0, float3 normal : TEXCOORD1) : COLOR0 {
         // Call once on render thread after the character has initialized.
         public static bool TryCreate(Character actor, GraphicsDevice device,
             string[] armBoneNames, float minArmWeight,
+            out NativeArmSubsetTrial result, out string reason)
+        {
+            return TryCreate(actor,device,armBoneNames,minArmWeight,false,out result,out reason);
+        }
+
+        internal static bool TryCreate(Character actor, GraphicsDevice device,
+            string[] armBoneNames, float minArmWeight, bool pistol,
             out NativeArmSubsetTrial result, out string reason)
         {
             result = null;
@@ -223,12 +233,15 @@ float4 Main(float2 uv : TEXCOORD0, float3 normal : TEXCOORD1) : COLOR0 {
                 if (socket >= 0 && hand >= 0 && shaft.LengthSquared()>.0001f)
                 {
                     trial.socketToBind = Matrix.Invert(trial.GripSpace);
-                    // Keep the original skin and cuff for free hands. For an
-                    // occupied socket fold the low-poly palm inside the glove.
+                    // Retain a complete native fallback for device failures.
                     trial.foldedBind = Matrix.CreateTranslation(-wrist) *
                         Matrix.CreateScale(.12f) * Matrix.CreateTranslation(wrist);
-                    try { trial.closedGrip = new ClosedGrip(device, shoulder.X < 0); }
+                    try { trial.closedGrip = new ClosedGrip(device, shoulder.X < 0, pistol); }
                     catch (Exception ex) { NativeGeometryProbe.Log("Original grip: "+ex.Message); }
+                    try { trial.freeHand = new ClosedGrip(device, shoulder.X < 0, false, true); }
+                    catch (Exception ex) { NativeGeometryProbe.Log("Original free hand: "+ex.Message); }
+                    try { trial.robe = new RobeSleeve(device,shoulder.X < 0,actor.Color); }
+                    catch (Exception ex) { NativeGeometryProbe.Log("Original sleeve: "+ex.Message); }
                 }
                 result = trial;
                 return true;
@@ -554,6 +567,24 @@ float4 Main(float2 uv : TEXCOORD0, float3 normal : TEXCOORD1) : COLOR0 {
             else if (bindPose && reach > 0f && handIndex >= 0)
                 fabric = SwordStroke.FitSleeve(worldToViewModel,bindWrist,BindShoulder,projection.M22,reach);
             bool closed = bindPose && gripLocked && closedGrip != null;
+            // One complete arm in both passes. Never put the original tight
+            // sleeve over the robe, even in the unarmed lecture and cutscenes.
+            if (bindPose && robe != null && (closed || (!gripLocked && freeHand != null)))
+            {
+                Matrix cuff = RobeSleeve.Frame(fabric,bindWrist,BindShoulder,PistolGrip);
+                robe.Draw(device,cuff,projection,visibility);
+                if (closed)
+                {
+                    closedGrip.Draw(device,socketToBind * worldToViewModel,projection,visibility);
+                }
+                else
+                {
+                    Matrix open = RobeSleeve.OpenHandFrame(cuff,Vector3.Transform(bindWrist,fabric),
+                        BindShoulder.X < 0);
+                    freeHand.Draw(device,open,projection,visibility);
+                }
+                return;
+            }
             Matrix handPose = closed ? foldedBind * worldToViewModel : worldToViewModel;
             for (int i = 0; i < gameBones.Length; i++)
                 viewBones[i] = !bindPose ? gameBones[i] * worldToViewModel :
@@ -641,6 +672,10 @@ float4 Main(float2 uv : TEXCOORD0, float3 normal : TEXCOORD1) : COLOR0 {
             Exception firstError = null;
             try { if (closedGrip != null) closedGrip.Dispose(); }
             catch (Exception error) { firstError = error; }
+            try { if (robe != null) robe.Dispose(); }
+            catch (Exception error) { if (firstError == null) firstError = error; }
+            try { if (freeHand != null) freeHand.Dispose(); }
+            catch (Exception error) { if (firstError == null) firstError = error; }
             foreach (Section section in sections)
             {
                 try { section.Dispose(); }

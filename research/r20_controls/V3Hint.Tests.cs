@@ -66,6 +66,13 @@ internal static class V3HintTests
         // The four built-in combat hints (strong beam, charge, armor, heal)
         // must be buildable from the first room, before any Magick unlocks.
         Expect(0x655aa, 7, new int[] { 0, 7, 0, 7, 4, 4, 5 });
+        Check(V3HintKeys.Ingredients(0x655aa) == "Пар ×2  +  Молния ×2  +  Волшебство", "beam slots");
+        Check(V3HintKeys.Ingredients(0x86599) == "Лёд ×2  +  Молния  +  Волшебство  +  Щит", "sword slots");
+        Check(V3HintKeys.Ingredients(0x41118) == "Щит  +  Земля ×3  +  Огонь", "armor slots");
+        Check(V3HintKeys.Ingredients(0x77777) == "Жизнь ×5", "heal slots");
+        Check(V3HintKeys.Ingredients(0x565) == "Молния  +  Волшебство  +  Молния", "ordered magick");
+        foreach (int bad in new int[] { -1, 0, 0x104, 0xF, 0x111111 })
+            Check(V3HintKeys.Ingredients(bad) == null, "invalid hint");
         Expect(0x66668, 5, new int[] { 2, 5, 5, 5, 5 });
         // Every base hint's canonical prefix must be a distinct HUD snapshot,
         // because Shift completion looks the current queue up by snapshot.
@@ -102,8 +109,12 @@ internal static class V3HintTests
         // same keys a player types with the fps_v3 direct layout.
         Check(V3HintKeys.Pack(new int[] { 512, 512, 16, 16, 32 }) == 0x655aa,
             "strong beam pack (Steam x2 + Lightning x2 + Arcane)");
+        Check(V3HintKeys.ForPacked(0x655aa) == "1 B 1 B Q Q E","steam uses B");
+        Check(V3HintKeys.ForPacked(0x41118) == "3 R R R B","armor uses B");
+        V3HintKeys.InteractOnF=false;
         Check(V3HintKeys.ForPacked(0x655aa) == "1 F 1 F Q Q E",
             "strong beam display keys 1F1FQQE");
+        V3HintKeys.InteractOnF=true;
         Check(V3HintKeys.Pack(new int[] { 256, 256, 16, 32, 128 }) == 0x86599,
             "charge pack (Ice x2 + Lightning + Arcane + Shield)");
         Check(V3HintKeys.ForPacked(0x86599) == "1 4 1 4 Q E 3", "charge display keys");

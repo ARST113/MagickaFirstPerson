@@ -454,6 +454,32 @@ internal static class PatchMagicka
         Console.WriteLine("MagickCamera.Update: first-person pose hook=1");
     }
 
+    // Suppress only the hidden owner's extra draw submissions. Keep timers,
+    // transforms and lighting intact. Skipping the world ribbon also bypasses
+    // its zero-length projection in PreRenderUpdate. ChargeStrip checks length.
+    private static void InstallLocalTrailGuard(MethodDefinition method, string data, MethodReference hide)
+    {
+        method.Body.SimplifyMacros();
+        var call = method.Body.Instructions.Single(i =>
+            AimCall(i,"PolygonHead.Scene","AddRenderableAdditiveObject") &&
+            i.Previous.OpCode == OpCodes.Ldloc &&
+            ((VariableDefinition)i.Previous.Operand).VariableType.FullName ==
+                method.DeclaringType.FullName + "/" + data);
+        var first = call.Previous.Previous.Previous.Previous.Previous;
+        if (first.OpCode != OpCodes.Ldarg || first.Operand != method.Body.ThisParameter ||
+            !AimField(first.Next,OpCodes.Ldfld,"mPlayState") ||
+            !AimCall(first.Next.Next,"Magicka.GameLogic.GameStates.GameState","get_Scene") ||
+            call.Previous.Previous.OpCode != OpCodes.Ldarg ||
+            call.Previous.Previous.Operand != method.Parameters[0] ||
+            call.Next.OpCode != OpCodes.Br)
+            throw new InvalidOperationException("Unexpected queue layout for " + data);
+        var il = method.Body.GetILProcessor();
+        il.InsertBefore(first,il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(first,il.Create(OpCodes.Call,hide));
+        il.InsertBefore(first,il.Create(OpCodes.Brtrue,call.Next));
+        method.Body.OptimizeMacros();
+    }
+
     // Avatar.Update queues a second, depth-tested silhouette independently
     // of Character.UpdateRenderData. Keep the targeting projection untouched.
     private static void InstallAvatarOutlineHook(MethodDefinition method, MethodReference hideBody)
@@ -1887,6 +1913,10 @@ internal static class PatchMagicka
                 InstallDreamArrival(original,mod);
                 InstallRuinCheckpoint(original,mod);
                 InstallPistolAim(original,mod);
+                InstallLocalTrailGuard(GetMethod(original,"Magicka.GameLogic.Entities.Avatar","Update",2),
+                    "AfterImageRenderData",hideBody);
+                InstallLocalTrailGuard(GetMethod(original,AimItemType,"Update",2),
+                    "ElementRenderData",hideItem);
                 var draw = GetMethod(original, "Magicka.Game", "Draw", 1);
                 var renderArgs = InstallReticleDrawHook(draw, hands);
                 InstallRenderCompletionHook(draw, renderProbe, renderComplete);
@@ -1925,7 +1955,7 @@ internal static class PatchMagicka
                 var pickable = GetMethod(verified,
                     "Magicka.GameLogic.Entities.Items.Pickable", "Update", 2);
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","FindInteractable",1,"DoorReachPoint",1);
-                VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","Update",2,"HideThirdPersonBody",1);
+                VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","Update",2,"HideThirdPersonBody",2);
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","Update",2,"HideLocalWorldHud",1);
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","InternalDamage",5,"DamageTaken",1);
                 VerifyAim(verified,"Magicka.GameLogic.Entities.Avatar","CombineSpell",0,"CaptureSpellSlots",1);
@@ -1963,6 +1993,7 @@ internal static class PatchMagicka
                 VerifyAim(verified,CheckpointPlay,"ApplyState",2,"RuinCheckpoint",1);
                 VerifyAim(verified,AimProjectileType,"CastUpdate",3,"IceVolleyVisual",1);
                 VerifyAim(verified,AimItemType,"Update",2,"AimSpacePistol",1);
+                VerifyAim(verified,AimItemType,"Update",2,"HideEquippedWorldItem",1);
                 Console.WriteLine("Verified vertical aim: 8 hooks, 6 methods");
                 if (GetMethod(verified,BoltType,"Cast",10).Body.Instructions.Count(i =>
                     i.OpCode == OpCodes.Call && ((MethodReference)i.Operand).Name == "BoltVisual") != 2)
