@@ -27,15 +27,11 @@ foreach($file in $files.Values) {
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Required file not found $file" }
     if ((Get-Item -LiteralPath $file).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Expected a regular file $file" }
 }
-$expectedExe = (Get-FileHash -LiteralPath (Join-Path $stage 'Magicka.FPS.staged.exe') -Algorithm SHA256).Hash
-$expectedRenderer = (Get-FileHash -LiteralPath (Join-Path $stage 'PolygonHead.FPS.staged.dll') -Algorithm SHA256).Hash
 try {
     $archive = [IO.Compression.ZipFile]::Open($zip,[IO.Compression.ZipArchiveMode]::Create)
     try {
         $manifest = [Collections.Generic.List[string]]::new()
         $manifest.Add($Version)
-        $manifest.Add($expectedExe)
-        $manifest.Add($expectedRenderer)
         foreach($key in $files.Keys) {
             $path = $files[$key]
             $manifest.Add((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash + ' ' + $key)

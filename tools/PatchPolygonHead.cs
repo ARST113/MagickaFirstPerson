@@ -7,12 +7,9 @@ using Mono.Cecil.Cil;
 using Mono.Cecil.Rocks;
 
 // Optional PolygonHead level geometry compatibility patch for first-person.
-// Targets the original Magicka 1.10.4.2 rendering engine only; stages output.
+// Locate the required render methods in the local engine and stage a new file.
 internal static class PatchPolygonHead
 {
-    private const string ExpectedHash =
-        "AA564D61585B413CE4AB3EDA2585F61568A07377F013274B3B790D3ED0A0D4B8";
-
     private static string Hash(string path)
     {
         using (var hash = SHA256.Create())
@@ -144,11 +141,20 @@ internal static class PatchPolygonHead
         // This leaves the original spell bar, prompts and transitions on top.
         var guis = method.Body.Instructions.Where(i => i.Operand is MethodReference &&
             ((MethodReference)i.Operand).Name == "DrawGui").ToList();
-        if (guis.Count != 2 || guis[0].Previous.Previous.Previous.OpCode != OpCodes.Ldarg ||
-            guis[0].Previous.Previous.Previous.Operand != method.Parameters[0] ||
-            guis[0].Previous.Previous.Operand != method.Parameters[1])
+        if (guis.Count != 2) throw new InvalidOperationException("Unexpected DrawGui count");
+        var argsEnd = guis[0];
+        // Community Patch starts UI scaling with the three scene arguments
+        // already on the stack. Draw hands before either set of arguments.
+        var scale = argsEnd.Previous.Previous.Operand as MethodReference;
+        if (argsEnd.Previous.OpCode == OpCodes.Pop && scale != null &&
+            scale.DeclaringType.FullName == "PolygonHead.CommunityPatch.InGameUiRenderScale" &&
+            scale.Name == "Begin" && scale.Parameters.Count == 3)
+            argsEnd = method.Body.Instructions[method.Body.Instructions.IndexOf(argsEnd) - 7];
+        var gui = argsEnd.Previous.Previous.Previous;
+        if (gui.OpCode != OpCodes.Ldarg || gui.Operand != method.Parameters[0] ||
+            gui.Next.OpCode != OpCodes.Ldarg || gui.Next.Operand != method.Parameters[1] ||
+            gui.Next.Next.OpCode != OpCodes.Ldloc)
             throw new InvalidOperationException("Unexpected DrawGui layout");
-        var gui = guis[0].Previous.Previous.Previous;
         var draw = hooks.Methods.Single(m => m.Name == "DrawViewmodel" && m.Parameters.Count == 2);
         // DrawPost leaves the scene on mSecondaryBuffer. The existing
         // mFilterEffect then copies it into mGUIBuffer, before both HUDs.
@@ -224,8 +230,6 @@ internal static class PatchPolygonHead
             if (source == output || source == runtime || output == runtime ||
                 File.Exists(output))
                 throw new InvalidOperationException("Separate non-existing output is required.");
-            if (Hash(source) != ExpectedHash)
-                throw new InvalidOperationException("Unknown original PolygonHead.dll: " + Hash(source));
 
             var resolver = new DefaultAssemblyResolver();
             resolver.AddSearchDirectory(Path.GetDirectoryName(source));
@@ -235,6 +239,8 @@ internal static class PatchPolygonHead
             using (var mod = AssemblyDefinition.ReadAssembly(runtime,
                 new ReaderParameters { InMemory = true, AssemblyResolver = resolver }))
             {
+                if (engine.MainModule.AssemblyReferences.Any(r => r.Name == "MagickaFirstPerson"))
+                    throw new InvalidOperationException("Magicka FPS is already installed in this copy.");
                 var type = mod.MainModule.GetType("MagickaFirstPerson.RuntimeHooks");
                 if (type == null)
                     throw new InvalidOperationException("RuntimeHooks missing");

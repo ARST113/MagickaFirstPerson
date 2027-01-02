@@ -19,10 +19,8 @@ using Microsoft.Win32.SafeHandles;
 
 internal static class Setup
 {
-    const string OriginalExe = "D745D9E7A0F6E316F76EF64D611DC323CC189A64B8C07E2CAEB7BDB42B7373B3";
-    const string OriginalRenderer = "AA564D61585B413CE4AB3EDA2585F61568A07377F013274B3B790D3ED0A0D4B8";
     const string Launcher = "Magicka-FPS.exe";
-    static string release, patchedExe, patchedRenderer;
+    static string release;
     static readonly Dictionary<string,string> files = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
     static readonly string[] dependencies = {
         "BouncyCastle_GameSparks.dll", "GameSparks.Api.dll", "GameSparks.dll", "Interop.UPNPLib.dll",
@@ -42,8 +40,6 @@ internal static class Setup
         {
             release = r.ReadLine();
             if (!Regex.IsMatch(release, @"^R\d{2,4}[a-z]$")) throw new InvalidDataException("Неверная версия сборки.");
-            patchedExe = r.ReadLine();
-            patchedRenderer = r.ReadLine();
             string line;
             while ((line = r.ReadLine()) != null)
             {
@@ -65,7 +61,7 @@ internal static class Setup
     static void Verify(string path, string expected)
     {
         if (!File.Exists(path) || Hash(path) != expected)
-            throw new InvalidDataException("Проверка файла не пройдена. Нужна версия Magicka 1.10.4.2.\n" + path);
+            throw new InvalidDataException("Не удалось проверить копию файла.\n" + path);
     }
 
     static string Dist(string game) { return Path.Combine(game, "FirstPersonMod", "dist"); }
@@ -73,8 +69,11 @@ internal static class Setup
 
     static void VerifySource(string game)
     {
-        Verify(Path.Combine(game,"Magicka.exe"), OriginalExe);
-        Verify(Path.Combine(game,"PolygonHead.dll"), OriginalRenderer);
+        if (File.Exists(Path.Combine(game,"MagickaFirstPerson.dll")))
+            throw new IOException("Выбрана уже изменённая копия Magicka FPS. Выберите папку Magicka в Steam.");
+        foreach (string file in new[]{"Magicka.exe","PolygonHead.dll"})
+            if (!File.Exists(Path.Combine(game,file)))
+                throw new FileNotFoundException("Не найден " + file + ". Выберите папку игры через Steam.\n" + game);
         foreach (string file in dependencies)
             if (!File.Exists(Path.Combine(game,file))) throw new FileNotFoundException("В папке игры отсутствует " + file);
         foreach (string folder in new[]{"Content","Cursors"})
@@ -92,8 +91,8 @@ internal static class Setup
         PlainFolder(dir);
         string gt = Path.Combine(dir,"game_test");
         PlainFolder(gt);
-        Verify(Path.Combine(gt,"Magicka.exe"),patchedExe);
-        Verify(Path.Combine(gt,"PolygonHead.dll"),patchedRenderer);
+        foreach (string name in new[]{"Magicka.exe","PolygonHead.dll"})
+            if (!File.Exists(Path.Combine(gt,name))) throw new FileNotFoundException("В копии нет файла " + name);
         foreach (var f in files)
         {
             if (f.Key.StartsWith("tools/")) continue;
@@ -115,7 +114,10 @@ internal static class Setup
         foreach(string start in new[]{AppDomain.CurrentDomain.BaseDirectory,Environment.CurrentDirectory})
         {
             for (var p = new DirectoryInfo(start); p != null; p = p.Parent)
-                if (File.Exists(Path.Combine(p.FullName,"Magicka.exe")) && Hash(Path.Combine(p.FullName,"Magicka.exe")) == OriginalExe)
+                if (File.Exists(Path.Combine(p.FullName,"Magicka.exe")) &&
+                    File.Exists(Path.Combine(p.FullName,"PolygonHead.dll")) &&
+                    Directory.Exists(Path.Combine(p.FullName,"Content")) &&
+                    !File.Exists(Path.Combine(p.FullName,"MagickaFirstPerson.dll")))
                     return p.FullName;
         }
         var roots = new List<string>();
@@ -193,7 +195,46 @@ internal static class Setup
         }
     }
 
-    static void Patch(string tool, string source, string gt, string name, string expected)
+    static void CopyDiagnostics(string src, string dst)
+    {
+        PlainFolder(src);
+        Directory.CreateDirectory(dst);
+        foreach (var item in new DirectoryInfo(src).EnumerateFileSystemInfos())
+        {
+            if ((item.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Ссылка в папке диагностики Community Patch.\n" + item.FullName);
+            string target = Path.Combine(dst,item.Name);
+            if (item is DirectoryInfo) CopyDiagnostics(item.FullName,target);
+            else File.Copy(item.FullName,target);
+        }
+    }
+
+    static void CopyCommunityPatch(string game, string gt)
+    {
+        const string diagnostics = "Magicka.GcDiagnostics.dll";
+        string src = Path.Combine(game,"CommunityPatch");
+        string dst = Path.Combine(gt,"CommunityPatch");
+        if (File.Exists(Path.Combine(game,diagnostics)))
+            File.Copy(Path.Combine(game,diagnostics),Path.Combine(gt,diagnostics));
+        if (!Directory.Exists(src)) return;
+        PlainFolder(src);
+        string settings = Path.Combine(src,"patch-settings.ini");
+        if (File.Exists(settings))
+        {
+            Directory.CreateDirectory(dst);
+            // An in-place Community Patch update would replace both FPS assemblies.
+            // Keep the user's other choices, including telemetry preferences.
+            string text = File.ReadAllText(settings);
+            string local = Regex.Replace(text,@"(?im)^([ \t]*auto_update[ \t]*=[ \t]*)(true|1|yes)\b","$1false");
+            string output = Path.Combine(dst,"patch-settings.ini");
+            if (text == local) File.Copy(settings,output);
+            else File.WriteAllText(output,local,new UTF8Encoding(false));
+        }
+        string tools = Path.Combine(src,"GcDiagnostics");
+        if (Directory.Exists(tools)) CopyDiagnostics(tools,Path.Combine(dst,"GcDiagnostics"));
+    }
+
+    static void Patch(string tool, string source, string gt, string name)
     {
         string output = Path.Combine(gt,name);
         var p = new ProcessStartInfo(tool, "\"" + Path.Combine(source,name) + "\" \"" +
@@ -209,9 +250,9 @@ internal static class Setup
             string error = child.StandardError.ReadToEnd();
             child.WaitForExit();
             if (child.ExitCode != 0)
-                throw new InvalidOperationException("Не удалось подготовить копию " + name + ".\n" + error);
+                throw new InvalidOperationException("Не удалось встроить FPS в " + name +
+                    ". Структура файла несовместима или нужна дополнительная библиотека.\n" + error);
         }
-        Verify(output,expected);
     }
 
     static void Extract(string work, string candidate)
@@ -268,7 +309,7 @@ internal static class Setup
 
     static void Install(string game, bool desktop, Action<string> progress)
     {
-        progress("Проверяю оригинал Magicka 1.10.4.2…");
+        progress("Ищу файлы Magicka…");
         VerifySource(game);
         string dist = Dist(game), final = Target(game);
         foreach (string dir in new[]{Path.GetDirectoryName(dist),dist})
@@ -309,8 +350,9 @@ internal static class Setup
                 File.WriteAllText(Path.Combine(gt,"steam_appid.txt"),"42910",Encoding.ASCII);
                 Directory.CreateDirectory(Path.Combine(gt,"cache"));
                 progress("Готовлю отдельную копию игры…");
-                Patch(Path.Combine(work,@"tools\PatchMagicka.exe"),game,gt,"Magicka.exe",patchedExe);
-                Patch(Path.Combine(work,@"tools\PatchPolygonHead.exe"),game,gt,"PolygonHead.dll",patchedRenderer);
+                CopyCommunityPatch(game,gt);
+                Patch(Path.Combine(work,@"tools\PatchMagicka.exe"),game,gt,"Magicka.exe");
+                Patch(Path.Combine(work,@"tools\PatchPolygonHead.exe"),game,gt,"PolygonHead.dll");
                 string save = Path.Combine(gt,"SaveData");
                 Directory.CreateDirectory(save);
                 if (Directory.Exists(source))
@@ -438,7 +480,7 @@ internal static class Setup
             TextBlock("MAGICKA     /     " + release,22,25,11,gold,true);
             TextBlock("Установка Magicka FPS",49,51,23,Color.White,true);
             TextBlock("Мод создаст отдельную копию игры и перенесёт в неё копию сохранений.\nОригинал Magicka и предыдущие версии мода останутся на месте.",108,56,10,ForeColor,false);
-            TextBlock("Папка с оригиналом Magicka.exe",175,25,10,gold,true);
+            TextBlock("Папка игры с Magicka.exe (Steam или Community Patch)",175,25,10,gold,true);
             path.SetBounds(32,208,484,29);
             path.Text = initial;
             path.Select(initial.Length,0);
@@ -447,6 +489,12 @@ internal static class Setup
             browse.FlatStyle = FlatStyle.Flat;
             browse.ForeColor = gold;
             browse.Click += delegate {
+                if (ready != null)
+                {
+                    try { Process.Start(new ProcessStartInfo(ready) { UseShellExecute=true }); }
+                    catch (Exception ex) { MessageBox.Show(this,ready + "\n" + ex.Message,Text); }
+                    return;
+                }
                 using (var dlg = new FolderBrowserDialog { Description="Выберите папку Magicka в Steam",ShowNewFolderButton=false,SelectedPath=path.Text })
                     if (dlg.ShowDialog(this)==DialogResult.OK) path.Text = dlg.SelectedPath;
             };
@@ -480,7 +528,7 @@ internal static class Setup
                     Close();
                     return;
                 }
-                if (String.IsNullOrWhiteSpace(path.Text)) throw new ArgumentException("Выберите папку с оригиналом Magicka.exe.");
+                if (String.IsNullOrWhiteSpace(path.Text)) throw new ArgumentException("Выберите папку с Magicka.exe.");
                 string game = Path.GetFullPath(path.Text.Trim().Trim('"'));
                 bool shortcut = desktop.Checked;
                 path.Enabled = browse.Enabled = desktop.Enabled = action.Enabled = false;
@@ -501,6 +549,8 @@ internal static class Setup
                         return;
                     }
                     ready = Target(game);
+                    browse.Text = "Папка мода";
+                    browse.Enabled = true;
                     status.Text = "Готово. Запустите Steam, затем нажмите «Играть». В игре откройте подсказки клавишей F1.";
                     status.ForeColor = gold;
                     action.Text = "Играть";

@@ -6,13 +6,9 @@ using Mono.Cecil;
 using Mono.Cecil.Cil;
 using Mono.Cecil.Rocks;
 
-// Offline, reproducible IL injection. Run against an original installation of
-// Magicka 1.10.4.2 only. Always emit to a NEW file; installer handles backups.
+// Apply to a compatible local game assembly. Always emit to a NEW file.
 internal static class PatchMagicka
 {
-    private const string ExpectedHash =
-        "D745D9E7A0F6E316F76EF64D611DC323CC189A64B8C07E2CAEB7BDB42B7373B3";
-
     private static string Hash(string path)
     {
         using (var hasher = SHA256.Create())
@@ -554,13 +550,22 @@ internal static class PatchMagicka
         icon.Body.SimplifyMacros();
         var code = icon.Body.Instructions;
         var color = code.Single(i => AimCall(i,"PolygonHead.Effects.GUIBasicEffect","set_Color"));
-        var glyph = code.Single(i => AimField(i,OpCodes.Ldfld,"mKeyTexts")).Next;
-        if (draw.Body.Instructions.Count(i => AimCall(i,ElementHud,"DrawIcon")) != 8 ||
+        // Community Patch delegates the icon loop and label rendering to helpers.
+        // Remap the label argument there, leaving the glyph cache and UI scaling intact.
+        var label = code.SingleOrDefault(i => AimCall(i,ElementHud,"CommunityPatchDrawLabel"));
+        var glyph = label == null ? code.Single(i => AimField(i,OpCodes.Ldfld,"mKeyTexts")).Next
+                                  : label.Previous;
+        var loop = draw;
+        if (draw.Body.Instructions.Any(i => AimCall(i,ElementHud,"CommunityPatchDrawIcons")))
+            loop = GetMethod(game,ElementHud,"CommunityPatchDrawIcons",0);
+        if (loop.Body.Instructions.Count(i => AimCall(i,ElementHud,"DrawIcon")) != 8 ||
             icon.Parameters[1].ParameterType.MetadataType != MetadataType.Int32 ||
             color.Previous.OpCode != OpCodes.Newobj || color.Offset >= glyph.Offset ||
             ((MethodReference)color.Previous.Operand).DeclaringType.FullName != "Microsoft.Xna.Framework.Vector4" ||
             glyph.OpCode != OpCodes.Ldarg || glyph.Operand != icon.Parameters[1] ||
-            glyph.Next.OpCode != OpCodes.Ldelem_Ref)
+            (label == null ? glyph.Next.OpCode != OpCodes.Ldelem_Ref :
+                ((MethodReference)label.Operand).Parameters.Count != 1 ||
+                ((MethodReference)label.Operand).Parameters[0].ParameterType.MetadataType != MetadataType.Int32))
             throw new InvalidOperationException("Unexpected keyboard element HUD");
 
         var layer = new FieldDefinition("mFpsUpperKeys",FieldAttributes.Private,game.MainModule.TypeSystem.Boolean);
@@ -1732,9 +1737,6 @@ internal static class PatchMagicka
                 throw new InvalidOperationException("Input and output files must differ");
             if (File.Exists(output))
                 throw new InvalidOperationException("Output exists; refusing to overwrite: " + output);
-            if (Hash(source) != ExpectedHash)
-                throw new InvalidOperationException("Unrecognized Magicka.exe SHA256: " + Hash(source) +
-                    ". Expected pristine Magicka v1.10.4.2.");
 
             var resolver = new DefaultAssemblyResolver();
             resolver.AddSearchDirectory(Path.GetDirectoryName(source));
@@ -1744,6 +1746,8 @@ internal static class PatchMagicka
             using (var mod = AssemblyDefinition.ReadAssembly(runtime,
                 new ReaderParameters { AssemblyResolver = resolver, InMemory = true, ReadSymbols = false }))
             {
+                if (original.MainModule.AssemblyReferences.Any(r => r.Name == "MagickaFirstPerson"))
+                    throw new InvalidOperationException("Magicka FPS is already installed in this copy.");
                 var before = original.MainModule.ImportReference(GetHook(mod, "BeforeInput", 1));
                 var after = original.MainModule.ImportReference(GetHook(mod, "AfterInput", 2));
                 var pick = original.MainModule.ImportReference(GetHook(mod, "TryFirstPersonPick", 3));

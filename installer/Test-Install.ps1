@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][string]$GameDir,
-    [ValidatePattern('^R[0-9]{2,4}[a-z]$')][string]$Version = 'R29e',
+    [ValidatePattern('^R[0-9]{2,4}[a-z]$')][string]$Version = 'R29f',
     [string]$StageDir,
     [string]$CompareSavesWith,
     [switch]$SkipLauncher
@@ -33,15 +33,18 @@ foreach ($dir in $release,$copy,"$copy\SaveData","$copy\cache") {
     Assert-PlainPath $dir $true
 }
 if (!$SkipLauncher) { Assert-PlainPath "$release\Magicka-FPS.exe" $false }
-Assert-Digest "$game\Magicka.exe" 'D745D9E7A0F6E316F76EF64D611DC323CC189A64B8C07E2CAEB7BDB42B7373B3'
-Assert-Digest "$game\PolygonHead.dll" 'AA564D61585B413CE4AB3EDA2585F61568A07377F013274B3B790D3ED0A0D4B8'
+foreach ($file in 'Magicka.exe','PolygonHead.dll') {
+    Assert-PlainPath "$game\$file" $false
+    Assert-PlainPath "$copy\$file" $false
+    if ((Get-FileHash "$game\$file").Hash -eq (Get-FileHash "$copy\$file").Hash) {
+        throw "Unpatched copy of $file"
+    }
+}
 if ($StageDir) {
     Compare-InstallFile "$StageDir\Magicka.FPS.staged.exe" "$copy\Magicka.exe"
     Compare-InstallFile "$StageDir\PolygonHead.FPS.staged.dll" "$copy\PolygonHead.dll"
     Compare-InstallFile "$StageDir\MagickaFirstPerson.dll" "$copy\MagickaFirstPerson.dll"
 } else {
-    Assert-Digest "$copy\Magicka.exe" 'C3A4C4A41D457B02F110AF9E9BD41E5D782D0F02943A18EF662F143F99096D32'
-    Assert-Digest "$copy\PolygonHead.dll" 'D1C6DCE40E16D7B0B45C2BA2A4B501C9220BF57D67AC5E1ED2BEBA375CF436C1'
     Assert-PlainPath "$copy\MagickaFirstPerson.dll" $false
 }
 $runtime = @(
@@ -50,6 +53,9 @@ $runtime = @(
     'SteamWrapper.dll','XInputHelper.dll','XNAnimation.dll','Magicka.exe.config'
 )
 foreach ($name in $runtime) { Compare-InstallFile "$game\$name" "$copy\$name" }
+if (Test-Path -LiteralPath "$game\Magicka.GcDiagnostics.dll") {
+    Compare-InstallFile "$game\Magicka.GcDiagnostics.dll" "$copy\Magicka.GcDiagnostics.dll"
+}
 if ([IO.File]::ReadAllText("$copy\steam_appid.txt").Trim() -ne '42910') {
     throw 'Unexpected Steam AppID'
 }
@@ -113,17 +119,7 @@ if ($CompareSavesWith) {
     }
     Write-Output "PASS $($saves.Count) independent save files match $source"
 }
-$reader = [IO.BinaryReader]::new([IO.File]::OpenRead("$copy\SaveData\Settings.sav"))
-try {
-    if ($reader.ReadString() -ne '1.10.4.2') { throw 'Unexpected Magicka settings version' }
-    $null = $reader.ReadBytes(15)
-    $width = $reader.ReadInt16()
-    $height = $reader.ReadInt16()
-    $hz = $reader.ReadInt16()
-    $full = $reader.ReadBoolean()
-    if ($width -le 0 -or $height -le 0 -or $hz -le 0) { throw 'Invalid video settings' }
-    Write-Output "PASS display $($width)x$height@$hz fullscreen=$full"
-} finally {
-    $reader.Dispose()
+if (Test-Path -LiteralPath "$copy\SaveData\Settings.sav") {
+    Assert-PlainPath "$copy\SaveData\Settings.sav" $false
 }
 Write-Output "INSTALL_CHECKS_PASSED $copy"

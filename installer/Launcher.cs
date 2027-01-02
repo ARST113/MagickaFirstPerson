@@ -4,7 +4,6 @@ using System.Drawing;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -19,8 +18,6 @@ internal static class Launcher
     // Build-Launcher.ps1 supplies the version for the optional second copy of
     // this executable at the top level of FirstPersonMod.
     private const string Release = "@BUILD@";
-    private const string GameHash = "C3A4C4A41D457B02F110AF9E9BD41E5D782D0F02943A18EF662F143F99096D32";
-    private const string EngineHash = "D1C6DCE40E16D7B0B45C2BA2A4B501C9220BF57D67AC5E1ED2BEBA375CF436C1";
     private const string Title = "Magicka FPS";
 
     [STAThread]
@@ -89,18 +86,6 @@ internal static class Launcher
                 path + "\n\nПовторите установку с помощью Magicka-FPS-Setup.exe.");
     }
 
-    private static void Verify(string path, string expected)
-    {
-        using (SHA256 algorithm = SHA256.Create())
-        using (FileStream stream = File.OpenRead(path))
-        {
-            string hash = BitConverter.ToString(algorithm.ComputeHash(stream)).Replace("-", "");
-            if (hash != expected)
-                throw new InvalidOperationException("Файл " + Path.GetFileName(path) +
-                    " не соответствует сборке " + Release + ". Повторите установку мода.");
-        }
-    }
-
     private static string ResolveGameDirectory()
     {
         string root = AppDomain.CurrentDomain.BaseDirectory;
@@ -114,8 +99,6 @@ internal static class Launcher
         foreach (string name in new string[] { "Magicka.exe", "PolygonHead.dll", "MagickaFirstPerson.dll",
             "MagickaFirstPerson.ini", "Magicka.exe.config", "steam_api.dll", "XNAnimation.dll" })
             Require(Path.Combine(game, name), false, false);
-        Verify(Path.Combine(game, "Magicka.exe"), GameHash);
-        Verify(Path.Combine(game, "PolygonHead.dll"), EngineHash);
         return game;
     }
 
@@ -129,13 +112,14 @@ internal static class Launcher
         Require(path, false, false);
         using (BinaryReader input = new BinaryReader(File.OpenRead(path)))
         {
-            if (input.ReadString() != "1.10.4.2" || input.ReadBytes(15).Length != 15 ||
-                input.BaseStream.Length - input.BaseStream.Position < 7)
-                throw new InvalidDataException("Проверьте версию Settings.sav в папке мода. Нужна Magicka 1.10.4.2.");
+            // Read only the optional window hint. Let Magicka load its own settings.
+            int header = input.BaseStream.ReadByte();
+            if (header < 1 || header >= 128 || input.BaseStream.Length < header + 23)
+                return Size.Empty;
+            input.BaseStream.Position = 1 + header + 15;
             int width = input.ReadInt16(), height = input.ReadInt16(), refresh = input.ReadInt16();
             fullscreen = input.ReadBoolean();
-            if (width <= 0 || height <= 0 || refresh <= 0)
-                throw new InvalidDataException("Проверьте разрешение и частоту экрана в настройках Magicka.");
+            if (width <= 0 || height <= 0 || refresh <= 0) { fullscreen = false; return Size.Empty; }
             return new Size(width, height);
         }
     }
